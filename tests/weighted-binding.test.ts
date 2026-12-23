@@ -541,6 +541,26 @@ test('inner corners follow the bend smoothly and respect weights painted against
   });
 });
 
+test('no limb ever snaps to another shape while it turns, whatever its outline or drawn bend', () => {
+  const shapes = { tapered: [0, 'M0 -34 L160 -12 V12 L0 34 Z'], calf: [0, 'M0 -20 C40 -34 60 -14 80 -16 C110 -36 130 -20 160 -14 V14 H0 Z'],
+    wavy: [0, 'M0 -14 Q20 -26 40 -14 T80 -14 T120 -14 T160 -14 V14 Q140 26 120 14 T80 14 T40 14 T0 14 Z'],
+    bent: [50, 'M0 -14 H86 L145 50 L117 72 L74 14 H0 Z'] } as const;
+  for (const [name, [drawn, d]] of Object.entries(shapes)) {
+    const radians = drawn * Math.PI / 180;
+    let rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 0, y: 0 }, { x: 80, y: 0 });
+    rig = createRigBone(rig, 'lower', 'upper', { x: 80, y: 0 }, { x: 80 + 80 * Math.cos(radians), y: 80 * Math.sin(radians) });
+    const binding = createWeightedBinding(path(d), IDENTITY, rig, 4);
+    const at = (angle: number) => evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(80, 0, angle * Math.PI / 180), 'pose'), 'pose').parts[0]!.contours[0]!;
+    // Half a degree of bend may move the 80-unit limb and its corner only a little, up to a deep fold.
+    let before = at(-130);
+    for (let angle = -130; angle < 130; angle += 0.5) {
+      const after = at(angle + 0.5), moved = Math.max(...before.map((p, i) => Math.hypot(p.x - after[i]!.x, p.y - after[i]!.y)));
+      assert.ok(moved < 2.5, `${name} moves ${moved.toFixed(2)} units within half a degree at ${angle}°`);
+      before = after;
+    }
+  }
+});
+
 test('inside hard envelopes balanced weights follow r²/(d²+r²) using segment distance, not joints', () => {
   // The long bone's joints are ~200 units away, but its segment passes 20–60 units below the square.
   let rig = createRigBone(EMPTY_RIG, 'long', null, { x: -200, y: 60 }, { x: 240, y: 60 });

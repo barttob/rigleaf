@@ -493,6 +493,42 @@ test('clicked controls never repeat on Space; events, cut and layer dragging wor
   } finally { await browser.close(); await server.close(); }
 });
 
+test('keys paste right after choosing a frame; messages and fields never show something outdated',{timeout:60000},async () => {
+  const server = await startEditorServer(0), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:768}});
+    const el = (id:string) => page.locator('#'+id), key = (value:string) => page.keyboard.press(value), status = () => el('status').textContent();
+    await page.goto(server.url);
+    await el('svg-file').setInputFiles({name:'set.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" id="set" width="320" height="220"><circle id="a" cx="50" cy="50" r="20"/></svg>')});
+    await el('status').filter({hasText:'Imported'}).waitFor();
+    await el('hierarchy').getByRole('treeitem',{name:'a',exact:true}).locator(':scope > .tree-row').click();
+    await el('mode-animate').click(); await el('timeline-create').click();
+    await field(page,'timeline-frame','12'); await el('timeline-key-value').fill('9'); await el('timeline-key-value').press('Enter');
+    const keys = page.locator('.timeline-track-keys .timeline-key'), at = (frame:number) => page.locator(`.timeline-track-keys .timeline-key[aria-label*="frame ${frame},"]`).count();
+    await keys.last().click(); await key('Control+c'); assert.equal(await status(),'Copied 1 key.');
+    // From the frame field, with and without Enter, and from the scrubber.
+    await el('timeline-frame').fill('20'); await key('Enter'); await key('Control+v'); assert.equal(await status(),'1 key pasted.'); assert.equal(await at(20),1);
+    await el('timeline-frame').fill('24'); await key('Control+v'); assert.equal(await at(24),1);
+    await field(page,'timeline-frame','30'); await el('timeline-seconds').focus(); await key('Control+v'); assert.equal(await at(30),1);
+    // Text still pastes nothing into the timeline from a number field.
+    const total = await keys.count(); await el('timeline-clip-name').fill('150'); await key('Control+a'); await key('Control+c');
+    await el('timeline-zoom').fill(''); await key('Control+v'); assert.equal(await el('timeline-zoom').inputValue(),'150'); assert.equal(await keys.count(),total);
+    await el('timeline-clip-name').fill('Clip 1');
+    // A rejected length goes back to the clip's length.
+    await page.locator('#timeline-settings > summary').click();
+    await field(page,'timeline-duration','0.5'); assert.match((await status())!,/keys are after 0\.5 s/); assert.equal(await el('timeline-duration').inputValue(),'2');
+    await field(page,'timeline-duration','0'); assert.equal(await el('timeline-duration').inputValue(),'2');
+    await field(page,'timeline-duration','3'); assert.equal(await status(),'Clip length set to 3 s.'); assert.equal(await el('timeline-duration').inputValue(),'3');
+    // An error goes away once the value is right.
+    await field(page,'timeline-fps','0'); assert.match((await status())!,/FPS/); await field(page,'timeline-fps','30'); assert.equal(await status(),'');
+    await el('timeline-duplicate-clip').click(); await el('timeline-clip-name').fill('Clip 1'); await el('timeline-rename').click();
+    assert.equal(await status(),'Another clip is already named “Clip 1”. Choose a different name.');
+    await el('add-artboard').click(); await el('status').filter({hasText:'Added “Artboard 2”.'}).waitFor();
+    await el('delete-artboard').click(); await el('confirm-accept').click(); await el('status').filter({hasText:'Deleted artboard'}).waitFor();
+    await el('duplicate-artboard').click(); await el('status').filter({hasText:/^Duplicated as “.* copy”\.$/}).waitFor();
+  } finally { await browser.close(); await server.close(); }
+});
+
 test('Enter keys values, undo drops only a typed value, flips work and problems show while typing', async () => {
   const server = await startEditorServer(), browser = await chromium.launch();
   try {

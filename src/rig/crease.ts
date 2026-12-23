@@ -25,6 +25,9 @@ export interface Crease {
   /** 0 for a joint on its parent's tip, 1 once it is clearly pulled off. A detached joint creases only where the edges
    * still cross; anywhere else blending bridges the gap. */
   readonly detached: number;
+  /** 1 for an ordinary bend, falling to 0 where the inside changes sides: the limbs folded flat onto each other, or
+   * turned half a circle from how they were drawn. */
+  readonly open: number;
   /** Rest distance over which the correction fades in from the bone's axis. */
   readonly ramp: number;
   /** Rest length of the shorter bone. Skin about as far out as that is a body around the joint, not a limb along it. */
@@ -38,6 +41,8 @@ interface Skin {
   readonly parts: readonly { readonly contours: readonly (readonly Sample[])[] }[];
 }
 const SHARED_WEIGHT = 0.05;
+/** Sine of half the angle left to such a side change below which a crease fades. */
+const FLAT_FOLD = 0.08;
 const thicknesses = new WeakMap<Skin, Map<number, number>>();
 function sharedThickness(skin: Skin, parent: number, child: number, origin: Point, side: Point, across: readonly [Point, Point]): number {
   let known = thicknesses.get(skin);
@@ -84,7 +89,7 @@ export function bentJoints(skin: Skin, palette: readonly Affine[], rest: readonl
     const closing = dot(subtract(childInward, parentInward), parentLimb);
     if (Math.abs(closing) < 1e-12) continue;
     if (closing < 0) { inward = scaled(inward, -1); parentInward = scaled(parentInward, -1); childInward = scaled(childInward, -1); }
-    const line = unit({ x: parentInward.x + childInward.x, y: parentInward.y + childInward.y });
+    const both = { x: parentInward.x + childInward.x, y: parentInward.y + childInward.y }, line = unit(both);
     if (!line) continue;
     let normal: Point = { x: -line.y, y: line.x };
     if (dot(normal, parentLimb) < 0) normal = scaled(normal, -1);
@@ -104,7 +109,7 @@ export function bentJoints(skin: Skin, palette: readonly Affine[], rest: readonl
     };
     result.push({ parent, child, origin: bone.start, inward: sides, parentSide: restNormal, joint: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, normal,
       limbs: [posedLimb(a, owner.start, toParent, parentLimb), posedLimb(b, bone.end, toChild, childLimb)],
-      detached, ramp: 0.02 * length, length, thickness });
+      detached, open: Math.min(1, Math.hypot(both.x, both.y) / (2 * FLAT_FOLD), dot(normal, parentLimb) / FLAT_FOLD, -dot(normal, childLimb) / FLAT_FOLD), ramp: 0.02 * length, length, thickness });
   }
   return result;
 }
@@ -121,24 +126,45 @@ function compress(free: number, used: number, room: number): number {
 /** One side of a contour from the rest meeting line outward, carried rigidly by its own bone. `run` is the whole side;
  * `samples` the part within reach of the bend. */
 interface Edge { readonly run: readonly number[]; readonly samples: readonly number[]; readonly points: readonly Point[]; readonly along: readonly number[] }
-/** Nearest crossing of two edges, as distances along each. */
-function crossing(a: Edge, b: Edge): readonly [number, number] | null {
-  let best: readonly [number, number] | null = null;
+/** Share of the limb's half-thickness over which crossings fade: wider thins the outline early, narrower flicks. */
+const END_FADE = 0.25;
+function edgeDistance(p: Point, edge: Edge): number {
+  let nearest = Infinity;
+  for (let i = 1; i < edge.points.length; i++) {
+    const a = edge.points[i - 1]!, b = edge.points[i]!, x = b.x - a.x, y = b.y - a.y, size = x * x + y * y;
+    const t = size ? Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.y - a.y) * y) / size)) : 0;
+    nearest = Math.min(nearest, (p.x - a.x - t * x) ** 2 + (p.y - a.y - t * y) ** 2);
+  }
+  return Math.sqrt(nearest);
+}
+/** Where two edges cross, as distances along each, and how far to trust it (0–1). Bending makes crossings appear and
+ * vanish only in pairs of opposite direction, or while an end of one edge lies on the other. Summing them by direction
+ * and fading with the distance of those ends therefore changes gradually, even where the edges run almost parallel. */
+function crossing(a: Edge, b: Edge, thickness: number): { readonly at: readonly [number, number]; readonly trust: number } {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const { x, y } of b.points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  const endA = a.along.at(-1)!, endB = b.along.at(-1)!;
+  let sum = 0, sumA = 0, sumB = 0;
   for (let i = 1; i < a.points.length; i++) {
-    if (best && a.along[i - 1]! >= best[0] + best[1]) break;
-    const p = a.points[i - 1]!, r = subtract(a.points[i]!, p), size = a.along[i]! - a.along[i - 1]!;
+    const p = a.points[i - 1]!, end = a.points[i]!, size = a.along[i]! - a.along[i - 1]!;
+    if (size < 1e-9 || Math.max(p.x, end.x) < minX || Math.min(p.x, end.x) > maxX || Math.max(p.y, end.y) < minY || Math.min(p.y, end.y) > maxY) continue;
+    const rx = end.x - p.x, ry = end.y - p.y;
     for (let j = 1; j < b.points.length; j++) {
-      if (best && a.along[i - 1]! + b.along[j - 1]! >= best[0] + best[1]) break;
-      const q = b.points[j - 1]!, s = subtract(b.points[j]!, q), gap = subtract(q, p), area = r.x * s.y - r.y * s.x;
+      const q = b.points[j - 1]!, to = b.points[j]!, sx = to.x - q.x, sy = to.y - q.y, width = b.along[j]! - b.along[j - 1]!, area = rx * sy - ry * sx;
       // Parallel pieces, and the empty piece of a sample exactly on the corner, have no direction to cross.
-      if (Math.abs(area) <= 1e-9 * size * (b.along[j]! - b.along[j - 1]!) || size < 1e-9 || b.along[j]! - b.along[j - 1]! < 1e-9) continue;
-      const t = (gap.x * s.y - gap.y * s.x) / area, u = (gap.x * r.y - gap.y * r.x) / area;
-      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-      const found = [a.along[i - 1]! + t * (a.along[i]! - a.along[i - 1]!), b.along[j - 1]! + u * (b.along[j]! - b.along[j - 1]!)] as const;
-      if (!best || found[0] + found[1] < best[0] + best[1]) best = found;
+      if (width < 1e-9 || Math.abs(area) <= 1e-9 * size * width) continue;
+      const gx = q.x - p.x, gy = q.y - p.y, t = (gx * sy - gy * sx) / area, u = (gx * ry - gy * rx) / area;
+      if (t < 0 || t >= 1 || u < 0 || u >= 1) continue; // Half open: a crossing on a shared vertex counts once.
+      const atA = a.along[i - 1]! + t * size, atB = b.along[j - 1]! + u * width;
+      const facing = Math.sign(area);
+      sum += facing; sumA += facing * atA; sumB += facing * atB;
     }
   }
-  return best;
+  if (!sum) return { at: [0, 0], trust: 0 };
+  const startA = a.points[0]!, startB = b.points[0]!, corner = Math.hypot(startA.x - startB.x, startA.y - startB.y);
+  const starts = Math.min(edgeDistance(startA, b), edgeDistance(startB, a)), ends = Math.min(edgeDistance(a.points.at(-1)!, b), edgeDistance(b.points.at(-1)!, a));
+  return { at: [Math.max(0, Math.min(endA, sumA / sum)), Math.max(0, Math.min(endB, sumB / sum))],
+    trust: Math.min(1, ends / (END_FADE * thickness)) * Math.min(1, corner ? 4 * starts / corner : 0) };
 }
 /** Slide an edge's samples along its own shape so that it ends `used` units out. */
 function shorten(edge: Edge, used: number, targets: (Point | null)[]): void {
@@ -207,19 +233,18 @@ export function creaseRing(ring: readonly Sample[], palette: readonly Affine[], 
         }
         return { run, samples, points, along };
       };
-      const first = edge(i, -1), second = edge(j, 1), meet = crossing(first, second);
-      if (meet) {
+      const first = edge(i, -1), second = edge(j, 1), { at: meet, trust } = crossing(first, second, crease.thickness);
+      if (trust) {
         shorten(first, meet[0], targets); shorten(second, meet[1], targets);
-        const settled = 1 - crease.detached * (1 - Math.min(1, 4 * Math.min(...meet) / crease.thickness));
+        const settled = 1 - crease.detached * (1 - trust * Math.min(1, 4 * Math.min(...meet) / crease.thickness));
         for (const k of [...first.run, ...second.run]) strength[k] = settled;
-        continue;
       }
       // Folded past the end of a limb: the edges never cross, so stop at the line halfway between the bones.
-      if (crease.detached < 1) for (const k of [...first.samples, ...second.samples]) {
-        const { direction, reach, approach } = crease.limbs[side[k]! > 0 ? 0 : 1], target = own[k]!;
+      if (trust < 1) for (const k of [...first.samples, ...second.samples]) {
+        const { direction, reach, approach } = crease.limbs[side[k]! > 0 ? 0 : 1], target = own[k]!, crossed = targets[k]!;
         const relative = subtract(target, crease.joint), free = Math.abs(away[k]!) * approach, room = reach - dot(relative, direction) + free;
         const back = compress(free, Math.min(free - dot(relative, crease.normal) / dot(direction, crease.normal), room), room);
-        targets[k] = { x: target.x + direction.x * back, y: target.y + direction.y * back };
+        targets[k] = { x: trust * crossed.x + (1 - trust) * (target.x + direction.x * back), y: trust * crossed.y + (1 - trust) * (target.y + direction.y * back) };
       }
     }
     for (let i = 0; i < n; i++) {
@@ -232,7 +257,7 @@ export function creaseRing(ring: readonly Sample[], palette: readonly Affine[], 
       // Painting against the sample's own side pulls it off the corner, starting from the first painted percent.
       const from = share < usual ? usual : share;
       // Where the joint holds only a minority of a sample, the sample belongs to another part of the body.
-      const amount = strength[i]! * Math.max(0, Math.min(1, 4 * pair - 2, 3 - height[i]! / (0.3 * crease.length))) * Math.min(1, height[i]! / crease.ramp, 4 - 2 * height[i]! / crease.thickness) * pair * Math.min(1, share / MINOR_SHARE, from ? share / from : 0);
+      const amount = crease.open * strength[i]! * Math.max(0, Math.min(1, 4 * pair - 2, 3 - height[i]! / (0.3 * crease.length))) * Math.min(1, height[i]! / crease.ramp, 4 - 2 * height[i]! / crease.thickness) * pair * Math.min(1, share / MINOR_SHARE, from ? share / from : 0);
       if (!amount) continue;
       const mine = own[i]!, other = apply(side[i]! > 0 ? childMatrix : parentMatrix, point), at = result[i]!;
       result[i] = { x: at.x + amount * (target.x - from * mine.x - (1 - from) * other.x), y: at.y + amount * (target.y - from * mine.y - (1 - from) * other.y) };

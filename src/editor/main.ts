@@ -260,6 +260,7 @@ const timeline = new TimelineControls({
     catch (error) { timeline.pause(); showError(error); }
   },
   onError:error => showError(error),
+  onRetry:() => clearError(),
   onGestureState:active => { stageGesture = active; },
   onCommit:() => refreshDocument(),
   prepare:() => prepareTimeline(),
@@ -356,7 +357,9 @@ function prepareTimeline(): boolean {
   return true;
 }
 
-function showError(error: unknown): void { status.textContent = error instanceof Error ? error.message : String(error); }
+let shownError = '';
+function showError(error: unknown): void { status.textContent = shownError = error instanceof Error ? error.message : String(error); }
+function clearError(): void { if (shownError && status.textContent === shownError) status.textContent = ''; }
 function topSelection(): readonly SceneNode[] {
   if (!model) return [];
   const selected = new Set(model.selection);
@@ -1084,7 +1087,7 @@ function duplicateLayers(): void {
   const bones = model?.rig.bones.length;
   if (runCommand('Artwork duplicated.',doc => doc.duplicate()) && model!.rig.bones.length !== bones) status.textContent = 'Artwork duplicated with its own skeleton.';
 }
-const textTarget = (event: Event) => (event.target as Element).closest?.('input,textarea,select,[contenteditable="true"]')
+const textTarget = (event: Event) => (event.target as Element).closest?.('input:not([type="range"],[type="checkbox"],[type="radio"]),textarea,select,[contenteditable="true"]')
   || document.querySelector('dialog[open]') || fileBusy;
 function copyToClipboard(event: ClipboardEvent): void {
   if (!model || !event.clipboardData || textTarget(event) || String(getSelection() ?? '')) return;
@@ -1109,10 +1112,16 @@ function copyToClipboard(event: ClipboardEvent): void {
 document.addEventListener('copy',copyToClipboard,{signal});
 document.addEventListener('cut',copyToClipboard,{signal});
 document.addEventListener('paste',event => {
-  if (textTarget(event) || stageGesture || boneGesture || weightGesture) return;
+  if (stageGesture || boneGesture || weightGesture) return;
   const text = event.clipboardData?.getData('text/plain') ?? '';
   // Some WebKit builds drop page-written clipboard text; an empty clipboard then still means our own last copy.
   const token = text === '' ? clipboard?.token : /^Riglf: [\s\S]*\[([0-9a-f-]{36})\]$/.exec(text)?.[1];
+  if (textTarget(event)) {
+    // Copied layers or keys mean nothing as a number, so right after typing a frame they still paste there.
+    const field = event.target as HTMLElement;
+    if (!token || !field.matches('input[type="number"]') || document.querySelector('dialog[open]') || fileBusy) return;
+    field.blur(); field.focus(); // Applies a number typed without Enter.
+  }
   if (!token) {
     if (!/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/.test(text)) { status.textContent = 'Nothing to paste. Copy layers, keys or SVG markup first.'; return; }
     event.preventDefault();
@@ -1277,6 +1286,9 @@ async function historyCommand(redo: boolean): Promise<void> {
   } catch (error) { showError(error); }
 }
 
+async function addArtboard(verb: string,action: () => void): Promise<void> {
+  if (await changeArtboards(action)) status.textContent = verb+' “'+workspace.active!.name+'”.';
+}
 async function changeArtboards(action: () => void, navigating = true): Promise<boolean> {
   stage.cancelInteractions();
   timeline.cancelInteractions();
@@ -1298,13 +1310,13 @@ projectName.addEventListener('keydown',event => {
   if (event.key === 'Escape') { projectName.value = workspace.name; projectName.blur(); }
   else if (event.key === 'Enter') projectName.blur();
 },{signal});
-element('add-artboard').addEventListener('click',() => changeArtboards(() => {
+element('add-artboard').addEventListener('click',() => addArtboard('Added',() => {
   const result = importSvg('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"></svg>');
   if (result.status !== 'ready') throw new Error('Could not create an empty artboard.');
   const board = workspace.add(new ArtworkDocument(result.scene),'Artboard '+(workspace.artboards.length+1),{filename:'untitled.svg',originalSource:result.originalSource});
   activateArtboard(); stage.fit(); workspace.setEditor(board,captureEditor());
 }),{signal});
-element('duplicate-artboard').addEventListener('click',() => changeArtboards(() => {
+element('duplicate-artboard').addEventListener('click',() => addArtboard('Duplicated as',() => {
   if (workspace.active) workspace.duplicate(workspace.active.id);
 }),{signal});
 // Deleting a board is one workspace history entry, so the confirmation points at Undo instead of claiming permanence.

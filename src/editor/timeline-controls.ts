@@ -18,6 +18,8 @@ export interface TimelineControlsOptions {
   readonly onCommand: (label: string, command: (doc: ArtworkDocument) => boolean) => void;
   readonly onPreview: () => void;
   readonly onError: (error: unknown) => void;
+  /** A field got a new value; an error about the previous one no longer applies. */
+  readonly onRetry: () => void;
   readonly prepare: () => boolean;
   readonly onGestureState: (active: boolean) => void;
   readonly onCommit: () => void;
@@ -145,7 +147,7 @@ export class TimelineControls {
       element(id).addEventListener('click', () => this.guard(action), { signal });
     };
     const change = (input: HTMLElement, action: () => void): void => {
-      input.addEventListener('change', () => this.guard(action), { signal });
+      input.addEventListener('change', () => { this.options.onRetry(); this.guard(action); }, { signal });
     };
     on('mode-animate', () => {
       if (!this.options.getDocument() || !this.prepare()) return;
@@ -187,8 +189,21 @@ export class TimelineControls {
       else void this.resolvePreview().then(ok => { if (ok) this.selectClip(id); else this.render(); });
     });
     change(this.duration, () => {
-      const id = this.clipId, duration = this.readNumber(this.duration, 0, true);
-      if (id) this.command(`Clip length set to ${number(duration)} s.`, doc => doc.setClipDuration(id, duration));
+      const id = this.clipId, clip = this.clip();
+      if (!id || !clip) return;
+      // A rejected length must not look accepted.
+      const settle = (): void => {
+        this.duration.value = number(this.clip()?.duration ?? clip.duration);
+        this.duration.removeAttribute('aria-invalid');
+      };
+      const apply = (duration: number): void => {
+        this.command(`Clip length set to ${number(duration)} s.`, doc => doc.setClipDuration(id, duration));
+      };
+      try {
+        const duration = this.readNumber(this.duration, 0, true);
+        if (this.hasPreview) void this.resolvePreview().then(ok => { if (ok) this.guard(() => apply(duration)); settle(); });
+        else apply(duration);
+      } finally { if (!this.hasPreview) settle(); }
     });
     const addEvent = (): void => {
       const id = this.clipId;

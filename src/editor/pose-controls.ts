@@ -99,7 +99,7 @@ export class PoseControls {
         const animate = doc.animating;
         if (!animate) options.enterAnimate(doc);
         let completed = false;
-        const changed = onCommand('Pose recorded.',model => {
+        const changed = onCommand(create ? `Clip “${keyed.name}” created from the pose.` : 'Pose recorded.',model => {
           const result = create ? model.createClip(keyed.name,keyed.tracks) : model.setClipKeys(keyed,'Record pose');
           completed = true;
           return result;

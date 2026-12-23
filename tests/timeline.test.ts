@@ -135,7 +135,7 @@ test('no-op and invalid clip commands preserve redo and reject invalid names and
   doc.redo();
   assert.equal(doc.clips[0]!.name, 'Run');
   doc.createClip('Other');
-  assert.throws(() => doc.renameClip('clip-1', 'Other'), /unique/);
+  assert.throws(() => doc.renameClip('clip-1', 'Other'), /already named “Other”/);
 });
 
 test('numeric keys replace in place, freeze caller easing, and retain redo for identical insertion', () => {

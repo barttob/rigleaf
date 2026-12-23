@@ -284,9 +284,9 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
   const ids = new Set<string>();
   const names = new Set<string>();
   return Object.freeze(animation.clips.map(clip => {
-    if (!clip.id.trim() || !clip.name.trim() || ids.has(clip.id) || names.has(clip.name)) {
-      throw new Error('Clip IDs and names must be nonempty and unique per artboard');
-    }
+    if (!clip.id.trim() || ids.has(clip.id)) throw new Error('Clip IDs must be nonempty and unique per artboard');
+    if (!clip.name.trim()) throw new Error('A clip needs a name');
+    if (names.has(clip.name)) throw new Error(`Another clip is already named “${clip.name}”. Choose a different name.`);
     ids.add(clip.id); names.add(clip.name);
     finite(clip.duration);
     if (clip.duration <= 0) throw new Error('Clip duration must be positive');
