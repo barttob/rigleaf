@@ -7,7 +7,7 @@ import { assertDisjointParts, coarseSpacingWarnings, evenTriangles, minimumWidth
 import type { PathNode, SvgScene } from '../scene/types.ts';
 import { evaluateRig } from './authoring.ts';
 import type { EvaluatedRigBone, RigMode, RigState } from './authoring.ts';
-import { bentJoints, creasePoint } from './crease.ts';
+import { bentJoints, creaseRing } from './crease.ts';
 import { skinPoint } from './skinning.ts';
 import type { Influence } from './skinning.ts';
 
@@ -312,6 +312,22 @@ export function createWeightedBinding(node: PathNode, artworkWorld: Affine, rig:
   return automaticWeightedBinding(unweighted, rig, automaticWeightSettings(rig, spacing, 'balanced', unweighted));
 }
 
+const unpaintedWeights = new WeakMap<WeightedBinding, ReadonlyMap<string, readonly Influence[]>>();
+/** What automatic weighting would give each hand-corrected sample, in the binding's own palette. */
+function unpaintedInfluences(binding: WeightedBinding, rig: RigState): ReadonlyMap<string, readonly Influence[]> | null {
+  if (!binding.manual?.length) return null;
+  const cached = unpaintedWeights.get(binding);
+  if (cached) return cached;
+  const automatic = automaticWeightedBinding(binding, rig, binding.automatic ?? automaticWeightSettings(rig, binding.spacing, 'balanced', binding), false);
+  const indices = automatic.boneIds.map(id => binding.boneIds.indexOf(id));
+  const result = new Map(binding.manual.map(key => {
+    const [part, contour, vertex] = key.split(':').map(Number) as [number, number, number];
+    return [key, automatic.parts[part]!.contours[contour]![vertex]!.influences.map(({ bone, weight }) => ({ bone: indices[bone]!, weight }))] as const;
+  }));
+  unpaintedWeights.set(binding, result);
+  return result;
+}
+
 /** Loops smaller than this share of a ring's rest area are too small to notice. */
 const VISIBLE_LOOP = 0.0025;
 function ringArea(ring: readonly Point[]): number {
@@ -354,13 +370,15 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
   });
   const warnings = [...binding.warnings];
   const creases = mode === 'pose' ? bentJoints(binding, palette, bonesFor(rig, 'setup')) : [];
+  const unpainted = creases.length ? unpaintedInfluences(binding, rig) : null;
   const parts = binding.parts.map((part, partIndex): EvaluatedWeightedPart => {
     const rest = mesh(part);
     if (mode === 'setup') return { fill: part.fill, opacity: part.opacity, ...(part.layer ? { layer: part.layer } : {}),
       contours: rest.contours, triangles: rest.triangles,
       ...(part.gradient ? { gradient: { ...part.gradient, patches: gradientPatches(part.gradient, rest.contours, rest.contours, rest.triangles) } } : {}) };
     let pinching = false, folding = false;
-    const contours = part.contours.map(ring => ring.map(sample => {
+    const contours = part.contours.map((ring, contourIndex) => {
+     const blended = ring.map(sample => {
       // The linear part of this sample's blended palette is the local LBS map.
       // It detects rotational cancellation without blaming an arbitrary rest
       // triangulation for a perfectly valid newly concave posed boundary.
@@ -373,11 +391,12 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
       const determinant = a * d - b * c;
       if (determinant <= 0) folding = true;
       if (!Number.isFinite(determinant) || Math.abs(determinant) < 0.05) pinching = true;
-      const blended = skinPoint(sample.point, sample.influences, palette);
-      const point = creases.length ? creasePoint(sample.point, sample.influences, palette, creases, blended) : blended;
+      const point = skinPoint(sample.point, sample.influences, palette);
       if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) throw new Error('Weighted pose exceeds the finite numeric range');
       return point;
-    }));
+     });
+     return creases.length ? creaseRing(ring, palette, creases, blended, unpainted ? vertex => unpainted.get(`${partIndex}:${contourIndex}:${vertex}`) : undefined) : blended;
+    });
     const posed = posedMesh(binding.nodeId, part.fill, rest, contours);
     let triangles = posed.triangles;
     if (posed.fault) warnings.push(`Part ${partIndex + 1}: ${posed.fault}`);

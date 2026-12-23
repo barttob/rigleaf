@@ -56,6 +56,14 @@ test('documents produced by the codec validate against the published schemas', (
   assert.deepEqual(validateProject(legacy), []);
 });
 
+test('player assets with hand-painted weights validate against the published schema', () => {
+  const project = armProject(), board = project.artboards[0]!;
+  const weightedBindings = board.document.weightedBindings.map(binding => ({ ...binding, manual: ['0:0:1'] }));
+  const asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...board.document, weightedBindings } }] })));
+  assert.deepEqual(asset.artboards[0].weightedBindings[0].manual, ['0:0:1']);
+  assert.deepEqual(validateRuntime(asset), []);
+});
+
 test('both schemas and codecs restrict pivots to bounded artwork rotation and scale centers', () => {
   const project = JSON.parse(encodeProject(armProject())), runtime = JSON.parse(armAssetJson());
   for (const [file, doc, validate, decode] of [
@@ -109,7 +117,7 @@ test('invalid runtime assets fail both the schema and the decoder', () => {
     ['unknown easing', mutate(v2, doc => { doc.artboards[0].clips[0].tracks[0].keys[0].easing = { kind: 'bounce', x1: 0, y1: 0, x2: 1, y2: 1 }; }), /keys\[0\]\.easing: matches no oneOf branch/],
     ['events in version 1', mutate(v2, doc => { doc.version = 1; }), /\$: matches no oneOf branch/],
     ['editor-only scene title', mutate(v1, doc => { doc.artboards[0].scene.title = ''; }), /scene\.title: unknown property/],
-    ['authoring metadata', mutate(v1, doc => { doc.artboards[0].weightedBindings[0].spacing = 8; }), /spacing: unknown property/],
+    ['authoring metadata', mutate(v1, doc => { doc.artboards[0].weightedBindings[0].warnings = []; }), /warnings: unknown property/],
   ];
   for (const [label, doc, message] of cases) {
     const errors = validateRuntime(doc);

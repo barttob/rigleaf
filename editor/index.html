@@ -35,7 +35,7 @@
     <button id="open-project" class="quiet-button" type="button" aria-label="Open project" title="Open a .riglf.json project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="button-label">Open</span></button>
     <button id="save-project" class="quiet-button" type="button" aria-label="Save project" title="Download an editable .riglf.json backup" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11 M7.5 10.5 12 15l4.5-4.5 M5 20h14"/></svg><span class="button-label">Save</span></button>
     <button id="export-open" class="quiet-button" type="button" aria-haspopup="dialog" aria-label="Export" title="Export an interactive JSON asset or an animated SVG" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4 M7.5 8.5 12 4l4.5 4.5 M5 14v5h14v-5"/></svg><span class="button-label">Export</span></button>
-    <input id="project-file" type="file" accept=".riglf.json,.json,application/json" aria-label="Choose a Riglf project file" hidden>
+    <input id="project-file" type="file" accept=".riglf.json,.json,application/json,.svg,image/svg+xml" aria-label="Choose a Riglf project or SVG file" hidden>
     <button id="import-svg" class="primary-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg> Import SVG</button>
     <input id="svg-file" type="file" accept=".svg,image/svg+xml" aria-label="Choose an SVG file" hidden>
   </header>
@@ -280,7 +280,7 @@
     <p class="report-help">Recent projects are kept in this browser (the latest 12). Use Save project to keep a backup file.</p>
   </dialog>
   <dialog id="import-report" aria-labelledby="report-title" aria-describedby="report-summary"><div class="report-heading"><div><span class="section-label">SVG IMPORT</span><h2 id="report-title">Import report</h2></div><button id="close-report" class="quiet-button" type="button">Close report</button></div><p id="report-summary"></p><ol id="report-list"></ol><p class="report-help">Fix the reported features in the source SVG, then import it again. Unsupported artwork is never silently removed.</p></dialog>
-  <dialog id="project-error" aria-labelledby="project-error-title"><div class="report-heading"><h2 id="project-error-title">Project could not be opened or saved</h2><button id="close-project-error" class="quiet-button" type="button">Close</button></div><p id="project-error-message" class="report-help"></p><p class="report-help">The current document is retained. Open a supported Riglf project file or correct the reported field and try again.</p></dialog>
+  <dialog id="project-error" aria-labelledby="project-error-title"><div class="report-heading"><h2 id="project-error-title">Project could not be opened or saved</h2><button id="close-project-error" class="quiet-button" type="button">Close</button></div><p id="project-error-message" class="report-help"></p><p class="report-help">Your current project is unchanged.</p></dialog>
   <dialog id="preview-dialog" class="confirm-dialog" aria-labelledby="preview-title" aria-describedby="preview-message">
     <form method="dialog"><h2 id="preview-title">Keep your preview?</h2>
       <p class="report-help" id="preview-message">Auto-key was off. Record your changes as keys, discard them, or cancel to keep editing.</p>

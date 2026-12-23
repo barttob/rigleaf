@@ -151,6 +151,7 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
     for (const [text, pattern] of [
       ['<html></html>', /not a Riglf project.*downloaded with Save/],
       ['{"format":"riglf-runtime","version":1}', /exported for the player.*\.riglf\.json/],
+      ['{"format":"riglf-rig-guide","version":1}', /rig guide.*Import guide/],
       ['[]', /not a Riglf project/],
     ] as const) {
       await page.locator('#project-file').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from(text) });
@@ -160,6 +161,7 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
       await page.locator('#close-project-error').click();
     }
     // An SVG chosen with Open is imported as artwork on its own artboard.
+    assert.match(await page.locator('#project-file').getAttribute('accept') ?? '', /\.svg/, 'the file picker offers SVG files');
     const boards = await page.locator('#artboard-list option').count();
     await page.locator('#project-file').setInputFiles({ name: 'drawing.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="5"/></svg>') });
     await page.waitForFunction(count => document.querySelectorAll('#artboard-list option').length === count, boards + 1);

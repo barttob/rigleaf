@@ -5,7 +5,8 @@ import type { Affine } from '../math/affine.ts';
 import { parseBoundedJson, playbackValidator, stringifyBounded, type PlaybackDocument } from '../project/codec.ts';
 import type { ProjectFile } from '../project/types.ts';
 import type { RigidBinding, RigidBindings } from '../rig/binding.ts';
-import type { WeightedBindings, WeightedPart } from '../rig/weighted.ts';
+import { automaticWeightSettings } from '../rig/weighted.ts';
+import type { AutomaticWeightSettings, WeightedBindings, WeightedPart } from '../rig/weighted.ts';
 import type { GradientCoordinate, PaintStyle, SceneNode } from '../scene/types.ts';
 
 export const RUNTIME_FORMAT = 'riglf-runtime';
@@ -63,6 +64,10 @@ export interface RuntimeWeightedBinding {
   readonly boneIds: readonly string[];
   readonly inverseBinds: readonly Affine[];
   readonly parts: readonly WeightedPart[];
+  /** Present together, and only for hand-painted weights: painting is measured against the automatic weights. */
+  readonly spacing?: number;
+  readonly automatic?: AutomaticWeightSettings;
+  readonly manual?: readonly string[];
 }
 export interface RuntimeArtboard {
   readonly id: string;
@@ -132,8 +137,12 @@ function hydrate(board: Record<string, unknown>, path: string): unknown {
     rig: isRecord(rig) ? { ...rig, pose,
       ...(Object.hasOwn(rig, 'bones') ? { bones: list(bones, (b, i) => withDefaults(b, `${path}.rig.bones[${i}]`, {}, ['influence'])) } : {}) } : rig,
     bindings: board.bindings,
-    weightedBindings: list(board.weightedBindings, (b, i) =>
-      withDefaults(b, `${path}.weightedBindings[${i}]`, { spacing: 1, warnings: [] }, ['automatic', 'manual'])),
+    weightedBindings: list(board.weightedBindings, (b, i) => {
+      const at = `${path}.weightedBindings[${i}]`;
+      if (!isRecord(b) || !Array.isArray(b.manual) || !b.manual.length) return withDefaults(b, at, { spacing: 1, warnings: [] }, ['automatic', 'manual']);
+      if (!Object.hasOwn(b, 'automatic')) fail(`${at}.automatic`, 'Missing required field');
+      return withDefaults(b, at, { warnings: [] });
+    }),
     clips: board.clips,
   };
 }
@@ -155,7 +164,8 @@ function runtimeArtboard(id: string, name: string, doc: PlaybackDocument): Runti
         x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, stops: g.stops })) },
     rig: { bones: doc.rig.bones.map(b => ({ id: b.id, name: b.name, parentId: b.parentId, length: b.length, restLocal: b.restLocal })) },
     bindings: doc.bindings.map(b => ({ nodeId: b.nodeId, boneId: b.boneId, inverseBind: b.inverseBind, bindWorld: b.bindWorld })),
-    weightedBindings: doc.weightedBindings.map(b => ({ nodeId: b.nodeId, boneIds: b.boneIds, inverseBinds: b.inverseBinds, parts: b.parts })),
+    weightedBindings: doc.weightedBindings.map(b => ({ nodeId: b.nodeId, boneIds: b.boneIds, inverseBinds: b.inverseBinds, parts: b.parts,
+      ...(b.manual?.length ? { spacing: b.spacing, automatic: b.automatic ?? automaticWeightSettings(doc.rig, b.spacing, 'balanced', b), manual: b.manual } : {}) })),
     clips: doc.clips,
   };
 }

@@ -743,10 +743,17 @@
               "description": "Optional center of rotation or scale in artwork-local coordinates.",
               "type": "object",
               "properties": {
-                "x": { "$ref": "#/$defs/coordinate" },
-                "y": { "$ref": "#/$defs/coordinate" }
+                "x": {
+                  "$ref": "#/$defs/coordinate"
+                },
+                "y": {
+                  "$ref": "#/$defs/coordinate"
+                }
               },
-              "required": ["x", "y"],
+              "required": [
+                "x",
+                "y"
+              ],
               "additionalProperties": false
             },
             "keys": {
@@ -765,8 +772,22 @@
             "keys"
           ],
           "anyOf": [
-            { "properties": { "pivot": false } },
-            { "properties": { "property": { "enum": ["rotation", "scaleX", "scaleY"] } } }
+            {
+              "properties": {
+                "pivot": false
+              }
+            },
+            {
+              "properties": {
+                "property": {
+                  "enum": [
+                    "rotation",
+                    "scaleX",
+                    "scaleY"
+                  ]
+                }
+              }
+            }
           ],
           "additionalProperties": false
         },
@@ -1200,8 +1221,53 @@
       ],
       "additionalProperties": false
     },
+    "automaticWeights": {
+      "description": "Automatic-weighting settings; boneIds must be unique members of the binding palette.",
+      "type": "object",
+      "properties": {
+        "preset": {
+          "enum": [
+            "tight",
+            "balanced",
+            "smooth"
+          ]
+        },
+        "blend": {
+          "$ref": "#/$defs/unit"
+        },
+        "bones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "boneId": {
+                "$ref": "#/$defs/id"
+              },
+              "range": {
+                "$ref": "#/$defs/length"
+              },
+              "softness": {
+                "$ref": "#/$defs/unit"
+              }
+            },
+            "required": [
+              "boneId",
+              "range",
+              "softness"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "preset",
+        "bones"
+      ],
+      "additionalProperties": false
+    },
     "weightedBinding": {
-      "description": "Weighted contour mapping of an unclipped path node, without authoring metadata (spacing, warnings, automatic, manual).",
+      "description": "Weighted contour mapping of an unclipped path node. spacing, automatic and manual appear together, only when weights were painted by hand.",
       "type": "object",
       "properties": {
         "nodeId": {
@@ -1233,6 +1299,26 @@
           },
           "minItems": 1,
           "maxItems": 64
+        },
+        "spacing": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "automatic": {
+          "$ref": "#/$defs/automaticWeights"
+        },
+        "manual": {
+          "description": "Hand-corrected part:contour:vertex keys of existing samples.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d+:\\d+:\\d+$"
+          },
+          "maxItems": 1024,
+          "uniqueItems": true,
+          "minItems": 1
         }
       },
       "required": [

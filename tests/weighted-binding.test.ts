@@ -316,6 +316,68 @@ test('limbs bend to a clean inner corner without a notch, hole or warning', () =
   }
 });
 
+/** Straight two-bone arm, with a point's distance to a ring's outline. */
+function elbow(): RigState {
+  const rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 0, y: 0 }, { x: 80, y: 0 });
+  return createRigBone(rig, 'lower', 'upper', { x: 80, y: 0 }, { x: 160, y: 0 });
+}
+function outlineDistance(p: Point, ring: readonly Point[]): number {
+  return Math.min(...ring.map((a, i) => {
+    const b = ring[(i + 1) % ring.length]!, dx = b.x - a.x, dy = b.y - a.y, length2 = dx * dx + dy * dy;
+    const t = length2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  }));
+}
+
+test('outlines of tapered and curvy limbs keep their thickness at the inner corner', () => {
+  const rig = elbow();
+  const shapes = { tapered: 'M0 -34 L160 -12 V12 L0 34 Z', widening: 'M0 -12 L160 -30 V30 L0 12 Z', calf: 'M0 -20 C40 -34 60 -14 80 -16 C110 -36 130 -20 160 -14 V14 H0 Z' };
+  for (const [name, d] of Object.entries(shapes)) for (const angle of [30, 60, 90, 110]) for (const sign of [1, -1]) {
+    const binding = createWeightedBinding(path(d, { stroke: '#222', strokeWidth: 4, lineJoin: 'miter' }), IDENTITY, rig, 4), index = binding.parts.findIndex(part => part.layer === 'stroke');
+    const posed = evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(80, 0, sign * angle * Math.PI / 180), 'pose'), 'pose');
+    assert.deepEqual(posed.warnings, binding.warnings);
+    const [outer, inner] = posed.parts[index]!.contours as [readonly Point[], readonly Point[]];
+    const rest = binding.parts[index]!.contours[1]!;
+    const thinnest = Math.min(...inner.filter((_, i) => Math.sign(rest[i]!.point.y) === sign && rest[i]!.point.x > 6 && rest[i]!.point.x < 154).map(p => outlineDistance(p, outer)));
+    assert.ok(thinnest > 3, `${name} at ${sign * angle}°: outline thins to ${thinnest.toFixed(2)} of 4`);
+  }
+});
+
+test('painting the inside of a bend takes effect from the first percent, as it does outside', () => {
+  const rig = elbow(), binding = createWeightedBinding(path('M0 -20 H160 V20 H0 Z'), IDENTITY, rig, 4), bent = setRigLocal(rig, 'lower', transform(80, 0, 1), 'pose');
+  const upper = binding.boneIds.indexOf('upper'), lower = binding.boneIds.indexOf('lower'), ring = binding.parts[0]!.contours[0]!;
+  for (const y of [20, -20]) {
+    const vertex = ring.findIndex(sample => sample.point.y === y && sample.point.x === 72), share = ring[vertex]!.influences.find(item => item.bone === upper)!.weight;
+    const at = (weight: number, manual = true) => evaluateWeighted({ ...binding, ...(manual ? { manual: [`0:0:${vertex}`] } : {}),
+      parts: [{ ...binding.parts[0]!, contours: [ring.map((sample, i) => i === vertex ? { ...sample, influences: [{ bone: upper, weight }, { bone: lower, weight: 1 - weight }].filter(item => item.weight) } : sample)] }] }, bent, 'pose').parts[0]!.contours[0]![vertex]!;
+    near(at(share), at(share, false)); // Touching a vertex without changing it moves nothing.
+    let previous = at(share);
+    for (let weight = share - 0.05; weight > 0; weight -= 0.05) {
+      const next = at(weight), step = Math.hypot(next.x - previous.x, next.y - previous.y);
+      assert.ok(step > 0.4 && step < 4, `y ${y} at ${weight.toFixed(2)}: step ${step.toFixed(2)}`);
+      previous = next;
+    }
+  }
+});
+
+test('a joint pulled off its parent closes without a notch or a jump', () => {
+  const rig = elbow(), binding = createWeightedBinding(path('M0 -14 H160 V14 H0 Z'), IDENTITY, rig, 4), ring = binding.parts[0]!.contours[0]!;
+  const at = (x: number) => evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(x, 0, 1.4), 'pose'), 'pose');
+  for (const x of [80, 84, 88]) {
+    const posed = at(x), co = Math.cos(1.4), si = Math.sin(1.4);
+    assert.deepEqual(posed.warnings, []);
+    ring.forEach((sample, index) => {
+      if (sample.point.y !== 14 || sample.point.x < 5 || sample.point.x > 155) return;
+      const p = posed.parts[0]!.contours[0]![index]!, across = -si * (p.x - x) + co * p.y;
+      assert.ok(Math.min(Math.abs(p.y - 14), Math.abs(across - 14)) < 1e-6 && p.y > 14 - 1e-6 && across > 14 - 1e-6, `joint at ${x}: inner sample ${index}`);
+    });
+  }
+  for (let x = 72; x < 120; x += 0.5) {
+    const after = at(x + 0.5).parts[0]!.contours[0]!;
+    at(x).parts[0]!.contours[0]!.forEach((p, i) => assert.ok(Math.hypot(p.x - after[i]!.x, p.y - after[i]!.y) < 3, `jump at ${x}`));
+  }
+});
+
 test('a limb drawn already bent creases only on the inside', () => {
   // Rest elbow of 60°, bent further and straightened: the outside and an unchanged pose stay plainly blended.
   const elbow = Math.PI / 3, end = { x: 80 + 80 * Math.cos(elbow), y: 80 * Math.sin(elbow) };

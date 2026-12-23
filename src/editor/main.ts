@@ -1460,6 +1460,7 @@ function explainProjectFile(text: string, error: unknown): unknown {
   try { value = JSON.parse(text); } catch { return new Error('This file is not a Riglf project. Choose the .riglf.json file you downloaded with Save.'); }
   const format = value !== null && typeof value === 'object' && 'format' in value ? value.format : undefined;
   if (format === 'riglf-runtime') return new Error('This is an animation exported for the player, which cannot be edited. Open the .riglf.json project you downloaded with Save instead.');
+  if (format === 'riglf-rig-guide') return new Error('This is a rig guide, which adds a skeleton to artwork that is already open. Use Import guide in the Skeleton panel instead.');
   if (format === 'riglf-project') return error;
   return new Error('This JSON file is not a Riglf project. Choose the .riglf.json file you downloaded with Save.');
 }

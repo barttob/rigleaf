@@ -85,6 +85,22 @@ test('decoded asset evaluates the same geometry as the editor preview at equal t
   assert.throws(() => evaluateRuntimeClip(asset, 'artboard-1', 'missing', 0), /Unknown clip missing/);
 });
 
+test('hand-painted weights play back exactly as edited', () => {
+  const project = fixture(), board = project.artboards[0]!, source = board.document.weightedBindings[0]!, rig = board.document.rig;
+  const keys = source.parts[0]!.contours[0]!.map((_, v) => `0:0:${v}`);
+  for (const settings of [source, { ...source, automatic: undefined }]) {
+    const { automatic, ...rest } = settings;
+    const painted = { ...rest, ...(automatic ? { automatic } : {}), manual: keys.slice(0, 60).sort(), parts: source.parts.map(part => ({ ...part, contours: part.contours.map(ring => ring.map(sample => ({ ...sample,
+      influences: sample.influences.length === 2 ? [{ ...sample.influences[0]!, weight: 0.4 }, { ...sample.influences[1]!, weight: 0.6 }] : sample.influences }))) })) };
+    const asset = decodeRuntimeAsset(encodeRuntimeAsset(compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...board.document, weightedBindings: [painted] } }] })));
+    const rigid = new Map(board.document.bindings.map(b => [b.nodeId, b]));
+    const editor = evaluateAnimationPreview(board.document.scene, rig, rigid, new Map([[painted.nodeId, painted]]), board.document.clips[0]!, 1);
+    const runtime = evaluateRuntimeClip(asset, 'artboard-1', 'clip-1', 1);
+    assert.deepEqual([...runtime.weighted.values()].map(e => e.parts.map(p => p.contours)), [...editor.weighted.values()].map(e => e.parts.map(p => p.contours)));
+  }
+  assert.throws(() => decodeRuntimeAsset(edit(['weightedBindings', 0, 'manual'], ['0:0:1'])), /weightedBindings\[0\]\.automatic: Missing required field/);
+});
+
 test('runtime decoding rejects wrong formats, versions, editor fields and broken references', () => {
   assert.throws(() => decodeRuntimeAsset(encodeProject(fixture())), /\$\.format: Expected "riglf-runtime"/);
   const asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(fixture())));
