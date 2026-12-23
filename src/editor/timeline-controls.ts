@@ -23,6 +23,8 @@ export interface TimelineControlsOptions {
   readonly prepare: () => boolean;
   readonly onGestureState: (active: boolean) => void;
   readonly onCommit: () => void;
+  /** What a finished drag changed. */
+  readonly onMessage: (text: string) => void;
   /** Clicking an object row in the timeline selects that bone or artwork. */
   readonly onSelectTarget?: (target: { readonly target: 'bone' | 'artwork'; readonly id: string }) => void;
 }
@@ -582,6 +584,7 @@ export class TimelineControls {
       const gesture = this.stageEdit;
       if (!gesture) return false;
       const clip = phase === 'cancel' ? gesture.clip : edit(gesture.clip);
+      let message = '';
       // A click that moved nothing must not record an earlier draft.
       if (phase === 'cancel' || (phase === 'commit' && clip === gesture.clip)) {
         doc.cancelGesture();
@@ -596,13 +599,17 @@ export class TimelineControls {
           this.stagedBase = this.staged ? this.clip() : null;
         }
         if (phase === 'preview') { this.options.onPreview(); return true; }
-        if (gesture.auto) { doc.commitGesture(); this.staged = null; this.stagedBase = null; }
-        else doc.cancelGesture();
+        const subject = target ? 'Bone' : 'Artwork';
+        if (gesture.auto) {
+          if (doc.commitGesture()) message = `${subject} keyed at ${number(this.playhead)} s.`;
+          this.staged = null; this.stagedBase = null;
+        } else { doc.cancelGesture(); message = `${subject} changed in the preview. Key transform to keep it.`; }
       }
       this.stageEdit = null;
       this.options.onGestureState(false);
       this.render();
       this.options.onCommit();
+      if (message) this.options.onMessage(message);
       return true;
     } catch (error) {
       doc.cancelGesture();
@@ -1331,11 +1338,12 @@ export class TimelineControls {
     if (!edit) return;
     this.graphEdit = null;
     const doc = this.options.getDocument()!;
+    let changed = false;
     try {
       if (cancel || !edit.moved || !edit.valid) {
         doc.cancelGesture();
         this.selected = edit.selection;
-      } else doc.commitGesture();
+      } else changed = doc.commitGesture();
     } catch (error) {
       doc.cancelGesture();
       this.selected = edit.selection;
@@ -1345,6 +1353,7 @@ export class TimelineControls {
       this.options.onGestureState(false);
       if (!cancel && edit.valid && !edit.handle) this.followSelection();
       this.trackContext = ''; this.render(); this.options.onCommit();
+      if (changed) this.options.onMessage(edit.handle ? 'Easing changed.' : 'Key updated.');
     }
   }
 
@@ -1544,6 +1553,7 @@ export class TimelineControls {
     if (!gesture) return;
     this.pointerEdit = null;
     const doc = this.options.getDocument()!;
+    let changed = false;
     try {
       if (cancel || !gesture.moved || !gesture.valid) {
         doc.cancelGesture();
@@ -1553,13 +1563,17 @@ export class TimelineControls {
           this.playhead = gesture.keys.find(({track,key}) => identity(track,key.time) === gesture.clickSelection)!.key.time;
         }
       } else {
-        doc.commitGesture();
+        changed = doc.commitGesture();
         this.followSelection();
       }
     } catch (error) { doc.cancelGesture(); this.options.onError(error); }
     finally {
       if (this.tracks.hasPointerCapture(gesture.pointer)) this.tracks.releasePointerCapture(gesture.pointer);
       this.options.onGestureState(false); this.syncKeyTarget(); this.render(); this.options.onCommit();
+      if (changed) {
+        const count = gesture.keys.length;
+        this.options.onMessage(`${count === 1 ? 'Key' : count + ' keys'} ${gesture.duplicate ? 'duplicated' : 'moved'}.`);
+      }
     }
   }
 

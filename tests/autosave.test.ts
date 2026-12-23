@@ -43,7 +43,7 @@ class DeferredStorage implements AutosaveStorage {
     return completion.promise.then(() => { this.record = { ...copy }; }).finally(() => { this.active--; });
   }
   list(): Promise<RecentProject[]> { return Promise.resolve([]); }
-  load(): Promise<AutosaveRecord | null> { return Promise.resolve(null); }
+  load(_id: string): Promise<AutosaveRecord | null> { return Promise.resolve(null); }
   remove(): Promise<void> { return Promise.resolve(); }
   close(): void { this.closeCount++; }
   private begin(): void { this.active++; this.maxActive = Math.max(this.maxActive, this.active); }
@@ -206,6 +206,18 @@ test('startup recovery completes before a scheduled write and never announces an
   storage.writes[0]!.completion.resolve(undefined);
   await flushed;
   assert.equal(value(storage.record), 2);
+});
+
+test('recovery prefers the named project and falls back to the latest checkpoint', async context => {
+  const latest = { source: encodeProject(fixture(1)), savedAt: 20, id: 'other' }, own = { source: encodeProject(fixture(2)), savedAt: 10, id: 'own' };
+  const { storage, autosave } = harness(context, latest);
+  storage.load = id => Promise.resolve(id === 'own' ? own : null);
+  assert.deepEqual(await autosave.recover('own'), own);
+  assert.equal(storage.reads.length, 0);
+  const missing = autosave.recover('deleted');
+  await tick(0);
+  storage.reads[0]!.resolve(latest);
+  assert.deepEqual(await missing, latest);
 });
 
 test('recovery requested during a write waits for its transaction completion', async context => {

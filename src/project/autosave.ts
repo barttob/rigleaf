@@ -310,11 +310,12 @@ export class LocalAutosave {
     return this.running;
   }
 
-  recover(): Promise<AutosaveRecord | null> {
+  /** Prefers the stored project with this id; without one, the latest checkpoint from any tab. */
+  recover(id?: string | null): Promise<AutosaveRecord | null> {
     return this.enqueue(async () => {
       if (this.disposed) return null;
       try {
-        const record = await this.storage.read();
+        const record = (id ? await this.storage.load(id) : null) ?? await this.storage.read();
         return this.disposed ? null : record;
       } catch (error) {
         this.reportError(error);

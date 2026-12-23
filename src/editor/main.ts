@@ -263,6 +263,7 @@ const timeline = new TimelineControls({
   onRetry:() => clearError(),
   onGestureState:active => { stageGesture = active; },
   onCommit:() => refreshDocument(),
+  onMessage:text => { status.textContent = text; },
   prepare:() => prepareTimeline(),
   onSelectTarget:target => { if (target.target === 'bone') selectBone({id:target.id,part:'bone'}); else selectNode(target.id); },
 });
@@ -272,6 +273,15 @@ function enterAnimate(doc: ArtworkDocument): void {
 }
 const poseControls = new PoseControls({getDocument:() => model,timeline,onCommand:runCommand,enterAnimate,refresh:refreshDocument,status,signal});
 const localAutosave = new LocalAutosave(createAutosaveStorage(),renderAutosaveStatus);
+
+/** The project open in this tab. Session storage survives a reload but is not shared with other tabs. */
+const TAB_PROJECT = 'riglf-tab-project';
+function rememberTabProject(): void {
+  try { sessionStorage.setItem(TAB_PROJECT,projectId); } catch { /* Storage denied: reload falls back to the latest checkpoint. */ }
+}
+function tabProject(): string | null {
+  try { return sessionStorage.getItem(TAB_PROJECT); } catch { return null; }
+}
 
 function renderAutosaveStatus(value: AutosaveStatus): void {
   const output = element<HTMLOutputElement>('autosave-status');
@@ -330,18 +340,19 @@ function scheduleCompletedAutosave(): void {
     autosaveIdentity = identity;
     updateContent();
     localAutosave.schedule(project,projectId,contentToken);
+    rememberTabProject();
   } catch (error) { localAutosave.reportError(error); }
 }
 
 async function recoverLocalProject(): Promise<void> {
   try {
-    const checkpoint = await localAutosave.recover();
+    const checkpoint = await localAutosave.recover(tabProject());
     // Explicit file intent wins even if a slow database open finishes afterward.
     if (!checkpoint || recoveryObsolete || model || fileBusy || autosaveStopping) return;
     const project = decodeProject(checkpoint.source),next = prepareWorkspace(project);
     restoringAutosave = true;
     try {
-      if (checkpoint.id) projectId = checkpoint.id;
+      if (checkpoint.id) { projectId = checkpoint.id; rememberTabProject(); }
       publishWorkspace(next,checkpoint.content);
       autosaveIdentity = authoredIdentity();
     } finally { restoringAutosave = false; }

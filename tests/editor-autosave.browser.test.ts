@@ -232,6 +232,38 @@ test('a tab that only looks around never blocks another; a real conflict can be 
   } finally { await browser.close(); await server.close(); }
 });
 
+test('each tab reopens its own project on reload; a new tab, or one whose project is gone, opens the latest', async () => {
+  const server = await startEditorServer(0),browser = await chromium.launch();
+  try {
+    const context = await browser.newContext();
+    context.setDefaultTimeout(5000);
+    const recovered = (page: Page) => page.locator('#status').filter({hasText:'Recovered local autosave'}).waitFor();
+    const board = (page: Page) => page.locator('#artboard-name').inputValue();
+    const first = await context.newPage(),second = await context.newPage();
+    await first.goto(server.url); await importSimple(first); await saved(first);
+    await second.goto(server.url); await recovered(second);
+    await second.locator('#projects-button').click(); await second.locator('#projects-new').click();
+    await second.locator('#status').filter({hasText:'New project'}).waitFor();
+    await field(second,'artboard-name','Second project'); await saved(second);
+    await field(first,'artboard-name','First project'); await saved(first);
+    await second.reload(); await recovered(second);
+    assert.equal(await board(second),'Second project');
+    // Reloading again without an edit in between still finds it.
+    await second.reload(); await recovered(second);
+    assert.equal(await board(second),'Second project');
+    await first.reload(); await recovered(first);
+    assert.equal(await board(first),'First project');
+    const third = await context.newPage(); await third.goto(server.url); await recovered(third);
+    assert.equal(await board(third),'First project','A new tab opens the most recently saved project');
+    await first.locator('#projects-button').click();
+    await first.locator('#projects-recent .recent-row').filter({hasNotText:'Open now'}).getByRole('button',{name:/^Delete/}).click();
+    await first.getByRole('button',{name:'Delete project',exact:true}).click();
+    await first.locator('#status').filter({hasText:'Deleted local project'}).waitFor();
+    await second.reload(); await recovered(second);
+    assert.equal(await board(second),'First project');
+  } finally { await browser.close(); await server.close(); }
+});
+
 test('cached page resume keeps editing, project rename, backup and independent duplication working', async () => {
   const server = await startEditorServer(),browser = await chromium.launch();
   try {

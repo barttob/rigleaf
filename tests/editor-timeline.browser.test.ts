@@ -1094,6 +1094,8 @@ test('keyframe editor: named object groups, summary drag, box select, wheel zoom
     // A provisional clip belongs to the drag, including when a redo branch exists.
     await stageDrag(80, 70, 30, 10);
     assert.equal(await page.locator('#timeline-clip option').count(), 1, 'First drag creates a clip');
+    const message = () => page.locator('#status').innerText();
+    assert.equal(await message(), 'Artwork keyed at 0 s.');
     assert.equal(await page.locator('.timeline-key').count(), 2);
     await page.locator('#undo').click();
     assert.equal(await page.locator('#timeline-clip option').count(), 0, 'One undo removes keys and clip');
@@ -1117,6 +1119,7 @@ test('keyframe editor: named object groups, summary drag, box select, wheel zoom
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 4 }); await page.mouse.up();
     assert.equal(await page.locator('.timeline-summary[data-summary-time="1.5"]').count(), 1, 'Summary drag moves every channel at that time');
+    assert.equal(await message(), '2 keys moved.');
     await page.locator('[data-group-toggle]').click();
     assert.equal(await page.locator('.timeline-key[data-key-time="1.5"]').count(), 2);
     assert.equal(await page.locator('#timeline-frame').inputValue(),'36');
@@ -1142,12 +1145,14 @@ test('keyframe editor: named object groups, summary drag, box select, wheel zoom
     await page.mouse.move(hb.x + hb.width / 2 + 40, hb.y + hb.height / 2, { steps: 4 }); await page.mouse.up();
     assert.notEqual(await page.locator('#timeline-cubic-x1').inputValue(), easingBefore, 'Dragging a curve handle edits the cubic easing');
     assert.equal(await page.locator('#undo').getAttribute('title'), 'Undo Edit animation easing');
+    assert.equal(await message(), 'Easing changed.');
     const point = page.locator('[data-graph-key]').last();
     await point.click();
     const pb = (await point.boundingBox())!, valueBefore = Number(await page.locator('#timeline-key-value').inputValue());
     await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2); await page.mouse.down();
     await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2 - 30, { steps: 4 }); await page.mouse.up();
     assert.ok(Number(await page.locator('#timeline-key-value').inputValue()) > valueBefore, 'Dragging a graph key up raises its value');
+    assert.equal(await message(), 'Key updated.');
     assert.equal(await page.locator('#undo').getAttribute('title'), 'Undo Edit animation key');
     await page.locator('#undo').click();
     assert.equal(Number(await page.locator('#timeline-key-value').inputValue()), valueBefore);
