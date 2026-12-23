@@ -82,7 +82,7 @@ test('neighbouring limbs stay apart and the bone list changes which bones bend a
     const errors: string[] = []; page.on('pageerror',error => errors.push(error.message));
     await page.goto(server.url);
     await page.locator('#svg-file').setInputFiles({name:'tentacles.svg',mimeType:'image/svg+xml',buffer:Buffer.from(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><path id="top" fill="none" stroke="#a6c" stroke-width="16" d="M40 60 H200"/><path id="low" fill="none" stroke="#c6a" stroke-width="16" d="M40 80 H200"/></svg>')});
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><path id="top" fill="none" stroke="#a6c" stroke-width="16" d="M40 60 H200"/><path id="low" fill="none" stroke="#c6a" stroke-width="16" d="M40 80 H200"/><path id="dashes" fill="none" stroke="#333" stroke-dasharray="4 4" d="M40 150 H200"/></svg>')});
     await page.locator('#hierarchy').getByRole('treeitem',{name:'top',exact:true}).waitFor();
     for (const y of [60,80]) {
       await page.locator('#stage-host').click({position:{x:4,y:4}});
@@ -91,8 +91,14 @@ test('neighbouring limbs stay apart and the bone list changes which bones bend a
     await page.locator('#tool-select').click();
     const bones = await page.locator('#skeleton-tree [data-bone-id]').evaluateAll(items => items.map(item => item.getAttribute('data-bone-id')!));
     assert.equal(bones.length,4);
+    // Binding everything keeps an attached part, leaves out what cannot bend, and says so.
+    await select(page,'low'); await page.locator('#binding-bone').selectOption(bones[2]!); await page.locator('#bind-rigid').click();
+    await page.keyboard.press('Control+a'); await page.locator('#bind-weighted').click();
+    assert.equal(await page.locator('#status').innerText(),'1 layer can now bend. Kept 1 layer already attached to bones. Left out dashes: clipped, dashed or unsupported artwork cannot bend.');
+    for (let i = 0; i < 2; i++) await page.locator('#undo').click();
     const top = await select(page,'top');
     await page.locator('#bind-weighted').click();
+    assert.equal(await page.locator('#status').innerText(),'1 layer can now bend.');
     const list = page.locator('#weighted-bones'), ticked = () => list.locator('input:checked').evaluateAll(items => items.map(item => (item as HTMLInputElement).value));
     assert.deepEqual(await ticked(),bones.slice(0,2),'only the limb itself bends it');
     const rest = await artboardVertices(page,top);

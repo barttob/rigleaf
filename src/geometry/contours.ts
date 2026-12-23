@@ -88,7 +88,7 @@ function intersects(a: Point,b: Point,c: Point,d: Point): boolean {
 }
 const MAX_LOOP_CUTS = 64;
 /** Cut the loops a folded ring makes where it crosses itself, and drop repeated points. `kept` lists the surviving
- * vertices in order, `loops` the pieces cut away, and `loopArea` the largest of them: what a viewer sees as a hole or twist. */
+ * vertices in order, `loops` the pieces cut away, and `loopArea` their total: what a viewer sees as holes or twists. */
 export function untangleRing(ring: readonly Point[]): { readonly kept: readonly number[]; readonly loops: readonly (readonly number[])[]; readonly loopArea: number } {
   const loops: (readonly number[])[] = [];
   let kept: number[] = [], loopArea = 0;
@@ -121,7 +121,7 @@ export function untangleRing(ring: readonly Point[]): { readonly kept: readonly 
         const through = {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
         const loop = kept.slice(i+1,j+1), rest = [...kept.slice(j+1),...kept.slice(0,i+1)];
         const loopSize = area(loop,through), restSize = area(rest,through), cutLoop = loopSize <= restSize;
-        loopArea = Math.max(loopArea,Math.min(loopSize,restSize));
+        loopArea += Math.min(loopSize,restSize);
         next = distinct(cutLoop ? [...kept.slice(0,i+1),...kept.slice(j+1)] : loop);
         loops.push(distinct(cutLoop ? loop : rest));
         break;

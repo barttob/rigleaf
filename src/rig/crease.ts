@@ -27,6 +27,8 @@ export interface Crease {
   readonly detached: number;
   /** Rest distance over which the correction fades in from the bone's axis. */
   readonly ramp: number;
+  /** Rest length of the shorter bone. Skin about as far out as that is a body around the joint, not a limb along it. */
+  readonly length: number;
   /** Half-thickness of the artwork both bones share; anything much farther out only sits beside the limb. */
   readonly thickness: number;
 }
@@ -102,7 +104,7 @@ export function bentJoints(skin: Skin, palette: readonly Affine[], rest: readonl
     };
     result.push({ parent, child, origin: bone.start, inward: sides, parentSide: restNormal, joint: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, normal,
       limbs: [posedLimb(a, owner.start, toParent, parentLimb), posedLimb(b, bone.end, toChild, childLimb)],
-      detached, ramp: 0.02 * length, thickness });
+      detached, ramp: 0.02 * length, length, thickness });
   }
   return result;
 }
@@ -229,7 +231,8 @@ export function creaseRing(ring: readonly Sample[], palette: readonly Affine[], 
       const usual = before && beforePair ? (side[i]! > 0 ? before.parent : before.child) / beforePair : 0;
       // Painting against the sample's own side pulls it off the corner, starting from the first painted percent.
       const from = share < usual ? usual : share;
-      const amount = strength[i]! * Math.min(1, height[i]! / crease.ramp, 4 - 2 * height[i]! / crease.thickness) * pair * Math.min(1, share / MINOR_SHARE, from ? share / from : 0);
+      // Where the joint holds only a minority of a sample, the sample belongs to another part of the body.
+      const amount = strength[i]! * Math.max(0, Math.min(1, 4 * pair - 2, 3 - height[i]! / (0.3 * crease.length))) * Math.min(1, height[i]! / crease.ramp, 4 - 2 * height[i]! / crease.thickness) * pair * Math.min(1, share / MINOR_SHARE, from ? share / from : 0);
       if (!amount) continue;
       const mine = own[i]!, other = apply(side[i]! > 0 ? childMatrix : parentMatrix, point), at = result[i]!;
       result[i] = { x: at.x + amount * (target.x - from * mine.x - (1 - from) * other.x), y: at.y + amount * (target.y - from * mine.y - (1 - from) * other.y) };

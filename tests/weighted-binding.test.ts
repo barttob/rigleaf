@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { parsePath } from '../src/import/path.ts';
 import { IDENTITY, inverse, multiply, transform, transformPoint } from '../src/math/affine.ts';
 import type { Point } from '../src/math/affine.ts';
-import { containsPoint } from '../src/geometry/contours.ts';
+import { containsPoint, untangleRing } from '../src/geometry/contours.ts';
 import { MAX_CONTOUR_SAMPLES, samplePathGeometry } from '../src/geometry/deformation.ts';
+import { spreadLimbs } from '../src/rig/limb.ts';
 import { createRigBone, deleteRigBone, EMPTY_RIG, evaluateRig, renameRigBone, resetRigPose, setRigLocal } from '../src/rig/authoring.ts';
 import type { RigState } from '../src/rig/authoring.ts';
 import { automaticWeightScale, automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING,
@@ -123,6 +124,49 @@ test('artwork follows its own limb, never a neighbour that crosses or passes clo
   assert.deepEqual(used(trousers).filter(id => id.endsWith('1')), ['a1', 'b1']);
   // Artwork no bone runs through still follows what is nearest.
   assert.deepEqual(used(createWeightedBinding(path('M-30 40 H-20 V50 H-30 Z'), IDENTITY, deleteRigBone(rig, 'across'), 4)), ['a1']);
+});
+
+test('details smaller than the bones beside them stay in one piece on a joint', () => {
+  const rig = elbow();
+  for (const [x, y] of [[80, 0], [78, 8], [84, -6], [120, 0]]) {
+    const dot = createWeightedBinding(path(`M${x! - 4} ${y} A4 4 0 1 0 ${x! + 4} ${y} A4 4 0 1 0 ${x! - 4} ${y} Z`), IDENTITY, rig, 1);
+    assert.equal(dot.automatic!.bones.length, 1);
+    const rest = points(dot), bent = evaluateWeighted(dot, setRigLocal(rig, 'lower', transform(80, 0, 1.2), 'pose'), 'pose').parts[0]!.contours[0]!;
+    rest.forEach((point, i) => rest.forEach((other, j) => assert.ok(Math.abs(Math.hypot(point.x - other.x, point.y - other.y) - Math.hypot(bent[i]!.x - bent[j]!.x, bent[i]!.y - bent[j]!.y)) < 1e-9)));
+  }
+  assert.equal(createWeightedBinding(path('M20 -10 H140 V10 H20 Z'), IDENTITY, rig, 4).automatic!.bones.length, 2, 'a sleeve still bends');
+});
+
+/** A ring held by two chains that part at the bottom and meet, unconnected, at the top. */
+function ringRig(): RigState {
+  let rig = createRigBone(EMPTY_RIG, 'root', null, { x: 100, y: 210 }, { x: 100, y: 180 });
+  for (const [side, sign] of [['left', -1], ['right', 1]] as const) {
+    rig = createRigBone(rig, side, 'root', { x: 100, y: 180 }, { x: 100 + sign * 75, y: 120 });
+    rig = createRigBone(rig, `${side}-top`, side, { x: 100 + sign * 75, y: 120 }, { x: 100 + sign * 25, y: 28 });
+  }
+  return rig;
+}
+const RING = 'M100 0 C160 0 206 50 206 125 C206 200 160 247 100 247 C40 247 -6 200 -6 125 C-6 50 40 0 100 0 Z M100 72 C70 72 55 95 55 125 C55 160 70 178 100 178 C130 178 145 160 145 125 C145 95 130 72 100 72 Z';
+
+test('skin between two unconnected limbs stretches instead of tearing', () => {
+  const rig = ringRig(), binding = createWeightedBinding(path(RING, { fillRule: 'evenodd', stroke: '#222', strokeWidth: 4 }), IDENTITY, rig, 6);
+  for (const side of ['left', 'right']) for (const turn of [0.25, 0.45, -0.25, -0.45]) {
+    const posed = setRigLocal(rig, side, multiply(rig.bones.find(bone => bone.id === side)!.restLocal, transform(0, 0, turn)), 'pose');
+    assert.deepEqual(evaluateWeighted(binding, posed, 'pose').warnings, [], `${side} ${turn}`);
+  }
+  // Limbs of one chain are left exactly as automatic weighting made them.
+  const arm = createWeightedBinding(path('M0 -10 H160 V10 H0 Z'), IDENTITY, elbow(), 4);
+  assert.equal(spreadLimbs(arm.parts[0]!.contours[0]!, evaluateRig(elbow(), 'setup')), null);
+});
+
+test('several small tears are reported like one big one', () => {
+  for (const count of [0, 1, 5]) {
+    // A long edge with `count` small twists, each cutting off a 12-unit triangle.
+    const twists = Array.from({ length: count }, (_, i) => [[10, 0], [18, 6], [10, 6], [18, 0]].map(([x, y]) => ({ x: x! + 30 * i, y: y! }))).flat();
+    const { loopArea, loops } = untangleRing([{ x: 0, y: 0 }, ...twists, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }]);
+    assert.equal(loops.length, count);
+    assert.ok(Math.abs(loopArea - 12 * count) < 1e-9, `${count}: ${loopArea}`);
+  }
 });
 
 test('changing the bones that bend artwork keeps hand corrections except for a removed bone', () => {
@@ -500,7 +544,7 @@ test('inner corners follow the bend smoothly and respect weights painted against
 test('inside hard envelopes balanced weights follow r²/(d²+r²) using segment distance, not joints', () => {
   // The long bone's joints are ~200 units away, but its segment passes 20–60 units below the square.
   let rig = createRigBone(EMPTY_RIG, 'long', null, { x: -200, y: 60 }, { x: 240, y: 60 });
-  rig = createRigBone(rig, 'short', null, { x: 20, y: -20 }, { x: 30, y: -20 });
+  rig = createRigBone(rig, 'short', 'long', { x: 20, y: -20 }, { x: 30, y: -20 });
   const spacing = 8;
   const source = createWeightedBinding(path('M0 0 H40 V40 H0 Z'), IDENTITY, rig, spacing);
   const binding = automaticWeightedBinding(source, rig, {
@@ -561,13 +605,13 @@ test('automatic presets reweight fixed samples deterministically with normalized
 
 test('range and smoothstep softness gate influences; uncovered samples warn and choose the nearest lexical bone', () => {
   let rig = createRigBone(EMPTY_RIG, 'a', null, { x: -100, y: 0 }, { x: 100, y: 0 });
-  rig = createRigBone(rig, 'b', null, { x: -100, y: 20 }, { x: 100, y: 20 });
+  rig = setRigLocal(createRigBone(rig, 'b', 'a', { x: 100, y: 0 }, { x: 300, y: 0 }), 'b', transform(0, 20), 'setup');
   const source = createWeightedBinding(path('M0 5 H10 V10 H0 Z'), IDENTITY, rig, 5);
   const settings = { preset: 'balanced' as const, bones: [
     { boneId: 'a', range: 20, softness: 1 }, { boneId: 'b', range: 20, softness: 0 },
   ] };
   const candidate = automaticWeightedBinding(source, rig, settings);
-  const sample = candidate.parts[0]!.contours[0]![0]!, radius = automaticWeightScale(source, rig);
+  const sample = candidate.parts[0]!.contours[0]![0]!, radius = automaticWeightScale(candidate, rig);
   const t = 5 / 20, gate = 1 - t * t * (3 - 2 * t);
   const a = gate * radius ** 2 / (5 ** 2 + radius ** 2), b = radius ** 2 / (15 ** 2 + radius ** 2);
   assert.ok(Math.abs(sample.influences.find(item => item.bone === 0)!.weight - a / (a + b)) < 1e-12);

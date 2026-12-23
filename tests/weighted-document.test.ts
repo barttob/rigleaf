@@ -436,10 +436,20 @@ test('binding protection is atomic for hidden, locked and clipped leaves or ance
       doc.select(['a']); doc.rename('a', 'Temporary'); doc.undo();
       doc.select(['a', 'protected']);
       const before = capture(doc);
-      assert.throws(() => doc.bindWeighted(8), /hidden|locked|clip/);
-      unchanged(doc, before);
+      if ('clipPath' in patch) {
+        // Clipped layers are left out by name; the rest of the selection still binds, in one step.
+        const report = { bound: 0, attached: 0, skipped: [] as string[] };
+        assert.equal(doc.bindWeighted(8, report), true);
+        assert.deepEqual(report, { bound: 1, attached: 0, skipped: ['blocked'] });
+        assert.deepEqual([...doc.weightedBindings.keys()], ['a']);
+        doc.undo(); assert.equal(doc.weightedBindings.size, 0);
+      } else {
+        assert.throws(() => doc.bindWeighted(8), /hidden|locked/);
+        unchanged(doc, before);
+      }
+      const unbound = capture(doc);
       assert.throws(() => doc.unbindWeighted(), /hidden|locked|clip/);
-      unchanged(doc, before);
+      unchanged(doc, unbound);
       doc.select(['blocked']);
       const leafBefore = capture(doc);
       assert.throws(() => doc.bindWeighted(8), /hidden|locked|clip/);
@@ -448,7 +458,32 @@ test('binding protection is atomic for hidden, locked and clipped leaves or ance
   }
 });
 
-test('unsupported geometry and numerical validation fail before publishing any partial binding', () => {
+test('binding a whole character keeps parts attached to bones and binds only the loose ones', () => {
+  const doc = new ArtworkDocument(scene([group('g', [path('a'), group('shoe', [path('sole')]), path('b', { transform: transform(0, 20) })])]));
+  const [first] = chain(doc);
+  doc.select(['shoe']); doc.bindRigid(first);
+  const attached = doc.bindings.get('shoe');
+  doc.select(['g']);
+  const report = { bound: 0, attached: 0, skipped: [] as string[] };
+  assert.equal(doc.bindWeighted(8, report), true);
+  assert.deepEqual(report, { bound: 2, attached: 1, skipped: [] });
+  assert.deepEqual([...doc.weightedBindings.keys()], ['a', 'b']);
+  assert.equal(doc.bindings.get('shoe'), attached);
+  // Select all picks flat layers one by one; an attached one still stays attached beside loose ones.
+  doc.undo(); doc.select(['a', 'shoe']);
+  const mixed = { bound: 0, attached: 0, skipped: [] as string[] };
+  assert.equal(doc.bindWeighted(8, mixed), true);
+  assert.deepEqual(mixed, { bound: 1, attached: 1, skipped: [] });
+  // Selecting the attached part itself is an explicit wish to make it bend.
+  doc.select(['shoe']); assert.equal(doc.bindWeighted(8), true); assert.ok(doc.weightedBindings.has('sole'));
+  doc.undo(); doc.undo();
+  doc.select(['a', 'b']); doc.bindRigid(first); doc.select(['g']);
+  const before = capture(doc);
+  assert.throws(() => doc.bindWeighted(8), /already attached to a bone/);
+  unchanged(doc, before);
+});
+
+test('unsupported geometry and numerical validation never publish a broken binding', () => {
   const invalidPaths = [
     path('bad', { paint: { ...PAINT, stroke: '#000', dashArray: [2, 2] } }),
     path('bad', { commands: [{ type: 'M', x: 0, y: 0 }, { type: 'L', x: 5, y: 5 }] }),
@@ -458,6 +493,11 @@ test('unsupported geometry and numerical validation fail before publishing any p
     const doc = new ArtworkDocument(scene([path('a'), invalid]));
     chain(doc);
     doc.select(['a', 'bad']);
+    const report = { bound: 0, attached: 0, skipped: [] as string[] };
+    assert.equal(doc.bindWeighted(8, report), true);
+    assert.deepEqual(report, { bound: 1, attached: 0, skipped: ['bad'] });
+    assert.deepEqual([...doc.weightedBindings.keys()], ['a']);
+    doc.undo(); doc.select(['bad']);
     const before = capture(doc);
     assert.throws(() => doc.bindWeighted(8));
     unchanged(doc, before);

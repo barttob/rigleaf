@@ -182,6 +182,8 @@ function validateTransform(matrix: Affine): void {
   inverse(matrix);
 }
 
+/** Filled in while binding a selection, so the outcome can be explained. */
+export interface WeightedBindReport { bound: number; attached: number; readonly skipped: string[] }
 function sameWeightedBinding(a: WeightedBinding, b: WeightedBinding): boolean {
   return a.spacing === b.spacing
     && (a.manual?.length ?? 0) === (b.manual?.length ?? 0)
@@ -803,23 +805,45 @@ export class ArtworkDocument {
     return this.replace('Detach rigid binding', replacements, this.selected, bindings);
   }
 
-  /** Without a spacing, each path gets one that suits its thickness. */
-  bindWeighted(spacing?: number): boolean {
+  /** Without a spacing, each path gets one that suits its thickness. Artwork inside the selection that is already
+   * attached to a bone keeps its attachment, and layers that cannot bend are left out; `report` says which. */
+  bindWeighted(spacing?: number, report: WeightedBindReport = { bound: 0, attached: 0, skipped: [] }): boolean {
     this.requireIdle();
     this.requireSetup();
     if (spacing !== undefined && (!Number.isFinite(spacing) || spacing < MIN_WEIGHTED_SPACING || spacing > MAX_WEIGHTED_SPACING)) {
       throw new Error(`Sample spacing must be between ${MIN_WEIGHTED_SPACING} and ${MAX_WEIGHTED_SPACING}`);
     }
-    const paths = this.selectedPaths();
-    if (!paths.length) return false;
+    const chosen = new Set(this.selected), found = this.selectedPaths(true);
+    if (!found.length) return false;
     if (!this.rig.bones.length) throw new Error('Create a bone before binding artwork');
+    // Attached parts count as picked for bending only when they are selected themselves, with nothing loose beside them.
+    const loose: PathNode[] = [], picked: PathNode[] = [];
+    for (const node of found) {
+      let id: string | null | undefined = this.weightedBindings.has(node.id) ? null : node.id;
+      while (id != null && !this.bindings.has(id) && !chosen.has(id)) id = this.parentId(id);
+      if (id == null || !this.bindings.has(id)) loose.push(node);
+      else if (chosen.has(id)) picked.push(node);
+    }
+    const paths = loose.length ? loose : picked;
+    report.attached = found.length - paths.length;
+    if (!paths.length) throw new Error('Everything here is already attached to a bone. Select only the part that should bend.');
     const evaluation = evaluateRigid(this.scene, this.rig, this.bindings, 'setup');
     const replacements = new Map<string, readonly SceneNode[]>();
     let bindings: Map<string, RigidBinding> | undefined;
     let weighted: Map<string, WeightedBinding> | undefined;
+    let failure: unknown;
     for (const node of paths) {
-      const binding = spacing === undefined ? createFittedWeightedBinding(node, evaluation.world(node.id), this.rig, this.scene)
-        : createWeightedBinding(node, evaluation.world(node.id), this.rig, spacing, this.scene);
+      let binding: WeightedBinding;
+      try {
+        this.requireUnclipped(node);
+        binding = spacing === undefined ? createFittedWeightedBinding(node, evaluation.world(node.id), this.rig, this.scene)
+          : createWeightedBinding(node, evaluation.world(node.id), this.rig, spacing, this.scene);
+      } catch (error) {
+        failure ??= error;
+        report.skipped.push(node.name);
+        continue;
+      }
+      report.bound++;
       const previous = this.weightedBindings.get(node.id);
       if (!previous || !sameWeightedBinding(previous, binding)) {
         weighted ??= new Map(this.weightedBindings);
@@ -832,6 +856,7 @@ export class ArtworkDocument {
         if (!sameTransform(transform, node.transform)) replacements.set(node.id, [{ ...node, transform }]);
       }
     }
+    if (!report.bound) throw failure;
     return this.replace('Bind with automatic weights', replacements, this.selected, bindings ?? this.bindings, weighted ?? this.weightedBindings);
   }
 
@@ -1629,7 +1654,11 @@ export class ArtworkDocument {
     }).map(id => this.node(id));
   }
 
-  private selectedPaths(): PathNode[] {
+  private requireUnclipped(node: SceneNode): void {
+    if (this.ancestorFlag(node.id, ancestor => ancestor.clipPath !== null)) throw new Error(`Cannot deform clipped artwork: ${node.name}`);
+  }
+
+  private selectedPaths(allowClipped = false): PathNode[] {
     const roots = this.selectedRoots();
     this.requireEditable(roots, true);
     const paths: PathNode[] = [];
@@ -1639,11 +1668,7 @@ export class ArtworkDocument {
     };
     for (const node of roots) visit(node);
     this.requireEditable(paths, false);
-    for (const node of paths) {
-      if (this.ancestorFlag(node.id, ancestor => ancestor.clipPath !== null)) {
-        throw new Error(`Cannot deform clipped artwork: ${node.name}`);
-      }
-    }
+    if (!allowClipped) for (const node of paths) this.requireUnclipped(node);
     return paths;
   }
 

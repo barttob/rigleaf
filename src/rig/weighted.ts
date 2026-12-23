@@ -8,7 +8,7 @@ import type { PathNode, SvgScene } from '../scene/types.ts';
 import { evaluateRig } from './authoring.ts';
 import type { EvaluatedRigBone, RigMode, RigState } from './authoring.ts';
 import { bentJoints, creaseRing } from './crease.ts';
-import { limbBones } from './limb.ts';
+import { limbBones, spreadLimbs } from './limb.ts';
 import { skinPoint } from './skinning.ts';
 import type { Influence } from './skinning.ts';
 
@@ -252,7 +252,11 @@ export function automaticWeightedBinding(binding: WeightedBinding, rig: RigState
       }
       if (!influences.length) uncovered++;
       return Object.freeze({ point: sample.point, influences: normalizeWeights(influences, boneIds.length, nearest) });
-    })))),
+    }))).map((ring, c) => {
+      const spread = spreadLimbs(ring, bones);
+      return spread ? Object.freeze(ring.map((sample, v) => manual.has(`${p}:${c}:${v}`) || spread[v] === sample.influences ? sample
+        : Object.freeze({ point: sample.point, influences: normalizeWeights(spread[v]!, boneIds.length, 0) }))) : ring;
+    })),
   })));
   const warnings = binding.warnings.filter(warning => !warning.startsWith(AUTOMATIC_WARNING));
   if (uncovered) warnings.push(`${AUTOMATIC_WARNING}${uncovered} uncovered contour samples use the nearest bone. Increase bone range to cover them.`);
@@ -370,8 +374,15 @@ const FAULTS = {
   overlap: 'Separate pieces of this shape overlap. Bend it less.',
   gradient: 'The gradient of this shape cannot be drawn in this pose. Bend it less.',
 } as const;
-/** Loops and crossings smaller than this share of a shape's rest area are too small to notice. */
+/** Loops and crossings smaller than this share of a shape's rest area are too small to notice, */
 const VISIBLE_LOOP = 0.0025;
+/** as long as they also stay within about this many squares of the outline's sample spacing. */
+const VISIBLE_SQUARES = 1.5;
+function visibleArea(ring: readonly Point[]): number {
+  let perimeter = 0;
+  for (let i = 0; i < ring.length; i++) { const a = ring[i]!, b = ring[(i + 1) % ring.length]!; perimeter += Math.hypot(b.x - a.x, b.y - a.y); }
+  return Math.min(VISIBLE_LOOP * ringArea(ring), VISIBLE_SQUARES * (perimeter / ring.length) ** 2);
+}
 /** Area of a hole's edge that has slipped past the outer edge, as a strip along the outside. */
 function escapedArea(outer: readonly Point[], hole: readonly Point[]): number {
   let area = 0;
@@ -399,10 +410,12 @@ function posedMesh(id: string, fill: string, rest: RestMesh, contours: readonly 
     assertSimpleShape({ id, fill, contours });
     return { triangles: triangulateContours(contours), fault: null };
   } catch { /* Folded or creased: mesh the outline without its loops instead. */ }
-  let fault: string | null = null, offset = 0;
+  let fault: string | null = null, offset = 0, torn = 0;
   const source: number[] = [], folds: number[] = [], kept = contours.map((ring, index) => {
     const untangled = untangleRing(ring);
-    if (untangled.loopArea > VISIBLE_LOOP * ringArea(rest.contours[index]!)) fault = FAULTS.folds;
+    // Several small tears are as visible as one big one, and on a big shape even a small share of it shows.
+    torn += untangled.loopArea;
+    if (torn > visibleArea(rest.contours[index]!)) fault = FAULTS.folds;
     for (const vertex of untangled.kept) source.push(offset + vertex);
     // Folded-over pieces are drawn first, under the main surface.
     if (index === 0) for (const loop of untangled.loops) if (loop.length > 2) {
@@ -416,7 +429,7 @@ function posedMesh(id: string, fill: string, rest: RestMesh, contours: readonly 
     else {
       // An outline thinning to nothing for a moment is not worth a warning; a hole poking out of its shape is.
       const escaped = kept.slice(1).reduce((sum, hole) => sum + escapedArea(kept[0]!, hole), 0);
-      if (escaped > VISIBLE_LOOP * ringArea(rest.contours[0]!) || (kept.length > 2 && !escaped)) fault = FAULTS.hole;
+      if (escaped > visibleArea(rest.contours[0]!) || (kept.length > 2 && !escaped)) fault = FAULTS.hole;
     }
   }
   try { return { triangles: [...folds, ...triangulateContours(kept).map(vertex => source[vertex]!)], fault }; }

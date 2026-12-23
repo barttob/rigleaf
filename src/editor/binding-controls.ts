@@ -1,15 +1,23 @@
-import type { ArtworkDocument } from './document.ts';
+import type { ArtworkDocument, WeightedBindReport } from './document.ts';
 import { MIN_WEIGHTED_SPACING, MAX_WEIGHTED_SPACING } from '../rig/weighted.ts';
 import type { SceneNode } from '../scene/types.ts';
 
 export interface BindingControlsOptions {
   readonly getDocument: () => ArtworkDocument | null;
-  readonly onCommand: (label:string,command:(document:ArtworkDocument)=>boolean) => void;
+  readonly onCommand: (label:string|(()=>string),command:(document:ArtworkDocument)=>boolean) => void;
 }
 function make<K extends keyof HTMLElementTagNameMap>(tag:K,className='',text?:string):HTMLElementTagNameMap[K] {
   const element = document.createElement(tag); element.className = className;
   if (text !== undefined) element.textContent = text;
   return element;
+}
+
+function layers(count:number):string { return count+(count === 1 ? ' layer' : ' layers'); }
+function describeBind({bound,attached,skipped}:WeightedBindReport):string {
+  const named = skipped.slice(0,2).join(', ')+(skipped.length > 2 ? ' and '+(skipped.length-2)+' more' : '');
+  return layers(bound)+' can now bend.'
+    +(attached ? ' Kept '+layers(attached)+' already attached to bones.' : '')
+    +(skipped.length ? ' Left out '+named+': clipped, dashed or unsupported artwork cannot bend.' : '');
 }
 
 /** Explicit Setup commands; dropdowns are never inferred from untrusted SVG references. */
@@ -114,7 +122,9 @@ export class BindingControls {
     detachWeighted.type = 'button'; detachWeighted.id = 'unbind-weighted';
     detachWeighted.disabled = !editable || !bound.length;
     auto.addEventListener('click',() => {
-      if (!auto.disabled) this.options.onCommand('Weighted geometry generated.',document => document.bindWeighted(density.value.trim() ? Number(density.value) : undefined));
+      if (auto.disabled) return;
+      const report: WeightedBindReport = {bound:0,attached:0,skipped:[]};
+      this.options.onCommand(() => describeBind(report),document => document.bindWeighted(density.value.trim() ? Number(density.value) : undefined,report));
     });
     detachWeighted.addEventListener('click',() => {
       if (!detachWeighted.disabled) this.options.onCommand('Weighted geometry detached.',document => document.unbindWeighted());

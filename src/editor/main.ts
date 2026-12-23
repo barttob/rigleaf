@@ -448,7 +448,7 @@ function updateActions(): void {
   element('history-status').textContent = workspace.canUndo ? 'Last edit: '+workspace.undoLabel : 'No document edits';
   scheduleCompletedAutosave();
 }
-function runCommand(label: string,command: (document: ArtworkDocument) => boolean,weightCommand = false): boolean {
+function runCommand(label: string | (() => string),command: (document: ArtworkDocument) => boolean,weightCommand = false): boolean {
   if (!weightCommand && weightControls.posedPreview) { status.textContent = 'Return to the rest view before editing artwork or bones.'; return false; }
   if (!model || stageGesture || boneGesture || weightGesture) return false;
   timeline.pause();
@@ -460,7 +460,7 @@ function runCommand(label: string,command: (document: ArtworkDocument) => boolea
       for (const node of topSelection()) if (node.kind === 'group') expanded.add(node.id);
       refreshDocument();
     }
-    status.textContent = changed ? label : 'No change.';
+    status.textContent = !changed ? 'No change.' : typeof label === 'string' ? label : label();
     return changed;
   } catch (error) { showError(error); return false; }
 }
