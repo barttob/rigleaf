@@ -5,8 +5,9 @@ import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-
 import { IDENTITY, inverse, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import { EMPTY_RIG, evaluateRig, rigDescendants, type BoneEdit, type BoneInfluence, type EvaluatedRigBone, type RigMode, type RigSelection, type RigState } from '../rig/authoring.ts';
 import { EMPTY_BINDINGS, evaluateRigid, type RigidBindings } from '../rig/binding.ts';
-import { EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, transformWeightedEvaluation, type WeightedBinding, type WeightedBindings, type WeightedEvaluation } from '../rig/weighted.ts';
+import { EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, transformWeightedEvaluation, type WeightedBinding, type WeightedBindings, type WeightedEvaluation, isPoseWarning } from '../rig/weighted.ts';
 import { MAX_WEIGHT_STROKE_POINTS, type WeightBrush, type WeightVertex } from '../rig/weight-edit.ts';
+import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM } from '../project/types.ts';
 import type { PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
 
 export type EditorTool = 'select' | 'pan' | 'rotate' | 'scale' | 'bone' | 'weights';
@@ -17,15 +18,16 @@ export interface WeightEditing {
   /** Null selects vertices instead of painting. */
   readonly brush: WeightBrush | null;
 }
-export interface Camera { readonly x: number; readonly y: number; readonly zoom: number }
+export interface Camera { readonly x: number; readonly y: number; readonly zoom: number; readonly fitted?: boolean }
 export interface SelectionBounds { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 export interface StageOptions {
   readonly onSelect: (id: string | null, additive: boolean) => void;
   readonly onCameraChange: (camera: Camera) => void;
-  readonly onTransform: (phase: 'start' | 'preview' | 'commit' | 'cancel', delta: Affine) => boolean;
+  /** `turn` is the unwrapped rotation of the whole drag in radians (0 for moves and scales). */
+  readonly onTransform: (phase: 'start' | 'preview' | 'commit' | 'cancel', delta: Affine, turn: number) => boolean;
   readonly onSelectBone: (selection: RigSelection | null) => void;
   readonly onCreateBone: (parentId: string | null, start: Point, end: Point) => boolean;
-  readonly onBoneTransform: (phase: 'start' | 'preview' | 'commit' | 'cancel', selection: RigSelection, edit: BoneEdit) => boolean;
+  readonly onBoneTransform: (phase: 'start' | 'preview' | 'commit' | 'cancel', selection: RigSelection, edit: BoneEdit, turn: number) => boolean;
   readonly onSelectWeightVertex?: (vertex: WeightVertex | null, additive: boolean) => void;
   readonly onWeightTarget?: (nodeId: string) => void;
   /** Dragging the selected bone's influence capsule edge commits an explicit range on release. */
@@ -38,8 +40,6 @@ export interface StageOptions {
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const MIN_ZOOM = 0.01;
-const MAX_ZOOM = 16;
 const FIT_PADDING = 48;
 let nextClipId = 0;
 
@@ -61,6 +61,12 @@ function transformAttribute(components: readonly number[], label: string): strin
 function transform(element: SVGElement, components: readonly number[], label: string): void {
   const value = transformAttribute(components, label);
   if (element.getAttribute('transform') !== value) element.setAttribute('transform', value);
+}
+
+function applyVisibility(element: SVGElement, node: SceneNode): void {
+  if (node.visible) return;
+  if (node.kind === 'path' && node.keepBoundsWhenHidden) element.setAttribute('visibility', 'hidden');
+  else element.setAttribute('display', 'none');
 }
 
 function paint(element: SVGElement, style: PaintStyle, gradients: ReadonlyMap<string,string>): void {
@@ -140,7 +146,7 @@ function sceneImage(scene: SvgScene, background: string): string {
     const element = svgElement(document, node.kind === 'group' ? 'g' : 'path');
     transform(element, node.transform, node.id);
     element.setAttribute('opacity', String(node.opacity));
-    if (!node.visible) element.setAttribute('display', 'none');
+    applyVisibility(element, node);
     if (node.clipPath !== null) element.setAttribute('clip-path', `url(#${node.clipPath})`);
     paint(element, node.paint, gradients);
     if (node.kind === 'group') for (const child of node.children) element.append(build(child));
@@ -165,6 +171,11 @@ interface StageNode {
   readonly clipped: boolean;
 }
 type TransformMode = 'translate' | 'rotate' | 'scale';
+/** Continue an unwrapped angle: pointer samples more than half a turn apart are ambiguous. */
+function continueTurn(turn: number, pivot: Point, origin: Point, point: Point): number {
+  const angle = Math.atan2(point.y - pivot.y, point.x - pivot.x) - Math.atan2(origin.y - pivot.y, origin.x - pivot.x);
+  return angle - Math.round((angle - turn) / (2 * Math.PI)) * 2 * Math.PI;
+}
 interface BoneDrag {
   readonly selection: RigSelection;
   readonly start: Point;
@@ -177,6 +188,7 @@ interface BoneDraft {
   readonly enabled: boolean;
 }
 interface Drag {
+  turn: number;
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
@@ -213,6 +225,11 @@ export class ArtworkStage {
   private readonly svg: SVGSVGElement;
   private readonly cameraElement: SVGGElement;
   private readonly artwork: SVGGElement;
+  private locateGhost: {
+    layer: SVGGElement;
+    ancestors: Map<SVGGraphicsElement, SVGGElement>;
+    targets: Map<StageNode, string>;
+  } | null = null;
   private readonly background: SVGRectElement;
   private readonly clipRect: SVGRectElement;
   private readonly clipDefinitions: SVGDefsElement;
@@ -221,6 +238,8 @@ export class ArtworkStage {
   private readonly handles: SVGGElement;
   private readonly rotationStem: SVGLineElement;
   private readonly rotationHandle: SVGCircleElement;
+  private readonly pivotMarker: SVGPathElement;
+  private centeredPivot: boolean | null = null;
   private readonly scaleHandles: readonly SVGRectElement[];
   private readonly skeletonOverlay: SVGGElement;
   private readonly envelopeOverlay: SVGGElement;
@@ -238,6 +257,10 @@ export class ArtworkStage {
   private influencePreview: { boneId: string; range: number; softness: number } | null = null;
   private influenceDrag: { pointerId: number; boneId: string; range: number; softness: number } | null = null;
   private pointer: { readonly x: number; readonly y: number } | null = null;
+  private readonly touches = new Map<number, Point>();
+  /** Selection before the first finger landed; a two-finger gesture must not change it. */
+  private touchSelection: { ids: readonly string[]; bone: RigSelection | null } = { ids: [], bone: null };
+  private pinch: { distance: number; x: number; y: number; camera: Camera } | null = null;
   private meshVisible = false;
   private weightedFrames = new Map<string, WeightedEvaluation>();
   private animationPreview: AnimationPreview | null = null;
@@ -351,7 +374,12 @@ export class ArtworkStage {
     this.brushOverlay.setAttribute('vector-effect', 'non-scaling-stroke');
     this.brushOverlay.setAttribute('pointer-events', 'none');
     this.brushOverlay.setAttribute('display', 'none');
-    this.cameraElement.append(this.background, this.artwork, this.boardsLayer, this.meshOverlay, this.envelopeOverlay, this.outline, this.handles, this.skeletonOverlay, this.brushOverlay, this.boardHandles);
+    this.pivotMarker = svgElement(document, 'path');
+    this.pivotMarker.id = 'rotation-pivot';
+    this.pivotMarker.setAttribute('d', 'M-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z M-4 0H4 M0 -4V4');
+    this.pivotMarker.setAttribute('pointer-events', 'none');
+    this.pivotMarker.setAttribute('display', 'none');
+    this.cameraElement.append(this.boardsLayer, this.background, this.artwork, this.meshOverlay, this.envelopeOverlay, this.outline, this.handles, this.skeletonOverlay, this.brushOverlay, this.boardHandles, this.pivotMarker);
     this.svg.append(definitions, this.clipDefinitions, this.cameraElement);
     host.append(this.svg);
 
@@ -409,7 +437,7 @@ export class ArtworkStage {
         const toLocal = inverse(artwork.world(id));
         const group = svgElement(this.svg.ownerDocument, 'g');
         const source = this.originalPaths.get(id) ?? node.element;
-        for (const name of ['data-node-id', 'opacity', 'display', 'pointer-events']) {
+        for (const name of ['data-node-id', 'opacity', 'display', 'visibility', 'pointer-events']) {
           const value = source.getAttribute(name);
           if (value !== null) group.setAttribute(name, value);
         }
@@ -430,9 +458,10 @@ export class ArtworkStage {
           (activeParentId != null && !evaluated.some(bone => bone.id === activeParentId)))) ||
       (mode === 'pose' && this.animationPreview === null && drag.gesture && drag.bone === null));
     const stroke = this.weightStroke;
-    const cancelStroke = stroke !== null && (mode !== this.rigMode || mode !== 'setup' ||
+    const cancelStroke = stroke !== null && (mode !== this.rigMode || this.animationPreview !== null ||
       selection?.id !== stroke.boneId || !evaluated.some(bone => bone.id === stroke.boneId) ||
       !weighted.has(stroke.nodeId) || !this.editableWeightTarget(stroke.nodeId));
+    if (selection || mode !== this.rigMode) this.clearLocateGhost();
     this.rig = rig;
     this.rigSelection = selection;
     this.rigMode = mode;
@@ -462,7 +491,10 @@ export class ArtworkStage {
     }
     for (const [id, group] of weightedElements) {
       const node = this.nodes.get(id)!;
-      if (!this.originalPaths.has(id)) this.originalPaths.set(id, node.element);
+      if (!this.originalPaths.has(id)) {
+        if (this.locateGhost?.targets.has(node)) node.element.removeAttribute('id');
+        this.originalPaths.set(id, node.element);
+      }
       node.element.replaceWith(group);
       node.element = group;
     }
@@ -519,8 +551,13 @@ export class ArtworkStage {
     this.renderCursor();
   }
 
-  get deformationWarnings(): readonly string[] {
-    return [...new Set([...this.weightedFrames.values()].flatMap(frame => frame.warnings))];
+  /** Layers whose current pose deforms badly. Bind-time notes stay beside the binding controls. */
+  get deformationWarnings(): readonly { readonly nodeId: string; readonly message: string }[] {
+    return [...this.weightedFrames].flatMap(([nodeId, frame]) => {
+      const problems = frame.warnings.filter(isPoseWarning);
+      if (frame.parts.length === 1) problems.forEach((text, index) => { problems[index] = text.replace(/^Part 1: /, ''); });
+      return problems.length ? [{ nodeId, message: problems.join(' ') }] : [];
+    });
   }
 
   get isMeshVisible(): boolean { return this.meshVisible; }
@@ -532,6 +569,7 @@ export class ArtworkStage {
 
   /** Inactive artboards render as clickable static previews in a row beside the active one. */
   setBoardPreviews(boards: readonly { readonly id: string; readonly name: string; readonly scene: SvgScene }[], activeId: string | null): void {
+    if (activeId !== this.activeBoard) this.clearLocateGhost();
     this.boards = boards;
     this.activeBoard = activeId;
     this.renderBoards();
@@ -991,7 +1029,7 @@ export class ArtworkStage {
       transform(element, node.transform, node.id);
       if (node.clipPath !== null) element.setAttribute('clip-path', `url(#${clipIds.get(node.clipPath)!})`);
       element.setAttribute('opacity', String(node.opacity));
-      if (!node.visible) element.setAttribute('display', 'none');
+      applyVisibility(element, node);
       paint(element, node.paint, gradientIds);
       const visible = parentVisible && node.visible;
       const locked = parentLocked || node.locked;
@@ -1022,6 +1060,11 @@ export class ArtworkStage {
       this.meshOverlay.replaceChildren();
       this.renderRig();
     }
+    // Import and its undo/redo replace the canvas as well as the artwork. A plain
+    // extent edit keeps the zoom stable so resize handles stay under the pointer.
+    const replacedCanvas = this.fitted && this.scene && this.scene.root.children !== scene.root.children &&
+      (this.scene.width !== scene.width || this.scene.height !== scene.height);
+    this.clearLocateGhost();
     this.scene = scene;
     this.animationPreview = null;
     this.selectedIds = reset ? [] : this.selectedIds.filter(id => nodes.has(id));
@@ -1040,7 +1083,7 @@ export class ArtworkStage {
     this.background.dataset.nodeId = scene.root.id;
     this.background.removeAttribute('display');
     this.renderSelection();
-    if (reset) this.fit();
+    if (reset || replacedCanvas) this.fit();
   }
 
   select(ids: readonly string[]): void {
@@ -1048,7 +1091,11 @@ export class ArtworkStage {
     for (const id of ids) {
       if (!this.nodes.has(id)) throw new Error(`Unknown scene node: ${id}`);
     }
-    this.selectedIds = [...new Set(ids)];
+    const selected = [...new Set(ids)];
+    if (this.locateGhost && (selected.length !== this.selectedIds.length || selected.some((id, i) => id !== this.selectedIds[i]))) {
+      this.clearLocateGhost();
+    }
+    this.selectedIds = selected;
     this.renderSelection();
     this.renderMesh();
   }
@@ -1069,32 +1116,112 @@ export class ArtworkStage {
     this.renderMesh();
   }
 
-  get projectCamera(): Camera { return { ...this.camera }; }
+  get projectCamera(): Camera { return this.fitted ? { ...this.camera, fitted:true } : { ...this.camera }; }
 
   restoreCamera(camera: Camera): void {
     this.assertAlive();
+    if (camera.fitted) { this.fit(); return; }
     const x = finite(camera.x, 'Camera x'), y = finite(camera.y, 'Camera y');
     if (!(finite(camera.zoom, 'Camera zoom') > 0)) throw new Error('Camera zoom must be positive');
     const size = this.svg.getBoundingClientRect();
     this.width = size.width;
     this.height = size.height;
     this.fitted = false;
-    this.updateCamera(x, y, Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camera.zoom)));
+    this.updateCamera(x, y, Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, camera.zoom)));
   }
 
   fit(): void {
     this.assertAlive();
+    this.clearLocateGhost();
     this.fitted = true;
-    if (!this.scene) return;
+    if (this.scene) this.fitBounds(0, 0, this.scene.width, this.scene.height);
+  }
+
+  /** Frames the selection. Returns true when offboard artwork is shown as a ghost. */
+  locateSelection(): boolean {
+    const bounds = this.selectionBounds();
+    if (!bounds || !this.scene) return false;
+    this.fitted = false;
+    this.fitBounds(bounds.x, bounds.y, bounds.width, bounds.height);
+    if (this.locateGhost) return true;
+    if (bounds.x >= 0 && bounds.y >= 0 &&
+      bounds.x + bounds.width <= this.scene.width && bounds.y + bounds.height <= this.scene.height) return false;
+
+    // Reference only normalized stage geometry. Keep the original artboard clip and
+    // put the ghost behind its opaque background so on-board pixels never double up.
+    const document = this.svg.ownerDocument;
+    const layer = svgElement(document, 'g');
+    layer.setAttribute('class', 'locate-ghost');
+    layer.setAttribute('aria-hidden', 'true');
+    layer.setAttribute('pointer-events', 'none');
+    const targets = new Map<StageNode, string>();
+    const ancestors = new Map<SVGGraphicsElement, SVGGElement>();
+    const selected = new Set(this.selectedIds);
+    const branches = new Set<string>();
+    for (const id of selected) {
+      let parent = this.nodes.get(id)!.parentId;
+      while (parent !== null && !branches.has(parent)) {
+        branches.add(parent);
+        parent = this.nodes.get(parent)!.parentId;
+      }
+    }
+    const append = (node: SceneNode, parent: SVGGElement): void => {
+      const source = this.nodes.get(node.id)!;
+      if (!source.visible) return;
+      if (selected.has(node.id)) {
+        const use = svgElement(document, 'use');
+        const id = `${this.clipIdPrefix}locate-${targets.size}`;
+        targets.set(source, id);
+        use.setAttribute('href', `#${id}`);
+        parent.append(use);
+      } else if (node.kind === 'group' && branches.has(node.id)) {
+        // Retain ancestor clips and compositing without copying unrelated geometry.
+        const group = source.element.cloneNode(false) as SVGGElement;
+        group.removeAttribute('data-node-id');
+        ancestors.set(source.element, group);
+        parent.append(group);
+        for (const child of node.children) append(child, group);
+      }
+    };
+    append(this.scene.root, layer);
+    if (!targets.size) return false;
+    this.locateGhost = { layer, ancestors, targets };
+    this.syncLocateGhost();
+    this.background.before(layer);
+    return true;
+  }
+
+  private syncLocateGhost(): void {
+    if (!this.locateGhost) return;
+    // Weighted geometry may replace a target, and animated parents move independently.
+    for (const [node, id] of this.locateGhost.targets) {
+      if (node.element.id !== id) node.element.id = id;
+    }
+    for (const [source, group] of this.locateGhost.ancestors) {
+      for (const name of ['transform', 'opacity']) {
+        const value = source.getAttribute(name)!;
+        if (group.getAttribute(name) !== value) group.setAttribute(name, value);
+      }
+    }
+  }
+
+  private clearLocateGhost(): void {
+    if (!this.locateGhost) return;
+    this.locateGhost.layer.remove();
+    for (const node of this.locateGhost.targets.keys()) node.element.removeAttribute('id');
+    this.locateGhost = null;
+  }
+
+  private fitBounds(x: number, y: number, width: number, height: number): void {
     const size = this.svg.getBoundingClientRect();
     this.width = size.width;
     this.height = size.height;
     if (!this.width || !this.height) return;
-    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
-      Math.min(Math.max(1, this.width - 2 * FIT_PADDING) / this.scene.width,
-        Math.max(1, this.height - 2 * FIT_PADDING) / this.scene.height)));
-    this.updateCamera((this.width - this.scene.width * zoom) / 2,
-      (this.height - this.scene.height * zoom) / 2, zoom);
+    const zoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM,
+      Math.max(1, this.width - 2 * FIT_PADDING) / width,
+      Math.max(1, this.height - 2 * FIT_PADDING) / height));
+    this.updateCamera((this.width - width * zoom) / 2 - x * zoom,
+      (this.height - height * zoom) / 2 - y * zoom, zoom);
   }
 
   zoomBy(factor: number): void {
@@ -1102,6 +1229,47 @@ export class ArtworkStage {
     if (!(finite(factor, 'Zoom factor') > 0)) throw new Error('Zoom factor must be positive');
     if (!this.scene) return;
     this.zoomAt(factor, this.width / 2, this.height / 2);
+  }
+
+  /** Artboard coordinates. The center covers the whole artwork selection; the origin needs a single layer. */
+  rotationPivot(center: boolean): Point | null {
+    this.assertAlive();
+    return this.resolvePivot(center);
+  }
+
+  setRotationPivot(center: boolean | null): void {
+    this.assertAlive();
+    if (this.centeredPivot === center) return;
+    this.centeredPivot = center;
+    this.renderPivot();
+  }
+
+  private resolvePivot(center: boolean, bounds?: SelectionBounds | null): Point | null {
+    if (this.rigSelection || !this.selectedIds.length || (!center && this.selectedIds.length !== 1)) return null;
+    if (this.selectedIds.some(id => !this.nodes.get(id)?.visible || id === this.scene?.root.id)) return null;
+    const id = this.selectedIds[0]!;
+    const node = this.nodes.get(id)!;
+    if (center) {
+      if (bounds === undefined) bounds = this.selectionBounds();
+      return bounds && { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    }
+    const world = this.animationPreview?.artwork.get(id)?.world;
+    if (world) return { x: world[4], y: world[5] };
+    const camera = this.cameraElement.getCTM();
+    const matrix = node.element.getCTM();
+    if (!camera || !matrix) return null;
+    const relative = camera.inverse().multiply(matrix);
+    return { x: relative.e, y: relative.f };
+  }
+
+  private renderPivot(bounds?: SelectionBounds | null): void {
+    const pivot = this.centeredPivot === null ? null : this.resolvePivot(this.centeredPivot, bounds);
+    if (!pivot) {
+      this.pivotMarker.setAttribute('display', 'none');
+      return;
+    }
+    this.pivotMarker.setAttribute('transform', `translate(${pivot.x} ${pivot.y}) scale(${1 / this.camera.zoom})`);
+    this.pivotMarker.removeAttribute('display');
   }
 
   selectionBounds(): SelectionBounds | null {
@@ -1189,14 +1357,16 @@ export class ArtworkStage {
   }
 
   private zoomAt(factor: number, x: number, y: number): void {
-    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.camera.zoom * factor));
+    const zoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, this.camera.zoom * factor));
     const ratio = zoom / this.camera.zoom;
     this.fitted = false;
     this.updateCamera(x - (x - this.camera.x) * ratio, y - (y - this.camera.y) * ratio, zoom);
   }
 
   private renderSelection(): void {
+    this.syncLocateGhost();
     const bounds = this.selectionBounds();
+    if (this.centeredPivot !== null) this.renderPivot(bounds);
     if (!bounds) {
       this.outline.setAttribute('display', 'none');
       this.handles.setAttribute('display', 'none');
@@ -1417,6 +1587,16 @@ export class ArtworkStage {
       this.evaluatedRig.some(bone => bone.id === id) ? { id, part } : null;
   }
 
+  /** A joint sitting on its parent's tip bends the parent; dragging it off would tear the limb. Alt grabs the joint. */
+  private grabbedBone(event: PointerEvent): RigSelection | null {
+    const hit = this.hitBone(event.target);
+    if (hit?.part !== 'joint' || event.altKey || this.tool === 'bone') return hit;
+    const bone = this.evaluatedRig.find(candidate => candidate.id === hit.id)!;
+    const parent = this.evaluatedRig.find(candidate => candidate.id === bone.parentId);
+    return parent && Math.hypot(bone.start.x - parent.end.x, bone.start.y - parent.end.y) * this.camera.zoom < 1
+      ? { id: parent.id, part: 'tip' } : hit;
+  }
+
   private selectedAncestor(id: string | null): string | null {
     let selected: string | null = null;
     while (id !== null && id !== this.scene?.root.id) {
@@ -1453,21 +1633,20 @@ export class ArtworkStage {
     if (drag.mode !== 'translate' &&
       Math.hypot(drag.origin.x - drag.pivot.x, drag.origin.y - drag.pivot.y) === 0) return;
     drag.gesture = true;
-    if (!this.options.onTransform('start', IDENTITY)) drag.gesture = false;
+    if (!this.options.onTransform('start', IDENTITY, 0)) drag.gesture = false;
   }
 
   private previewTransform(drag: Drag, event: PointerEvent): void {
     if (!drag.gesture || !drag.pivot) return;
     const point = this.artboardPoint(event.clientX, event.clientY);
     const pivot = drag.pivot;
-    let delta: Affine;
+    let delta: Affine, turn = 0;
     if (drag.mode === 'translate') {
       delta = [1, 0, 0, 1, point.x - drag.origin.x, point.y - drag.origin.y];
     } else if (drag.mode === 'rotate') {
       if (point.x === pivot.x && point.y === pivot.y) return;
-      const angle = Math.atan2(point.y - pivot.y, point.x - pivot.x) -
-        Math.atan2(drag.origin.y - pivot.y, drag.origin.x - pivot.x);
-      const c = Math.cos(angle), s = Math.sin(angle);
+      turn = continueTurn(drag.turn, pivot, drag.origin, point);
+      const c = Math.cos(turn), s = Math.sin(turn);
       delta = [c, s, -s, c, pivot.x - c * pivot.x + s * pivot.y, pivot.y - s * pivot.x - c * pivot.y];
     } else {
       const distance = Math.hypot(point.x - pivot.x, point.y - pivot.y);
@@ -1476,9 +1655,10 @@ export class ArtworkStage {
       const scale = distance / Math.hypot(drag.origin.x - pivot.x, drag.origin.y - pivot.y);
       delta = [scale, 0, 0, scale, pivot.x * (1 - scale), pivot.y * (1 - scale)];
     }
-    if (delta.every((value, index) => value === drag.delta[index])) return;
+    if (turn === drag.turn && delta.every((value, index) => value === drag.delta[index])) return;
     drag.delta = delta;
-    if (!this.options.onTransform('preview', delta)) {
+    drag.turn = turn;
+    if (!this.options.onTransform('preview', delta, turn)) {
       this.pendingClick = { id: null, additive: false, suppress: true };
       this.finishDrag(true);
     }
@@ -1489,7 +1669,7 @@ export class ArtworkStage {
     if (!bone) return;
     if (!drag.attempted) {
       drag.attempted = true;
-      drag.gesture = this.options.onBoneTransform('start', bone.selection, { kind: 'delta', delta: IDENTITY });
+      drag.gesture = this.options.onBoneTransform('start', bone.selection, { kind: 'delta', delta: IDENTITY }, 0);
       if (!drag.gesture) {
         this.pendingClick = { id: null, additive: false, suppress: true };
         this.finishDrag(true);
@@ -1499,7 +1679,12 @@ export class ArtworkStage {
     if (!drag.gesture || this.drag !== drag) return;
     const point = this.artboardPoint(event.clientX, event.clientY);
     let edit: BoneEdit;
-    if (bone.selection.part === 'tip') {
+    const pivot = bone.start;
+    const turns = bone.selection.part !== 'joint' && (point.x !== pivot.x || point.y !== pivot.y) &&
+      (drag.origin.x !== pivot.x || drag.origin.y !== pivot.y);
+    if (turns) drag.turn = continueTurn(drag.turn, pivot, drag.origin, point);
+    // Posing turns a bone at its current length; Shift opts in to stretching. Setup tips define the rest length.
+    if (bone.selection.part === 'tip' && (this.rigMode === 'setup' || event.shiftKey)) {
       edit = { kind: 'endpoint', point };
     } else if (bone.selection.part === 'joint') {
       let dx = point.x - drag.origin.x, dy = point.y - drag.origin.y;
@@ -1511,16 +1696,12 @@ export class ArtworkStage {
       }
       edit = { kind: 'delta', delta: [1, 0, 0, 1, dx, dy] };
     } else {
-      const pivot = bone.start;
-      if ((point.x === pivot.x && point.y === pivot.y) ||
-        (drag.origin.x === pivot.x && drag.origin.y === pivot.y)) return;
-      const angle = Math.atan2(point.y - pivot.y, point.x - pivot.x) -
-        Math.atan2(drag.origin.y - pivot.y, drag.origin.x - pivot.x);
-      const c = Math.cos(angle), s = Math.sin(angle);
+      if (!turns) return;
+      const c = Math.cos(drag.turn), s = Math.sin(drag.turn);
       edit = { kind: 'delta', delta: [c, s, -s, c, pivot.x - c * pivot.x + s * pivot.y, pivot.y - s * pivot.x - c * pivot.y] };
     }
     bone.edit = edit;
-    if (!this.options.onBoneTransform('preview', bone.selection, edit)) {
+    if (!this.options.onBoneTransform('preview', bone.selection, edit, drag.turn)) {
       this.pendingClick = { id: null, additive: false, suppress: true };
       this.finishDrag(true);
     }
@@ -1619,11 +1800,11 @@ export class ArtworkStage {
         drag.gesture = false;
         if (drag.bone) {
           const edit: BoneEdit = cancel ? { kind: 'delta', delta: IDENTITY } : drag.bone.edit;
-          const accepted = this.options.onBoneTransform(cancel ? 'cancel' : 'commit', drag.bone.selection, edit);
-          if (!cancel && !accepted) this.options.onBoneTransform('cancel', drag.bone.selection, { kind: 'delta', delta: IDENTITY });
+          const accepted = this.options.onBoneTransform(cancel ? 'cancel' : 'commit', drag.bone.selection, edit, cancel ? 0 : drag.turn);
+          if (!cancel && !accepted) this.options.onBoneTransform('cancel', drag.bone.selection, { kind: 'delta', delta: IDENTITY }, 0);
         } else {
-          const accepted = this.options.onTransform(cancel ? 'cancel' : 'commit', cancel ? IDENTITY : drag.delta);
-          if (!cancel && !accepted) this.options.onTransform('cancel', IDENTITY);
+          const accepted = this.options.onTransform(cancel ? 'cancel' : 'commit', cancel ? IDENTITY : drag.delta, cancel ? 0 : drag.turn);
+          if (!cancel && !accepted) this.options.onTransform('cancel', IDENTITY, 0);
         }
       }
     } finally {
@@ -1631,7 +1812,36 @@ export class ArtworkStage {
     }
   }
 
+  private pinchPoints(): { distance: number; x: number; y: number } {
+    const [a, b] = [...this.touches.values()] as [Point, Point], rect = this.svg.getBoundingClientRect();
+    return { distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)), x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top };
+  }
+
+  /** A second finger turns whatever the first one started into navigation. */
+  private beginPinch(): void {
+    this.pendingBrush = null;
+    this.finishInfluence(true);
+    this.finishBoardResize(true);
+    this.finishDrag(true);
+    this.pendingClick = { id: null, additive: false, suppress: true };
+    const { ids, bone } = this.touchSelection;
+    if (bone) { if (this.rigSelection?.id !== bone.id || this.rigSelection.part !== bone.part) this.options.onSelectBone(bone); }
+    else if (this.rigSelection || ids.length !== this.selectedIds.length || ids.some((id, index) => id !== this.selectedIds[index])) {
+      this.options.onSelect(ids[0] ?? null, false);
+      for (const id of ids.slice(1)) this.options.onSelect(id, true);
+    }
+    // Capture keeps both fingers reporting here even when one leaves the canvas.
+    for (const id of this.touches.keys()) this.svg.setPointerCapture(id);
+    this.pinch = { ...this.pinchPoints(), camera: this.camera };
+  }
+
   private readonly onPointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === 'touch') {
+      if (!this.touches.size) this.touchSelection = { ids: this.selectedIds, bone: this.rigSelection };
+      if (this.touches.size >= 2) return;
+      this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.touches.size === 2) { event.preventDefault(); this.beginPinch(); return; }
+    }
     if (this.drag || this.weightStroke || this.influenceDrag || this.boardResize || this.pendingBrush || (event.button !== 0 && event.button !== 1)) return;
     const pan = event.button === 1 || this.tool === 'pan' || this.space;
     this.pointer = { x: event.clientX, y: event.clientY };
@@ -1680,7 +1890,7 @@ export class ArtworkStage {
       return;
     }
     const handle = pan ? null : this.transformHandle(event.target);
-    const boneHit = pan ? null : this.hitBone(event.target);
+    const boneHit = pan ? null : this.grabbedBone(event);
     const rigInteraction = !pan && (boneHit !== null || this.tool === 'bone');
     const previousBone = this.rigSelection;
     const origin = this.artboardPoint(event.clientX, event.clientY);
@@ -1700,7 +1910,7 @@ export class ArtworkStage {
       pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
       camera: this.camera, pan, id, hitId: hit, additive, selectionHandled, handle: !rigInteraction && handle !== null,
       mode: handle ?? (this.tool === 'rotate' || this.tool === 'scale' ? this.tool : 'translate'),
-      origin, pivot: null, delta: IDENTITY,
+      origin, pivot: null, delta: IDENTITY, turn: 0,
       bone: rigInteraction && this.tool !== 'bone' && boneHit && hitBone
         ? { selection: boneHit, start: hitBone.start, edit: { kind: 'delta', delta: IDENTITY } } : null,
       draft: this.animationPreview === null && !pan && this.tool === 'bone'
@@ -1722,6 +1932,17 @@ export class ArtworkStage {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    if (this.touches.has(event.pointerId)) this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const pinch = this.pinch;
+    if (pinch) {
+      if (!this.touches.has(event.pointerId) || !this.scene) return;
+      event.preventDefault();
+      const now = this.pinchPoints();
+      const zoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, pinch.camera.zoom * now.distance / pinch.distance)), ratio = zoom / pinch.camera.zoom;
+      this.fitted = false;
+      this.updateCamera(now.x - (pinch.x - pinch.camera.x) * ratio, now.y - (pinch.y - pinch.camera.y) * ratio, zoom);
+      return;
+    }
     this.pointer = { x: event.clientX, y: event.clientY };
     this.renderBrush();
     const pending = this.pendingBrush;
@@ -1811,7 +2032,15 @@ export class ArtworkStage {
     if (!cancel) this.options.onBoneInfluence?.(influence.boneId, { range: influence.range, softness: influence.softness });
   }
 
+  private endTouch(event: PointerEvent): boolean {
+    if (!this.touches.delete(event.pointerId) || !this.pinch) return false;
+    // The remaining finger does nothing until it lifts, so ending a pinch never nudges artwork.
+    this.pinch = null;
+    return true;
+  }
+
   private readonly onPointerUp = (event: PointerEvent): void => {
+    if (this.endTouch(event)) return;
     const pending = this.pendingBrush;
     if (pending?.event.pointerId === event.pointerId) {
       this.pendingBrush = null;
@@ -1838,6 +2067,7 @@ export class ArtworkStage {
   };
 
   private readonly onPointerCancel = (event: PointerEvent): void => {
+    if (this.endTouch(event)) return;
     if (this.pendingBrush?.event.pointerId === event.pointerId) this.pendingBrush = null;
     if (this.influenceDrag?.pointerId === event.pointerId) { this.finishInfluence(true); return; }
     if (this.boardResize?.pointerId === event.pointerId) { this.finishBoardResize(true); return; }
@@ -1925,6 +2155,8 @@ export class ArtworkStage {
 
   private readonly onBlur = (): void => {
     this.space = false;
+    this.touches.clear();
+    this.pinch = null;
     this.pointer = null;
     this.pendingClick = { id: null, additive: false, suppress: true };
     this.finishDrag(true);

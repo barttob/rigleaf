@@ -1,5 +1,5 @@
 import type { Affine } from '../math/affine.ts';
-import { rigDescendants, rigLocal } from '../rig/authoring.ts';
+import { evaluateRig, rigDescendants, rigLocal } from '../rig/authoring.ts';
 import type { RigBone, RigMode, RigSelection } from '../rig/authoring.ts';
 import type { ArtworkDocument } from './document.ts';
 
@@ -9,7 +9,8 @@ export interface RigControlsOptions {
   readonly onSelect: (selection: RigSelection | null) => void;
   readonly onMode: (mode: RigMode) => void;
   readonly onVisibility: () => void;
-  readonly onRoot: () => void;
+  /** `keyboard` asks for a placed bone instead of the drawing tool, which needs a pointer. */
+  readonly onRoot: (keyboard: boolean) => void;
   readonly onCommand: (label: string, command: (doc: ArtworkDocument) => boolean) => void;
   readonly onPreview: () => void;
   readonly onCommit: (preserveInspector?: boolean) => void;
@@ -26,6 +27,17 @@ interface BoneFieldGesture {
   readonly field: BoneField;
   readonly local: Affine;
   valid: boolean;
+}
+
+/** Status for a bone deletion, naming everything that goes with it. Call before deleting. */
+export function boneDeletionNote(doc: ArtworkDocument, id: string): string {
+  const use = doc.boneUse(id), name = doc.rig.bones.find(bone => bone.id === id)!.name;
+  const layers = (count: number) => count === 1 ? '1 layer' : `${count} layers`;
+  // With no bone left, weighted artwork detaches; otherwise the remaining bones take over its weights.
+  const last = use.bones === doc.rig.bones.length, detached = use.rigid + (last ? use.weighted : 0);
+  return `Deleted ${name}${use.bones > 1 ? ` and ${use.bones - 1} below it` : ''}${use.animated ? ' with its keys' : ''}.`
+    + (detached ? ` ${layers(detached)} detached.` : '')
+    + (use.weighted && !last ? ` ${layers(use.weighted)} reweighted to other bones.` : '');
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -77,10 +89,12 @@ export class RigControls {
         this.options.onMode(mode);
       }, { signal });
     }
-    this.root.addEventListener('click', () => {
+    this.root.addEventListener('click', event => {
       if (!this.structural()) return;
       this.finishGesture();
-      this.options.onRoot();
+      const keyboard = event.detail === 0;
+      this.options.onRoot(keyboard);
+      if (keyboard) this.focusSelected();
     }, { signal });
     this.reset.addEventListener('click', () => {
       const doc = this.options.getDocument();
@@ -190,12 +204,11 @@ export class RigControls {
     const { signal } = this.inspectorAbort;
     nameInput.addEventListener('change', rename, { signal });
     nameInput.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); rename(); document.getElementById('stage')?.focus(); }
-      else if (event.key === 'Escape') {
-        event.preventDefault(); event.stopPropagation();
-        nameInput.value = doc.rig.bones.find(candidate => candidate.id === bone.id)?.name ?? bone.name;
-        nameInput.blur();
-      }
+      if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === 'Enter') rename();
+      else nameInput.value = doc.rig.bones.find(candidate => candidate.id === bone.id)?.name ?? bone.name;
+      this.focusSelected();
     }, { signal });
     const local = rigLocal(doc.rig, bone.id, doc.mode);
     const displayedLength = doc.mode === 'setup' ? bone.length : bone.length * Math.hypot(local[0], local[1]);
@@ -216,10 +229,20 @@ export class RigControls {
       if (this.structural()) this.options.onCommand('Reparent bone', current => current.reparentBone(bone.id, parent.value || null));
     }, { signal });
     parentLabel.append(parent); structure.append(parentLabel, make('p', 'selection-note', 'A parent cannot be this bone or any of its descendants. Disabled choices would create a cycle.'));
+    const child = make('button', 'quiet-button', 'Add child bone');
+    child.id = 'add-child-bone'; child.type = 'button'; child.disabled = !structural;
+    child.title = 'Continue the chain with a bone of the same length and direction';
+    child.addEventListener('click', () => {
+      if (!this.structural()) return;
+      const { start, end } = evaluateRig(doc.rig, 'setup').find(candidate => candidate.id === bone.id)!;
+      this.options.onCommand('Child bone added. Adjust its length and rotation in the Inspector.',
+        current => current.createBone(bone.id, end, { x: 2 * end.x - start.x, y: 2 * end.y - start.y }));
+      this.focusSelected();
+    }, { signal }); structure.append(child);
     const remove = make('button', 'quiet-button bone-delete', 'Delete bone and descendants');
     remove.id = 'delete-bone'; remove.type = 'button'; remove.disabled = !structural;
     remove.addEventListener('click', () => {
-      if (this.structural()) this.options.onCommand('Delete bone subtree', current => current.deleteBone(bone.id));
+      if (this.structural()) this.options.onCommand(boneDeletionNote(doc, bone.id), current => current.deleteBone(bone.id));
     }, { signal }); structure.append(remove);
     const placement = make('section', 'inspector-section');
     placement.append(make('h3', '', doc.mode === 'setup' ? 'Local rest transform' : 'Local pose transform'));
@@ -255,19 +278,25 @@ export class RigControls {
       autoRange === undefined ? 'Auto' : `Auto · ${autoRange}`, '0.5', '', '1');
     const softness = field('Softness (%)', 'bone-influence-softness', String(Number((((explicit ?? automatic)?.softness ?? 0.5) * 100).toFixed(2))),
       '', '0', '100', '1');
-    const read = (): { range: number; softness: number } | null => {
-      const r = range.value.trim() ? Number(range.value) : autoRange ?? NaN, soft = Number(softness.value) / 100;
-      return Number.isFinite(r) && r > 0 && softness.value.trim() !== '' && Number.isFinite(soft) && soft >= 0 && soft <= 1 ? { range: r, softness: soft } : null;
+    const read = (input: HTMLInputElement): { range: number; softness: number } | null | undefined => {
+      if (range.validity.badInput) return undefined;
+      if (input === range && !range.value) return null;
+      const r = range.value ? Number(range.value) : autoRange ?? NaN, soft = Number(softness.value) / 100;
+      return Number.isFinite(r) && r > 0 && softness.value.trim() !== '' && Number.isFinite(soft) && soft >= 0 && soft <= 1 ? { range: r, softness: soft } : undefined;
+    };
+    const resetInfluence = () => {
+      if (this.structural()) this.options.onCommand('Bone influence set to automatic.', current => current.setBoneInfluence(id, null));
     };
     for (const input of [range, softness]) {
       input.addEventListener('input', () => {
-        const value = read();
-        input.setAttribute('aria-invalid', String(!value));
-        if (value) this.options.onInfluencePreview?.({ boneId: id, ...value });
+        const value = read(input);
+        input.setAttribute('aria-invalid', String(value === undefined));
+        this.options.onInfluencePreview?.(value ? { boneId: id, ...value } : null);
       }, { signal });
       input.addEventListener('change', () => {
-        const value = read();
         this.options.onInfluencePreview?.(null);
+        const value = read(input);
+        if (value === null) { resetInfluence(); return; }
         if (!value) { this.options.onError(new Error('Range must be positive and softness between 0 and 100%')); return; }
         if (this.structural()) this.options.onCommand('Bone influence updated; weighted artwork reweighted.', current => current.setBoneInfluence(id, value));
       }, { signal });
@@ -275,11 +304,9 @@ export class RigControls {
     section.append(grid);
     const reset = make('button', 'quiet-button', 'Use automatic range'); reset.type = 'button'; reset.id = 'bone-influence-auto';
     reset.disabled = !structural || !explicit;
-    reset.addEventListener('click', () => {
-      if (this.structural()) this.options.onCommand('Bone influence set to automatic.', current => current.setBoneInfluence(id, null));
-    }, { signal });
-    section.append(reset, make('p', 'selection-note', explicit
-      ? 'Vertices beyond the range ignore this bone; softness fades its pull toward the edge. Drag the capsule edge on the canvas to resize it. Hand-corrected weights are kept.'
+    reset.addEventListener('click', resetInfluence, { signal });
+    section.append(reset, make('p', 'selection-note', doc.mode === 'pose' ? 'Switch to Setup to change influence range and softness.' : explicit
+      ? 'Softness fades the pull toward the edge. Drag the capsule edge to resize it, or clear Range to restore automatic weighting. Hand-corrected weights are kept.'
       : 'Automatic: the bone reaches just past the artwork nearest to it. Type, scrub, or drag the dashed capsule edge to set an explicit range.'));
     return section;
   }
@@ -309,6 +336,13 @@ export class RigControls {
 
   private item(id: string): HTMLElement | undefined {
     return Array.from(this.tree.querySelectorAll<HTMLElement>('[role="treeitem"]')).find(item => item.dataset.boneId === id);
+  }
+
+  /** Back to the selected bone's row, where arrows browse bones; on the stage they would move one. */
+  private focusSelected(): void {
+    const id = this.options.getDocument()?.rigSelection?.id, item = id === undefined ? undefined : this.item(id);
+    item?.focus();
+    if (document.activeElement !== item) document.getElementById('stage')?.focus();
   }
 
   private select(id: string): void {

@@ -22,6 +22,7 @@ interface IntrinsicLayout {
 interface ImportHarness {
   importSvg(source: string): ImportResult;
   compareSource(source: string, scale: number): Promise<RasterComparison>;
+  clippedPixels(source: string): Promise<number[][]>;
   intrinsicLayout(source: string): IntrinsicLayout;
 }
 declare global {
@@ -35,6 +36,13 @@ declare global {
 // copy attributes, original markup, IDs, or source metadata into rendered elements.
 const harnessSource = String.raw`
 import { importSvg } from './src/import/svg.ts';
+import { ArtworkDocument } from './src/editor/document.ts';
+import { ArtworkWorkspace } from './src/editor/workspace.ts';
+import { decodeProject, encodeProject } from './src/project/codec.ts';
+import { compileRuntimeAsset, decodeRuntimeAsset, encodeRuntimeAsset, evaluateRuntimeClip } from './src/runtime/asset.ts';
+import { bakePosterSvg } from './src/export/bake.ts';
+import { CanvasRenderer } from './src/player/render.ts';
+import { IDENTITY } from './src/math/affine.ts';
 import { pathData } from './src/import/path.ts';
 import type { SceneNode, SvgScene } from './src/scene/types.ts';
 export { importSvg };
@@ -90,7 +98,10 @@ function sceneSvg(scene: SvgScene): string {
       if (!clip) throw new Error('Unresolved normalized clip reference');
       element.setAttribute('clip-path','url(#'+clip+')');
     }
-    if (!node.visible) element.setAttribute('display', 'none');
+    if (!node.visible) {
+      if (node.kind === 'path' && node.keepBoundsWhenHidden) element.setAttribute('visibility', 'hidden');
+      else element.setAttribute('display', 'none');
+    }
     const paint = node.paint;
     const resolve = (value: string | null): string => {
       if (value === null) return 'none';
@@ -131,6 +142,23 @@ async function raster(source: string, width: number, height: number, scale: numb
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+export async function clippedPixels(source: string) {
+  const result = importSvg(source);
+  if (result.status !== 'ready') throw new Error(JSON.stringify(result.report));
+  const workspace = new ArtworkWorkspace();
+  workspace.add(new ArtworkDocument(result.scene), 'Clip', { filename: 'clip.svg', originalSource: source });
+  const project = decodeProject(encodeProject(workspace.capture()));
+  const asset = decodeRuntimeAsset(encodeRuntimeAsset(compileRuntimeAsset(project)));
+  const board = asset.artboards[0];
+  const { width, height } = board.scene;
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  const renderer = new CanvasRenderer(canvas);
+  renderer.render(board, evaluateRuntimeClip(asset, board.id, null, 0), IDENTITY, null);
+  const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+  renderer.dispose();
+  const sample = data => [[44,5],[55,5],[10,15]].map(([x,y]) => data[(y * width + x) * 4 + 3]);
+  return [sample(await raster(source, width, height, 1)), sample(pixels), sample(await raster(bakePosterSvg(asset), width, height, 1))];
 }
 export async function compareSource(source: string, scale: number) {
   const result = importSvg(source);
@@ -452,6 +480,21 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       console.log('Layered SVG fidelity: '+JSON.stringify(measurements));
     });
 
+    await t.test('hidden geometry sizes group clips without painting after project and runtime round trips', async () => {
+      const source = `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="20">
+        <defs><clipPath id="half" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath></defs>
+        <g clip-path="url(#half)" visibility="hidden">
+          <rect width="70" height="10" visibility="visible"/>
+          <rect width="100" height="20"/>
+          <rect width="140" height="20" display="none"/>
+        </g></svg>`;
+      // Clip ends at x=50, not 35 (missing hidden geometry) or 70 (including display:none).
+      const samples = await page.evaluate(source => window.RiglfImport.clippedPixels(source), source);
+      for (const [i, label] of ['native SVG','canvas player','baked poster'].entries()) {
+        assert.deepEqual(samples[i], [255,0,0], label);
+      }
+    });
+
     await t.test('local clip units, transforms, clip-rule, inline styles, and namespaced labels preserve appearance',async () => {
       const sources = [
         svg('<defs><clipPath id="window" transform="translate(2 3)" clip-rule="evenodd"><path fill="none" d="M0 0H60V50H0Z M15 10V30H35V10Z"/><rect width="90" height="70" display="none"/></clipPath></defs><g transform="translate(5 4)" clip-path="url(&quot;#window&quot;)" app:label="Friendly layer" app:groupmode="layer"><rect id="paint" width="100" height="70" fill="red"/></g>',
@@ -498,6 +541,60 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       assert.ok(comparison.opaqueColorErrors/comparison.opaquePixels <= .005,JSON.stringify(comparison));
     });
 
+    await t.test('native Inkscape and Affinity files and page-relative sizes import', async () => {
+      const inkscape = '<?xml version="1.0" encoding="UTF-8" standalone="no"?><svg width="210mm" height="297mm" viewBox="0 0 210 297" version="1.1" id="svg1" inkscape:version="1.3.2" sodipodi:docname="a.svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'+
+        '<sodipodi:namedview id="nv" pagecolor="#fff" inkscape:zoom="0.75"><inkscape:grid type="xygrid"/><inkscape:rect width="50" height="50"/></sodipodi:namedview><metadata><rdf:RDF><rdf:li>x</rdf:li></rdf:RDF></metadata><defs><inkscape:path-effect effect="spiro" id="pe"/></defs>'+
+        '<g inkscape:label="Layer 1" inkscape:groupmode="layer" id="layer1" font-family="Arial"><path style="fill:#f00;stroke-width:0.26;-inkscape-stroke:none;paint-order:normal;font-variant-ligatures:normal;mix-blend-mode:normal;marker:none" d="m 40,40 h 60 v 50 h -60 z" id="path1" sodipodi:nodetypes="ccccc" inkscape:path-effect="#pe"/></g></svg>';
+      const result = ready(await importSource(inkscape));
+      assert.equal(result.scene.root.children.length,1); assert.equal(result.scene.root.children[0]!.name,'Layer 1');
+      const affinity = '<svg width="100%" height="100%" viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;"><g id="Body" serif:id="Body 1"><rect x="10" y="10" width="80" height="60" style="fill:rgb(235,87,87);"/></g></svg>';
+      const sized = ready(await importSource(affinity)); assert.deepEqual([sized.scene.width,sized.scene.height],[300,200]);
+      const icon = ready(await importSource('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12" width="1em" height="48"><path d="M0 0H9V9Z"/></svg>'));
+      assert.deepEqual([icon.scene.width,icon.scene.height],[96,48]);
+      for (const unsafe of [inkscape.replace('<inkscape:grid','<inkscape:grid onload="x()"'),inkscape.replace('<rdf:li>x</rdf:li>','<script>x()</script>'),
+        inkscape.replace('marker:none','marker:url(#m)'),inkscape.replace('mix-blend-mode:normal','mix-blend-mode:multiply'),affinity.replace('viewBox="0 0 300 200"','')]) {
+        assert.equal((await importSource(unsafe)).status,'blocked');
+      }
+    });
+
+    await t.test('the header Illustrator writes imports without errors', async () => {
+      const source = '<?xml version="1.0" encoding="utf-8"?>\n<!-- Generator: Adobe Illustrator 28.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n'+
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'+
+        '<svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 120 80" style="enable-background:new 0 0 120 80;" xml:space="preserve">'+
+        '<style type="text/css">.st0{fill:#3B7DD8;}</style><rect x="10" y="10" class="st0" width="40" height="30"/></svg>';
+      const result = ready(await importSource(source));
+      assert.equal(result.originalSource,source); assert.deepEqual(result.report,[]);
+      for (const unsafe of [source.replace('.dtd">','.dtd" [<!ENTITY x "y">]>'),source.replace('www.w3.org/Graphics','svg-import.invalid')]) {
+        assert.equal((await importSource(unsafe)).status,'blocked');
+      }
+    });
+
+    await t.test('stylesheet classes and local use references match browser rendering', async () => {
+      const sources = [
+        // Illustrator's default export: internal CSS plus a clip that reuses a shape.
+        svg('<defs><style type="text/css"><![CDATA[ /* base */ .st0{clip-path:url(#cut);} .st1,.st2{fill:#F15A24;} .st2{stroke:#000;stroke-miterlimit:10;stroke-width:3px;opacity:.6;font-family:Arial} ]]></style>'+
+          '<rect id="area" x="10" y="8" width="70" height="50"/></defs><clipPath id="cut"><use xlink:href="#area" transform="translate(2 1)" x="3" style="overflow:visible;"/></clipPath>'+
+          '<g class="st0"><circle class="st1" cx="30" cy="30" r="25"/><rect class="st2" x="45" y="20" width="60" height="40"/></g>','xmlns:xlink="http://www.w3.org/1999/xlink"'),
+        // Cascade: attribute < tag < class < id < inline, with !important, and stops styled by class.
+        svg('<style>*{stroke:#0a0} rect{fill:blue} .a{fill:red} #x{fill:purple} .b{fill:orange!important} .s{stop-color:teal}</style>'+
+          '<defs><linearGradient id="g"><stop offset="0" class="s"/><stop offset="1" stop-color="gold"/></linearGradient></defs>'+
+          '<rect width="20" height="20" fill="gray"/><rect class="a" x="22" width="20" height="20"/><rect id="x" class="a" x="44" width="20" height="20"/>'+
+          '<rect class="b" id="y" x="66" width="20" height="20" style="fill:black"/><rect class="a" x="88" width="20" height="20" style="fill:url(#g)"/>'),
+        // Nested reuse inherits paint from each <use>, never from the original's parent.
+        svg('<defs><g id="pair" fill-opacity=".8"><circle id="dot" r="9"/><use href="#dot" x="22" fill="green"/></g></defs>'+
+          '<use href="#pair" x="20" y="20" fill="red"/><use href="#pair" transform="rotate(20) scale(1.2)" x="30" y="40" opacity=".5"/>'),
+      ];
+      for (const source of sources) {
+        ready(await importSource(source));
+        const comparison = await page.evaluate(source => window.RiglfImport.compareSource(source,2),source);
+        assert.ok(comparison.coverageError <= .01,JSON.stringify(comparison));
+        assert.ok(comparison.premultipliedColorError <= .01,JSON.stringify(comparison));
+      }
+      const radial = await importSource(svg('<defs><radialGradient id="g" cx="50%"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#00f"/></radialGradient></defs><circle r="40" fill="url(#g)"/>'));
+      assert.equal(radial.status,'blocked');
+      assert.equal(radial.report.length,1,'one unsupported gradient is one reported item');
+    });
+
     await t.test('unsafe or unsupported SVG blocks the complete scene without active content or requests', async () => {
       const payloads: [string,string][] = [
         ['script',svg(`<script>${sentinel}</script>${rect}`)],
@@ -505,6 +602,18 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
         ['root event',svg(rect, `onload="${sentinel}"`)],
         ['foreignObject',svg(`<foreignObject width="100" height="50"><div xmlns="http://www.w3.org/1999/xhtml"><img src="${remote}" onerror="${sentinel}"/></div></foreignObject>`)],
         ['stylesheet element',svg(`<style>@import url(${remote}); rect { fill: red; }</style>${rect}`)],
+        ['stylesheet URL',svg(`<style>.a{fill:url(${remote})}</style><rect class="a" width="40" height="30"/>`)],
+        ['stylesheet escape',svg(String.raw`<style>.a{fill:u\72l(${remote})}</style><rect class="a" width="40" height="30"/>`)],
+        ['stylesheet descendant selector',svg(`<style>g rect{fill:red}</style>${rect}`)],
+        ['stylesheet pseudo selector',svg(`<style>rect:hover{fill:red}</style>${rect}`)],
+        ['stylesheet unsupported property',svg(`<style>rect{mix-blend-mode:multiply}</style>${rect}`)],
+        ['stylesheet media',svg(`<style media="print">rect{fill:red}</style>${rect}`)],
+        ['malformed stylesheet',svg(`<style>rect{fill:red</style>${rect}`)],
+        ['self-referencing use',svg('<g id="shape"><use href="#shape"/></g>')],
+        ['mutually recursive use',svg('<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>')],
+        ['use of a definition',svg('<defs><clipPath id="shape"><rect width="4" height="4"/></clipPath></defs><use href="#shape"/>')],
+        ['ambiguous use',svg('<rect id="shape" width="4" height="4"/><circle id="shape" r="4"/><use href="#shape"/>')],
+        ['use expansion limit',svg('<defs><rect id="l0" width="1" height="1"/>'+Array.from({length:14},(_,i) => `<g id="l${i+1}"><use href="#l${i}"/><use href="#l${i}"/></g>`).join('')+'</defs><use href="#l14"/>')],
         ['stylesheet processing instruction',`<?xml-stylesheet type="text/css" href="${remote}"?>${svg(rect)}`],
         ['DTD',`<!DOCTYPE svg SYSTEM "${remote}">${svg(rect)}`],
         ['internal entity',`<!DOCTYPE svg [<!ENTITY size "40">]>${svg('<rect width="&size;" height="20"/>')}`],

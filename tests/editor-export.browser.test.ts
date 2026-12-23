@@ -19,6 +19,71 @@ async function download(page: Page, selector: string, path: string, name: RegExp
   return readFile(path, 'utf8');
 }
 
+test('export distinguishes sanitized clip names and opens the warned deformation in Animate', async () => {
+  const editor = await startEditorServer(), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage(); page.setDefaultTimeout(6000); await page.goto(editor.url);
+    const project = armProject(), board = project.artboards[0]!;
+    const clips = board.document.clips.map((clip,i) => ({...clip,name:i ? 'Take:1' : 'Take/1',
+      tracks:i ? clip.tracks : clip.tracks.map(track => track.property === 'rotation'
+        ? {...track,keys:[{time:0,value:0},{time:1,value:Math.PI*0.97}]} : track)}));
+    const text = encodeProject({...project,artboards:[{...board,document:{...board.document,clips}}]});
+    await page.locator('#project-file').setInputFiles({name:'fold.riglf.json',mimeType:'application/json',buffer:Buffer.from(text)});
+    await page.locator('#status').filter({hasText:'Opened'}).waitFor();
+    await page.locator('#export-open').click();
+    const issue = page.locator('#export-warnings button').first(); await issue.waitFor();
+    assert.match(await page.locator('#export-warnings').innerText(),/Take\/1/);
+    await page.locator('input[name="export-format"][value="svg"]').check();
+    const names = new Set<string>();
+    for (const index of [1,0]) {
+      await page.locator('#export-clip').selectOption({index});
+      for (const id of ['export-download','export-poster']) {
+        const download = page.waitForEvent('download'); await page.locator('#'+id).click(); names.add((await download).suggestedFilename());
+      }
+    }
+    assert.equal(names.size,4);
+    await page.locator('#export-advanced summary').click();
+    const settings = {width:'640',start:'0.25',end:'0.75','poster-time':'1'};
+    for (const [id,value] of Object.entries(settings)) {
+      const field = page.locator('#export-'+id);
+      await field.fill(value); await field.press('Tab');
+    }
+    await page.locator('#export-warnings').filter({hasText:'Poster deformation'}).waitFor();
+    await page.locator('#close-export').click();
+    await page.locator('#export-open').click();
+    await page.locator('#export-clip').selectOption({index:0});
+    for (const [id,value] of Object.entries(settings)) assert.equal(await page.locator('#export-'+id).inputValue(),value);
+    await page.locator('#export-clip').selectOption({index:1});
+    assert.equal(await page.locator('#export-start').inputValue(),'0');
+    await page.locator('#export-clip').selectOption({index:0});
+    await page.locator('#export-reset').click();
+    assert.equal(await page.locator('#export-start').inputValue(),'0');
+    const poster = page.locator('#export-poster-time'), set = async (id: string,value: string) => {
+      await page.locator('#export-'+id).fill(value); await page.locator('#export-'+id).press('Tab');
+    };
+    assert.equal(await poster.inputValue(),'0');
+    await set('start','0.5'); await set('end','0.9');
+    assert.equal(await poster.inputValue(),'0.5','the poster starts with the exported range');
+    await set('poster-time','0.7'); await set('start','0.6');
+    assert.equal(await poster.inputValue(),'0.7','a chosen time inside the range is kept');
+    await set('start','0.8');
+    assert.equal(await poster.inputValue(),'0.8','a chosen time outside the new range is replaced');
+    await page.locator('#export-reset').click();
+    await page.locator('#export-warnings').filter({hasText:'Animation deformation'}).waitFor();
+    await issue.click(); await page.locator('#deformation-warning').waitFor();
+    const culprit = page.locator('#deformation-warning button').first(), layer = await culprit.textContent();
+    await page.locator('#hierarchy .tree-row').first().click(); await culprit.click();
+    assert.equal(await page.locator('#status').textContent(),'Selected '+layer);
+    await page.setViewportSize({width:720,height:600});
+    await page.locator('#toggle-inspector').click();
+    const warning = (await page.locator('#deformation-warning').boundingBox())!;
+    assert.ok(warning.y + warning.height <= (await page.locator('#stage-host').boundingBox())!.y);
+    await page.screenshot({path:'.proof/compact-warning.png'});
+    assert.equal(await page.locator('#timeline-clip-name').inputValue(),'Take/1');
+    assert.ok(Number(await page.locator('#timeline-frame').inputValue()) > 0);
+  } finally { await browser.close(); await editor.close(); }
+});
+
 test('export the reopened acceptance project from the UI; JSON and SVG play independently and the poster works without animation', { timeout: 90000 }, async () => {
   const editor = await startEditorServer(), player = await startPlayerServer();
   const directory = await mkdtemp(join(tmpdir(), 'riglf-export-'));
@@ -31,7 +96,14 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     await page.goto(editor.url);
     assert.equal(await page.locator('#export-open').isDisabled(), true);
     const projectPath = join(directory, 'arm.riglf.json');
-    await writeFile(projectPath, encodeProject(armProject()));
+    const project = armProject(), board = project.artboards[0]!, scene = board.document.scene;
+    // The second artboard has no green marker; its second clip raises the arm instead of bending it.
+    const children = scene.root.children.map(node => node.id === 'node-3' ? { ...node, visible: false } : node);
+    const second = { ...board, id: 'artboard-2', name: 'Unmarked', document: { ...board.document,
+      scene: { ...scene, root: { ...scene.root, children } },
+      clips: board.document.clips.map(clip => clip.id === 'clip-1' ? { ...clip, name: 'Bend #2' } : clip),
+    } };
+    await writeFile(projectPath, encodeProject({ ...project, nextArtboard: 3, artboards: [board, second] }));
     await page.locator('#project-file').setInputFiles(projectPath);
     await page.locator('#status').filter({ hasText: 'Opened arm.riglf.json' }).waitFor();
     await page.locator('#timeline-events summary').click();
@@ -46,6 +118,8 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     assert.equal(await page.locator('#timeline-event-list option').count(), 3);
     await page.locator('#undo').click();
     assert.equal(await page.locator('#timeline-event-list option').count(), 4);
+    await page.locator('#artboard-list').selectOption('artboard-2');
+    await page.locator('#timeline-clip').selectOption('clip-2');
     const before = await download(page, '#save-project', join(directory, 'before.riglf.json'), /\.riglf\.json$/);
     await page.locator('#project-file').setInputFiles(join(directory, 'before.riglf.json'));
     await page.locator('#status').filter({ hasText: 'Opened before.riglf.json' }).waitFor();
@@ -67,6 +141,8 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     // Animated SVG with explicit range/framing/timing/quality options.
     await page.locator('input[name="export-format"][value="svg"]').check();
     assert.match(await page.locator('#export-explain').textContent() ?? '', /Baked motion/);
+    assert.equal(await page.locator('#export-clip').inputValue(), 'clip-2');
+    await page.locator('#export-advanced > summary').click();
     await page.locator('#export-clip').selectOption('clip-1');
     await page.locator('#export-fps').selectOption('60');
     await page.locator('#export-playback').selectOption('once');
@@ -75,6 +151,14 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
       await page.locator('#' + id).fill(value); await page.locator('#' + id).press('Tab');
     }
     // Invalid input is reported and blocks download.
+    const posterTime = page.locator('#export-poster-time');
+    for (const value of ['', '-1', '3']) {
+      await posterTime.fill(value); await posterTime.press('Tab');
+      await page.locator('#export-error').filter({ hasText: 'Poster time must be between 0 and 2 s' }).waitFor();
+      assert.equal(await page.locator('#export-download').isDisabled(), true);
+      assert.equal(await page.locator('#export-poster').isDisabled(), true);
+    }
+    await posterTime.fill('1'); await posterTime.press('Tab');
     await page.locator('#export-viewbox').fill('0 0 nope'); await page.locator('#export-viewbox').press('Tab');
     await page.locator('#export-error').filter({ hasText: 'viewBox needs four numbers' }).waitFor();
     assert.equal(await page.locator('#export-download').isDisabled(), true);
@@ -82,10 +166,14 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     await page.locator('#export-summary dd').filter({ hasText: /121 at 60\/s/ }).waitFor();
     const deviation = Number(/([\d.]+) artboard units/.exec(await page.locator('#export-summary').textContent() ?? '')![1]);
     assert.ok(deviation > 0 && deviation < 0.1, `fidelity ${deviation}`);
-    assert.match(await page.locator('#export-snippet').textContent() ?? '', /prefers-reduced-motion: reduce/);
+    const picture = await page.locator('#export-snippet').textContent();
+    assert.ok(picture);
     await page.locator('#export-dialog').screenshot({ path: '.proof/editor-export.png' });
-    const svg = await download(page, '#export-download', join(directory, 'arm.svg'), /^Weighted arm-Bend\.svg$/);
-    const poster = await download(page, '#export-poster', join(directory, 'poster.svg'), /^Weighted arm-Bend-poster\.svg$/);
+    const svg = await download(page, '#export-download', join(directory, 'arm.svg'), /^Weighted arm-Unmarked-Bend #2\.svg$/);
+    const poster = await download(page, '#export-poster', join(directory, 'poster.svg'), /^Weighted arm-Unmarked-Bend #2-poster\.svg$/);
+    await page.locator('#close-export').click(); await page.locator('#export-open').click();
+    assert.equal(await page.locator('#export-clip').inputValue(),'clip-1');
+    assert.equal(await page.locator('#export-width').inputValue(),'640');
     // Adaptive sampling: compared against fixed rate in the window, smaller output within tolerance.
     await page.locator('#export-sampling').selectOption('adaptive');
     await page.locator('#export-tolerance').fill('0.1'); await page.locator('#export-tolerance').press('Tab');
@@ -93,7 +181,7 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     const comparison = await page.locator('#export-summary').textContent() ?? '';
     assert.match(comparison, /Versus fixed rate.*\(-\d+%\)/);
     assert.ok(Number(/([\d.]+) artboard units/.exec(comparison)![1]) <= 0.1);
-    const optimized = await download(page, '#export-download', join(directory, 'arm-adaptive.svg'), /^Weighted arm-Bend\.svg$/);
+    const optimized = await download(page, '#export-download', join(directory, 'arm-adaptive.svg'), /^Weighted arm-Unmarked-Bend #2\.svg$/);
     assert.ok(optimized.length < svg.length);
     const adaptiveKeys = /<animate attributeName="d"[^>]*keyTimes="([^"]*)"/.exec(optimized)![1]!.split(';');
     assert.ok(adaptiveKeys.length < 121 && adaptiveKeys[0] === '0' && adaptiveKeys.at(-1) === '1');
@@ -101,7 +189,7 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     await page.locator('#export-tolerance').fill('0.00000000001'); await page.locator('#export-tolerance').press('Tab');
     await page.locator('#export-error').filter({ hasText: 'SVG tolerance could not be met' }).waitFor();
     assert.equal(await page.locator('#export-download').isDisabled(), true);
-    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="640" height="480" viewBox="0 0 320 240">/);
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="640" height="480" viewBox="0 0 320 240" style="max-width:100%;height:auto;aspect-ratio:640\/480">/);
     assert.match(svg, /fill="freeze"/);
     assert.equal(/<animate attributeName="d"[^>]*keyTimes="([^"]*)"/.exec(svg)![1]!.split(';').length, 121);
     assert.doesNotMatch(poster, /<animate/);
@@ -111,6 +199,11 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     const after = await download(page, '#save-project', join(directory, 'after.riglf.json'), /\.riglf\.json$/);
     assert.equal(after, before);
     assert.equal(errors.join('\n'), '');
+    await page.locator('#timeline-clip').selectOption('clip-1');
+    await page.locator('#timeline-clip').selectOption('clip-2');
+    await page.locator('#export-open').click();
+    assert.equal(await page.locator('#export-clip').inputValue(),'clip-2');
+    await page.locator('#close-export').click();
 
     // JSON plays in the standalone player page, outside the editor.
     const origin = new URL(player.url).origin;
@@ -124,7 +217,8 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     await embed.goto(`${origin}/embed.html`);
     await embed.waitForFunction(() => {
       const canvas = document.querySelector('canvas')!;
-      return canvas.getContext('2d')!.getImageData(100, 110, 1, 1).data[3] === 255;
+      const context = canvas.getContext('2d')!;
+      return context.getImageData(100, 87, 1, 1).data[3] === 255 && context.getImageData(30, 30, 1, 1).data[3] === 0;
     });
     const playerPage = await browser.newPage();
     await playerPage.route(`${origin}/exported.riglf.json`, route => route.fulfill({ contentType: 'application/json', body: json }));
@@ -178,6 +272,19 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
       const state = await example.evaluate(() => { const img = document.getElementById('arm') as HTMLImageElement; return { src: img.currentSrc, width: img.naturalWidth }; });
       assert.ok(state.src.endsWith(expected), `${motion}: ${state.src}`);
       assert.equal(state.width, 640);
+
+      // Exercise the generated markup itself, including spaces and a literal # in both filenames.
+      const base = 'Weighted%20arm-Unmarked-Bend%20%232';
+      await example.route(`${origin}/picture.html`, route => route.fulfill({ contentType: 'text/html', body: picture }));
+      await example.route(`${origin}/${base}.svg`, route => route.fulfill({ contentType: 'image/svg+xml', body: svg }));
+      await example.route(`${origin}/${base}-poster.svg`, route => route.fulfill({ contentType: 'image/svg+xml', body: poster }));
+      await example.goto(`${origin}/picture.html`);
+      const image = await example.evaluate(() => {
+        const img = document.querySelector('img')!;
+        return { src: img.currentSrc, width: img.naturalWidth };
+      });
+      assert.equal(image.src, `${origin}/${base}${motion === 'reduce' ? '-poster' : ''}.svg`);
+      assert.equal(image.width, 640);
     }
   } finally {
     await browser?.close();

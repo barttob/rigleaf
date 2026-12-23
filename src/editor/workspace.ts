@@ -1,4 +1,6 @@
+import { copyName } from './names.ts';
 import { ArtworkDocument } from './document.ts';
+import type { SvgScene } from '../scene/types.ts';
 import { encodeProject } from '../project/codec.ts';
 import { PROJECT_FORMAT, PROJECT_VERSION } from '../project/types.ts';
 import type { ProjectArtboard, ProjectDocument, ProjectEditor, ProjectFile } from '../project/types.ts';
@@ -55,13 +57,42 @@ export class ArtworkWorkspace {
       if (previous?.every((value,index) => value === current[index])) continue;
       this.observed.set(board.document,current);
       if (!previous) continue;
-      const apply = (redo: boolean): void => {
-        this.switchTo(board.id);
-        if (!(redo ? board.document.redo() : board.document.undo())) throw new Error('Workspace history is out of sync');
-        this.observed.set(board.document,identity(board.document));
-      };
-      this.record({label:board.document.undoLabel ?? 'Edit artwork',undo:() => apply(false),redo:() => apply(true)});
+      this.recordDocument(board);
     }
+  }
+  private recordDocument(board: WorkspaceArtboard, previous?: Structure): void {
+    const next = this.structure;
+    const apply = (redo: boolean): void => {
+      if (previous) this.structure = redo ? next : previous;
+      else this.switchTo(board.id);
+      if (!(redo ? board.document.redo() : board.document.undo())) throw new Error('Workspace history is out of sync');
+      this.observed.set(board.document,identity(board.document));
+    };
+    this.record({label:board.document.undoLabel ?? 'Edit artwork',undo:() => apply(false),redo:() => apply(true)});
+  }
+  /** Filling an empty board replaces its primary source in the same validated history entry. */
+  placeScene(scene: SvgScene,name: string,source: ProjectArtboard['source'],adoptCanvas = false): boolean {
+    const board = this.active;
+    if (!board) throw new Error('Select an artboard before placing artwork.');
+    if (board.document.scene.root.children.length) return board.document.placeScene(scene,name);
+    this.observe();
+    const previous = this.structure;
+    this.structure = {...previous,boards:previous.boards.map(item => item === board ? {...item,source} : item)};
+    try {
+      if (!board.document.placeScene(scene,name,adoptCanvas)) { this.structure = previous; return false; }
+    } catch (error) { this.structure = previous; throw error; }
+    this.observed.set(board.document,identity(board.document));
+    this.recordDocument(board,previous);
+    return true;
+  }
+  renameProject(name: string): boolean {
+    this.observe();
+    const before = this.name;
+    if (name === before) return false;
+    encodeProject({...this.capture(),name});
+    this.name = name;
+    this.record({label:'Rename project',undo:() => { this.name = before; },redo:() => { this.name = name; }});
+    return true;
   }
   private record(entry: Entry): void {
     this.past.push(entry); if (this.past.length > LIMIT) this.past.shift(); this.future = [];
@@ -100,7 +131,7 @@ export class ArtworkWorkspace {
     if (!board) throw new Error('Unknown artboard');
     const editor = this.editor(board);
     const copy = ArtworkDocument.fromProject({id:board.id,name:board.name,source:board.source,document:board.document.projectState(),editor});
-    return this.add(copy,board.name+' copy',board.source,editor);
+    return this.add(copy,copyName(board.name,new Set(this.artboards.map(item => item.name))),board.source,editor);
   }
   remove(id: string): boolean {
     this.observe();

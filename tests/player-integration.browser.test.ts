@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { startPlayerServer } from '../scripts/player.ts';
 
@@ -123,6 +124,34 @@ test('plain HTML and React examples exercise crossfade, override precedence, eve
     assert.equal(await live('return p.playing;'), false);
     await react.screenshot({ path: '.proof/player-react.png' });
     assert.equal(errors.join('\n'), '');
+
+    // Exercise a single React commit that replaces both the source and all live props.
+    const bundle = await build({
+      bundle: true, write: false, define: { 'process.env.NODE_ENV': '"production"' },
+      stdin: { resolveDir: process.cwd(), contents: `
+        import { createElement } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { RiglfPlayer } from '@riglf/player/react';
+        const root = createRoot(document.body.appendChild(document.createElement('div')));
+        window.swap = second => {
+          const { promise, resolve, reject } = Promise.withResolvers();
+          root.render(createElement(RiglfPlayer, {
+            src: '/.proof/arm.riglf.json?' + second, autoplay: false,
+            poster: '/.proof/arm-poster.svg', label: 'Swap test',
+            clip: second ? 'Raise' : 'Bend', loop: !second,
+            speed: second ? 2 : 1, fit: second ? 'cover' : 'contain',
+            onError: reject,
+            onLoad: p => resolve([p.clip, p.loop, p.speed, p.fit])
+          }));
+          return promise;
+        };
+      ` },
+    });
+    await react.addScriptTag({ content: bundle.outputFiles[0]!.text });
+    assert.deepEqual(await react.evaluate('swap(false)'), ['clip-1', true, 1, 'contain']);
+    await react.locator('canvas[aria-label="Swap test"]').waitFor({ state: 'visible' });
+    assert.deepEqual(await react.evaluate('swap(true)'), ['clip-2', false, 2, 'cover']);
+    assert.deepEqual(errors, []);
 
     const reducedReact = await browser.newPage({ reducedMotion: 'reduce' });
     await reducedReact.goto(origin + '/examples/react/');

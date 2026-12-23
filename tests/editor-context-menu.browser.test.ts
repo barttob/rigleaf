@@ -89,7 +89,7 @@ test('right-click menus act on canvas, artwork, layers, bones, keys and artboard
     await key.scrollIntoViewIfNeeded();
     await openOn(page, key);
     assert.equal(await key.getAttribute('aria-pressed'), 'true');
-    for (const name of ['Duplicate keys', 'Delete keys', 'Easing']) assert.ok((await labels(page)).includes(name), name);
+    for (const name of ['Duplicate keys at playhead', 'Delete keys', 'Easing']) assert.ok((await labels(page)).includes(name), name);
     await item(page, 'Easing').click();
     await page.locator('.context-menu:popover-open').nth(1).getByRole('menuitem', { name: 'Stepped' }).click();
     await page.locator('#status').filter({ hasText: /key/i }).waitFor();

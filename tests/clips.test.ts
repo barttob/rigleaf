@@ -67,6 +67,19 @@ test('cubic easing inverts time coordinate, including flat derivatives', () => {
   near(evaluator.evaluate(2).bonePose.root![4], 1);
 });
 
+test('easing may dip and overshoot, except where the value cannot go there', () => {
+  const track = (property: 'x' | 'scaleX' | 'opacity', from: number, to: number, y1: number, y2: number) => ({ target: 'artwork' as const, id: 'shape', property,
+    keys: [{ time: 0, value: from, easing: { kind: 'cubic' as const, x1: 0.34, y1, x2: 0.64, y2 } }, { time: 1, value: to }] });
+  const peak = Math.max(...Array.from({ length: 101 }, (_, i) => compile([track('x', 0, 10, 1.56, 1)]).sample(i / 100).artwork['shape']!.x));
+  assert.ok(peak > 10.5 && peak < 11.5, String(peak));
+  near(compile([track('x', 0, 10, 1.56, 1)]).sample(1).artwork['shape']!.x, 10);
+  assert.ok(compile([track('x', 0, 10, -1, 1)]).sample(0.2).artwork['shape']!.x < 0);
+  assert.throws(() => compile([track('x', 0, 1, 2.01, 1)]), /control Y/); assert.throws(() => compile([track('x', 0, 1, 0, -1.01)]), /control Y/);
+  assert.throws(() => compile([track('opacity', 0, 1, 1.56, 1)]), /Opacity easing cannot overshoot/);
+  compile([track('scaleX', 1, 0.5, 1.56, 1)]);
+  assert.throws(() => compile([track('scaleX', 1, 0.05, 2, 1)]), /crosses zero.*overshoots/);
+});
+
 test('play-once clamps; loop is half-open and wraps negative pre-roll', () => {
   const evaluator = compile([{ target: 'bone', id: 'root', property: 'x',
     keys: [{ time: 0, value: 0 }, { time: 2, value: 10 }] }]);

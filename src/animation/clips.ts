@@ -1,5 +1,5 @@
 import { transform } from '../math/affine.ts';
-import type { Affine } from '../math/affine.ts';
+import type { Affine, Point } from '../math/affine.ts';
 
 /** Absolute parent-local TRS values. Rotation is unwrapped radians, never shortest-path. */
 export interface TransformValues {
@@ -26,12 +26,43 @@ export interface Keyframe {
   /** Outgoing segment easing; omitted means linear. */
   readonly easing?: Easing;
 }
+export type PivotProperty = 'rotation' | 'scaleX' | 'scaleY';
+export type Pivots = { [K in PivotProperty]?: Point };
+export function isPivotProperty(property: string): property is PivotProperty {
+  return property === 'rotation' || property === 'scaleX' || property === 'scaleY';
+}
+export function trackPivots(tracks: readonly Track[], id: string): Pivots {
+  const pivots: Pivots = {};
+  for (const track of tracks) {
+    if (track.target === 'artwork' && track.id === id && track.pivot && isPivotProperty(track.property)) pivots[track.property] = track.pivot;
+  }
+  return pivots;
+}
+/** Translation that holds each track's material point still instead of the local origin:
+ * scale about its axis pivots first, then turn about the rotation pivot. Zero at rest.
+ * Apply after sampling all channels; stage authoring subtracts it. */
+export function pivotOffset(pivots: Pivots, rest: TransformValues, values: TransformValues): Point {
+  const c = Math.cos(values.rotation), s = Math.sin(values.rotation);
+  const sx = pivots.scaleX ? pivots.scaleX.x * (rest.scaleX - values.scaleX) : 0;
+  const sy = pivots.scaleY ? pivots.scaleY.y * (rest.scaleY - values.scaleY) : 0;
+  let x = c*sx - s*sy, y = s*sx + c*sy;
+  if (pivots.rotation) {
+    const px = pivots.rotation.x * values.scaleX + sx, py = pivots.rotation.y * values.scaleY + sy;
+    const dc = Math.cos(rest.rotation) - c, ds = Math.sin(rest.rotation) - s;
+    x += dc*px - ds*py;
+    y += ds*px + dc*py;
+  }
+  return { x, y };
+}
+
 export type Track = {
   readonly target: 'bone'; readonly id: string;
   readonly property: keyof TransformValues; readonly keys: readonly Keyframe[];
 } | {
   readonly target: 'artwork'; readonly id: string;
   readonly property: keyof ArtworkValues; readonly keys: readonly Keyframe[];
+  /** Artwork rotation and scale only. Local pivot after the fixed rest shear, before scale. */
+  readonly pivot?: Point;
 };
 export interface AnimationClip {
   readonly id: string;
@@ -79,14 +110,27 @@ function copyValues<T extends TransformValues>(values: T): T {
   for (const property of properties) finite(values[property as keyof TransformValues]);
   return Object.freeze({ ...values });
 }
-function copyEasing(easing: Easing | undefined): Easing {
+/** Curve heights below 0 dip before moving and above 1 overshoot; elapsed time always stays within 0–1. */
+export const MIN_EASING_Y = -1;
+export const MAX_EASING_Y = 2;
+/** Opacity cannot leave 0–100%, so its curves settle at the key instead of overshooting. */
+export function easingFor(property: keyof ArtworkValues, easing: Easing): Easing {
+  if (property !== 'opacity' || typeof easing === 'string') return easing;
+  const unit = (value: number): number => Math.max(0, Math.min(1, value));
+  return { ...easing, y1: unit(easing.y1), y2: unit(easing.y2) };
+}
+function copyEasing(easing: Easing | undefined, property: string): Easing {
   if (easing === undefined || easing === 'linear') return 'linear';
   if (easing === 'stepped') return easing;
   if (easing.kind !== 'cubic') throw new Error('Unknown animation easing');
   for (const value of [easing.x1, easing.y1, easing.x2, easing.y2]) finite(value);
-  // Bounded ordinates keep opacity/scale interpolation within the key range.
-  if ([easing.x1, easing.y1, easing.x2, easing.y2].some(value => value < 0 || value > 1)) {
-    throw new Error('Cubic easing control coordinates must be within 0–1');
+  if ([easing.x1, easing.x2].some(value => value < 0 || value > 1)) throw new Error('Cubic easing control X must be within 0–1');
+  if ([easing.y1, easing.y2].some(value => value < MIN_EASING_Y || value > MAX_EASING_Y)) {
+    throw new Error(`Cubic easing control Y must be within ${MIN_EASING_Y}–${MAX_EASING_Y}`);
+  }
+  // Unit ordinates keep interpolation within the key range.
+  if (property === 'opacity' && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) {
+    throw new Error('Opacity easing cannot overshoot; control Y must be within 0–1');
   }
   return Object.freeze({ ...easing });
 }
@@ -97,15 +141,114 @@ function bezier(t: number, a: number, b: number): number {
 function ease(progress: number, easing: Easing | undefined): number {
   if (easing === 'stepped') return 0;
   if (easing === undefined || easing === 'linear') return progress;
+  return bezier(parameter(progress, easing), easing.y1, easing.y2);
+}
+
+function parameter(progress: number, easing: Exclude<Easing, string>): number {
   // Invert x, not y: parameter t is not elapsed progress. Bisection also
   // handles zero endpoint derivatives and x1 > x2 without Newton instability.
   let low = 0, high = 1;
   for (let i = 0; i < 48; i++) {
     const middle = (low + high) / 2;
-    if (bezier(middle, easing.x1, easing.x2) < progress) low = middle;
+    const x = bezier(middle, easing.x1, easing.x2);
+    if (x === progress) return middle;
+    if (x < progress) low = middle;
     else high = middle;
   }
-  return bezier((low + high) / 2, easing.y1, easing.y2);
+  return (low + high) / 2;
+}
+
+/** Parameters strictly inside a segment where its eased value turns back. */
+function turningPoints({ y1, y2 }: Exclude<Easing, string>): number[] {
+  const a = 3 * (y1 - y2) + 1, b = 2 * (y2 - 2 * y1), c = y1;
+  if (Math.abs(a) < 1e-12) return b === 0 ? [] : [-c / b].filter(t => t > 0 && t < 1);
+  const root = b * b - 4 * a * c;
+  if (root <= 0) return [];
+  return [(-b - Math.sqrt(root)) / (2 * a), (-b + Math.sqrt(root)) / (2 * a)].filter(t => t > 0 && t < 1);
+}
+
+/** Control ordinates of the piece between parameters `u` and `v`, normalized to that piece. */
+function pieceAxis(a: number, b: number, u: number, v: number): [number, number] {
+  const blossom = (r: number, s: number, w: number): number => (r * (1 - s) * (1 - w) + s * (1 - r) * (1 - w) + w * (1 - r) * (1 - s)) * a
+    + (r * s * (1 - w) + r * w * (1 - s) + s * w * (1 - r)) * b + r * s * w;
+  const start = blossom(u, u, u), span = blossom(v, v, v) - start;
+  return [(blossom(u, u, v) - start) / span, (blossom(u, v, v) - start) / span];
+}
+
+function splitAxis(a: number, b: number, t: number): number[] {
+  const s = 1 - t, middle = s * a + t * b;
+  const left = t * a, right = s * (1 - b);
+  const end = bezier(t, a, b), remaining = bezier(s, 1 - b, 1 - a);
+  return [left / end, (s * left + t * middle) / end,
+    1 - (s * (1 - middle) + t * right) / remaining, 1 - right / remaining];
+}
+
+/** Authoring only: retiming and frame conversion can differ by roundoff.
+ * Playback and decoding still honor exact times in existing files. */
+export function sameKeyTime(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 1e-9;
+}
+
+/** A mirrored scale has no continuous path through zero, so it switches at its key. */
+export function stepSignChanges(property: keyof ArtworkValues, keys: readonly Keyframe[]): Keyframe[] {
+  if (property !== 'scaleX' && property !== 'scaleY') return [...keys];
+  return keys.map((key, i) => {
+    const next = keys[i + 1];
+    return next && key.easing !== 'stepped' && Math.sign(key.value) === -Math.sign(next.value) ? { ...key, easing: 'stepped' } : key;
+  });
+}
+
+/** Preserve the segment when recording an unchanged playback sample. */
+export function insertSample(keys: readonly Keyframe[], key: Keyframe): Keyframe[] {
+  const result = [...keys];
+  let index = result.findIndex(item => item.time >= key.time || sameKeyTime(item.time, key.time));
+  if (index < 0) index = result.length;
+  const before = result[index - 1], after = result[index];
+  if (after && sameKeyTime(after.time, key.time)) {
+    // Replace the whole coincident cluster when editing older affected projects.
+    let end = index + 1;
+    while (end < result.length && sameKeyTime(result[end]!.time, key.time)) end++;
+    result.splice(index, end - index, { ...key, time: after.time });
+    return result;
+  }
+  if (before && after && before.easing && before.easing !== 'linear'
+      && key.value === sample(keys, key.time)) {
+    const curve = before.easing;
+    if (curve === 'stepped') key = { ...key, easing: curve };
+    else {
+      const t = parameter((key.time - before.time) / (after.time - before.time), curve);
+      const x = splitAxis(curve.x1, curve.x2, t), y = splitAxis(curve.y1, curve.y2, t);
+      // A curve that stays within its keys must keep doing so in every piece.
+      const free = [curve.y1, curve.y2].some(value => value < 0 || value > 1), low = free ? MIN_EASING_Y : 0, high = free ? MAX_EASING_Y : 1;
+      const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+      const part = (px1: number, py1: number, px2: number, py2: number): Easing => [px1, py1, px2, py2].every(Number.isFinite)
+        ? { kind: 'cubic', x1: clamp(px1, 0, 1), y1: clamp(py1, low, high), x2: clamp(px2, 0, 1), y2: clamp(py2, low, high) } : 'linear';
+      const fits = x.every(value => value >= -1e-12 && value <= 1 + 1e-12) && y.every(value => value >= low - 1e-12 && value <= high + 1e-12);
+      // Crossed handles can put normalized controls outside the codec's bounds, and so can a piece that ends near
+      // its starting value. Halving, and cutting an overshoot where it turns, gives ordered pieces without clipping.
+      const time = (u: number): number => before.time + (after.time - before.time) * bezier(u, curve.x1, curve.x2);
+      const cuts = [{ u: t, time: key.time, value: key.value }];
+      if (!fits) for (const u of [...(free ? turningPoints(curve) : []), 0.5]) {
+        const at = time(u);
+        if (![before.time, after.time, ...cuts.map(cut => cut.time)].some(other => sameKeyTime(other, at))) cuts.push({ u, time: at, value: sample(keys, at) });
+      }
+      if (cuts.length > 1) {
+        cuts.sort((a, b) => a.u - b.u);
+        const ends = [0, ...cuts.map(cut => cut.u), 1];
+        const pieces = ends.slice(1).map((v, i): Easing => {
+          const [px1, px2] = pieceAxis(curve.x1, curve.x2, ends[i]!, v), [py1, py2] = pieceAxis(curve.y1, curve.y2, ends[i]!, v);
+          return part(px1, py1, px2, py2);
+        });
+        result.splice(index - 1, 1, { ...before, easing: pieces[0]! },
+          ...cuts.map((cut, i) => cut.time === key.time ? { ...key, easing: pieces[i + 1]! } : { time: cut.time, value: cut.value, easing: pieces[i + 1]! }));
+        return result;
+      }
+      result[index - 1] = { ...before, easing: part(x[0]!, y[0]!, x[1]!, y[1]!) };
+      key = { ...key, easing: part(x[2]!, y[2]!, x[3]!, y[3]!) };
+    }
+  }
+  result.splice(index, 0, key);
+  return result;
 }
 function sample(keys: readonly Keyframe[], time: number, beforeKey = false): number {
   const first = keys[0]!, last = keys[keys.length - 1]!;
@@ -160,11 +303,17 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
       previousEvent = event.time;
     }
     const used = new Set<string>();
+    const pivoted = new Set<string>();
     const tracks = clip.tracks.map(track => {
       const targets = track.target === 'bone' ? bones : artwork;
       if (!targets.has(track.id)) throw new Error(`Unknown ${track.target} animation target: ${track.id}`);
       if (!properties.includes(track.property) && !(track.target === 'artwork' && track.property === 'opacity')) {
         throw new Error('Unsupported animation property');
+      }
+      if ('pivot' in track) {
+        if (track.target !== 'artwork' || !isPivotProperty(track.property)) throw new Error('Only artwork rotation and scale can have a pivot');
+        finite(track.pivot.x); finite(track.pivot.y);
+        pivoted.add(track.id);
       }
       const identity = JSON.stringify([track.target, track.id, track.property]);
       if (used.has(identity)) throw new Error('Duplicate animation property track');
@@ -174,19 +323,25 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
       const keys = track.keys.map((key, index) => {
         finite(key.time); validValue(track.property, key.value);
         const previous = track.keys[index - 1];
-        if (key.time < 0 || key.time > duration || (previous && key.time <= previous.time)) {
-          throw new Error('Key times must increase strictly within the clip duration');
-        }
+        if (key.time < 0 || key.time > duration) throw new Error(`A key at ${key.time} s is outside the clip's ${duration} s duration`);
+        if (previous && key.time <= previous.time) throw new Error('Key times must increase strictly within the clip duration');
         if (scale && key.value === 0) {
           throw new Error(`${track.target} ${track.id} ${track.property} at ${key.time}s must have a nonzero scale`);
         }
         if (scale && previous && previous.easing !== 'stepped' && Math.sign(previous.value) !== Math.sign(key.value)) {
           throw new Error(`${track.target} ${track.id} ${track.property} crosses zero between ${previous.time}s and ${key.time}s. Use stepped easing for a scale sign change.`);
         }
-        return Object.freeze({ time: key.time, value: key.value, easing: copyEasing(key.easing) });
+        if (scale && previous && typeof previous.easing === 'object') for (const t of turningPoints(previous.easing)) {
+          const progress = bezier(t, previous.easing.y1, previous.easing.y2);
+          if (Math.sign((1 - progress) * previous.value + progress * key.value) !== Math.sign(key.value)) {
+            throw new Error(`${track.target} ${track.id} ${track.property} crosses zero between ${previous.time}s and ${key.time}s because its easing overshoots. Reduce the overshoot.`);
+          }
+        }
+        return Object.freeze({ time: key.time, value: key.value, easing: copyEasing(key.easing, track.property) });
       });
       return { ...track, keys };
     });
+    const pivots = [...pivoted].map(id => ({ id, points: trackPivots(tracks, id), rest: artwork.get(id)! }));
     const sampleAt = (seconds: number, loop = false, beforeKey = false): ClipValues => {
       finite(seconds);
       // Play-once includes the final key; loops use [0,duration), including
@@ -202,6 +357,11 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
         const value = sample(track.keys, time, beforeKey);
         if (track.target === 'bone') boneValues[track.id]![track.property] = value;
         else artValues[track.id]![track.property] = value;
+      }
+      for (const { id, points, rest } of pivots) {
+        const v = artValues[id]!, offset = pivotOffset(points, rest, v);
+        v.x += offset.x;
+        v.y += offset.y;
       }
       return Object.freeze({ time, bones: boneValues, artwork: artValues });
     };

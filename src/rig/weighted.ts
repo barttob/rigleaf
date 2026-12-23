@@ -1,12 +1,13 @@
 import { IDENTITY, inverse, multiply, transformPoint } from '../math/affine.ts';
 import type { Affine, Point } from '../math/affine.ts';
-import { assertSimpleShape } from '../geometry/contours.ts';
+import { assertSimpleShape, untangleRing } from '../geometry/contours.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { captureMaterialGradient, gradientPatches, type GradientPatch, type MaterialGradient } from '../geometry/material-gradient.ts';
-import { assertDisjointParts, coarseSpacingWarnings, samplePathGeometry, triangulateContours } from '../geometry/deformation.ts';
+import { assertDisjointParts, coarseSpacingWarnings, evenTriangles, minimumWidth, samplePathGeometry, triangulateContours } from '../geometry/deformation.ts';
 import type { PathNode, SvgScene } from '../scene/types.ts';
 import { evaluateRig } from './authoring.ts';
 import type { EvaluatedRigBone, RigMode, RigState } from './authoring.ts';
+import { bentJoints, creasePoint } from './crease.ts';
 import { skinPoint } from './skinning.ts';
 import type { Influence } from './skinning.ts';
 
@@ -28,6 +29,10 @@ export interface AutomaticWeightSettings {
   readonly bones: readonly BoneWeightEnvelope[];
 }
 const AUTOMATIC_WARNING = 'Automatic weighting: ';
+/** Bind-time notes describe the setup and belong beside its controls; everything else is a fault of the current pose. */
+export function isPoseWarning(warning: string): boolean {
+  return !warning.startsWith('Coarse ') && !warning.startsWith(AUTOMATIC_WARNING);
+}
 export interface WeightedBinding {
   readonly nodeId: string;
   readonly spacing: number;
@@ -54,7 +59,7 @@ export interface EvaluatedWeightedPart {
   readonly fill: string;
   readonly opacity: number;
   readonly contours: readonly (readonly Point[])[];
-  /** Pose-specific earcut indices into concatenated fixed-sample contours; empty for invalid poses. */
+  /** Pose-specific earcut indices into concatenated fixed-sample contours; empty only when the pose has no area left. */
   readonly triangles: readonly number[];
 }
 export interface WeightedEvaluation {
@@ -125,9 +130,13 @@ export function presetForBlend(blend: number): AutomaticWeightPreset {
 function geometryFit(binding: WeightedBinding, bones: readonly EvaluatedRigBone[]): { reach: Map<string, number>; thickness: number } {
   const reach = new Map<string, number>(), distances: number[] = [];
   for (const part of binding.parts) for (const ring of part.contours) for (const sample of ring) {
-    const index = nearestBoneIndex(sample.point, bones), distance = distanceToBone(sample.point, bones[index]!);
+    const each = bones.map(bone => distanceToBone(sample.point, bone));
+    const distance = Math.min(...each);
     distances.push(distance);
-    reach.set(bones[index]!.id, Math.max(reach.get(bones[index]!.id) ?? 0, distance));
+    // Equally near bones (a shared joint, overlapping bones) both cover the sample.
+    each.forEach((value, index) => {
+      if (value <= distance + 1e-9 * Math.max(1, distance)) reach.set(bones[index]!.id, Math.max(reach.get(bones[index]!.id) ?? 0, distance));
+    });
   }
   distances.sort((a, b) => a - b);
   const thickness = Math.max(0.5, binding.spacing / 2, distances[Math.floor(distances.length / 2)] ?? 0);
@@ -140,7 +149,8 @@ export function automaticWeightScale(binding: WeightedBinding, rig: RigState): n
 }
 
 /** Recommended envelopes: explicit bone influence wins; otherwise each bone reaches just past the
- * artwork it is nearest to, scaled by the blend. Without a binding, bone length is the fallback. */
+ * artwork it is nearest to, scaled by the blend. A bone nearest to none of it has no part in bending it and
+ * reaches only artwork it practically touches. Without a binding, bone length is the fallback. */
 export function automaticWeightSettings(rig: RigState, spacing: number, preset: AutomaticWeightPreset = 'balanced',
   binding?: WeightedBinding, blend?: number): AutomaticWeightSettings {
   if (!['tight', 'balanced', 'smooth'].includes(preset)) throw new Error('Unknown automatic weighting preset');
@@ -152,7 +162,7 @@ export function automaticWeightSettings(rig: RigState, spacing: number, preset: 
     bones: Object.freeze(bones.map(bone => {
       const explicit = definitions.get(bone.id)?.influence;
       const length = Math.hypot(bone.end.x - bone.start.x, bone.end.y - bone.start.y);
-      const best = fit ? (fit.reach.get(bone.id) ?? fit.thickness * 2) : length;
+      const best = fit ? (fit.reach.get(bone.id) ?? 0) : length;
       return Object.freeze({ boneId: bone.id,
         range: explicit?.range ?? Math.min(1e9, Math.max(spacing * 2, best * scale)),
         softness: explicit?.softness ?? softness });
@@ -247,6 +257,25 @@ function mesh(part: WeightedPart): RestMesh {
   return result;
 }
 
+const DEFAULT_WEIGHTED_SPACING = 4;
+/** Bind with a spacing that suits the artwork: finer for thin lines, coarser when long outlines exceed the sample budget. */
+export function createFittedWeightedBinding(node: PathNode, artworkWorld: Affine, rig: RigState, scene?: SvgScene): WeightedBinding {
+  let spacing = DEFAULT_WEIGHTED_SPACING, binding: WeightedBinding | null = null;
+  while (!binding) {
+    try { binding = createWeightedBinding(node, artworkWorld, rig, spacing, scene); }
+    catch (error) {
+      if (spacing >= MAX_WEIGHTED_SPACING || !(error instanceof Error) || !error.message.includes('increase contour spacing')) throw error;
+      spacing *= 2;
+    }
+  }
+  if (spacing > DEFAULT_WEIGHTED_SPACING) return binding;
+  const thinnest = Math.min(...binding.parts.map(part => minimumWidth(part.contours[0]!.map(sample => sample.point))));
+  const finer = Math.max(MIN_WEIGHTED_SPACING, Math.floor(thinnest * 4.5) / 10);
+  if (finer >= spacing) return binding;
+  try { return createWeightedBinding(node, artworkWorld, rig, finer, scene); }
+  catch { return binding; } // Too many samples at the finer spacing: the default still bends.
+}
+
 /** Bind artboard-space samples once. The authored path and scene hierarchy remain untouched. */
 export function createWeightedBinding(node: PathNode, artworkWorld: Affine, rig: RigState, spacing: number, scene?: SvgScene): WeightedBinding {
   if (!Number.isFinite(spacing) || spacing < MIN_WEIGHTED_SPACING || spacing > MAX_WEIGHTED_SPACING) {
@@ -283,8 +312,39 @@ export function createWeightedBinding(node: PathNode, artworkWorld: Affine, rig:
   return automaticWeightedBinding(unweighted, rig, automaticWeightSettings(rig, spacing, 'balanced', unweighted));
 }
 
+/** Loops smaller than this share of a ring's rest area are too small to notice. */
+const VISIBLE_LOOP = 0.0025;
+function ringArea(ring: readonly Point[]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) { const a = ring[i]!, b = ring[(i + 1) % ring.length]!; sum += a.x * b.y - b.x * a.y; }
+  return Math.abs(sum) / 2;
+}
+/** Triangles covering a posed outline even where it folds over itself, plus what a viewer would see go wrong. */
+function posedMesh(id: string, fill: string, rest: RestMesh, contours: readonly (readonly Point[])[]): { triangles: readonly number[]; fault: string | null } {
+  try {
+    assertSimpleShape({ id, fill, contours });
+    return { triangles: triangulateContours(contours), fault: null };
+  } catch { /* Folded or creased: mesh the outline without its loops instead. */ }
+  let fault: string | null = null, offset = 0;
+  const source: number[] = [], folds: number[] = [], kept = contours.map((ring, index) => {
+    const untangled = untangleRing(ring);
+    if (untangled.loopArea > VISIBLE_LOOP * ringArea(rest.contours[index]!)) fault = 'Deformation folds or intersects contours; reduce the bend or revise weights';
+    for (const vertex of untangled.kept) source.push(offset + vertex);
+    // Folded-over pieces are drawn first, under the main surface.
+    if (index === 0) for (const loop of untangled.loops) if (loop.length > 2) {
+      try { for (const vertex of triangulateContours([loop.map(item => ring[item]!)])) folds.push(loop[vertex]!); } catch { /* A flat loop has nothing to draw. */ }
+    }
+    offset += ring.length;
+    return untangled.kept.map(vertex => ring[vertex]!);
+  });
+  const message = (error: unknown) => error instanceof Error ? error.message : 'Invalid deformed contour';
+  if (!fault) try { assertSimpleShape({ id, fill, contours: kept }); } catch (error) { fault = message(error); }
+  try { return { triangles: [...folds, ...triangulateContours(kept).map(vertex => source[vertex]!)], fault }; }
+  catch (error) { return { triangles: folds, fault: fault ?? message(error) }; }
+}
+
 /** Returns artboard contours, independent of any current rigid ancestor. Never resample a pose.
- * Invalid folds keep their contours for visible SVG rendering, but publish no misleading mesh. */
+ * Folded poses warn but keep a mesh, so gradient artwork never disappears. */
 export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: RigMode): WeightedEvaluation {
   const worlds = new Map(bonesFor(rig, mode).map(bone => [bone.id, bone.world]));
   const palette = binding.boneIds.map((id, index) => {
@@ -293,6 +353,7 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
     return multiply(world, inverseBind);
   });
   const warnings = [...binding.warnings];
+  const creases = mode === 'pose' ? bentJoints(binding, palette, bonesFor(rig, 'setup')) : [];
   const parts = binding.parts.map((part, partIndex): EvaluatedWeightedPart => {
     const rest = mesh(part);
     if (mode === 'setup') return { fill: part.fill, opacity: part.opacity, ...(part.layer ? { layer: part.layer } : {}),
@@ -312,23 +373,21 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
       const determinant = a * d - b * c;
       if (determinant <= 0) folding = true;
       if (!Number.isFinite(determinant) || Math.abs(determinant) < 0.05) pinching = true;
-      const point = skinPoint(sample.point, sample.influences, palette);
+      const blended = skinPoint(sample.point, sample.influences, palette);
+      const point = creases.length ? creasePoint(sample.point, sample.influences, palette, creases, blended) : blended;
       if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) throw new Error('Weighted pose exceeds the finite numeric range');
       return point;
     }));
-    let triangles = NO_TRIANGLES;
-    try {
-      assertSimpleShape({ id: binding.nodeId, fill: part.fill, contours });
-      if (!folding && !pinching) triangles = triangulateContours(contours);
-    } catch (error) {
-      warnings.push(`Part ${partIndex + 1}: ${error instanceof Error ? error.message : 'Invalid deformed contour'}`);
-    }
+    const posed = posedMesh(binding.nodeId, part.fill, rest, contours);
+    let triangles = posed.triangles;
+    if (posed.fault) warnings.push(`Part ${partIndex + 1}: ${posed.fault}`);
     if (folding || pinching) {
       warnings.push(`Part ${partIndex + 1}: LBS ${folding ? 'folds or local orientation inversion' : 'pinching or degenerate local transforms'}; reduce the bend or rebind with finer spacing`);
     }
     let gradient: EvaluatedWeightedPart['gradient'];
     if (part.gradient) {
       try {
+        triangles = evenTriangles(contours.flat(), triangles);
         gradient = { ...part.gradient, patches: gradientPatches(part.gradient, rest.contours, contours, triangles) };
       } catch (error) {
         warnings.push(`Part ${partIndex + 1}: ${error instanceof Error ? error.message : 'Invalid material gradient'}`);
@@ -344,8 +403,6 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
       assertDisjointParts(parts);
     } catch (error) {
       warnings.push(error instanceof Error ? error.message : 'Deformed filled parts overlap');
-      return { parts: parts.map(part => ({ ...part, triangles: NO_TRIANGLES,
-        ...(part.gradient ? { gradient: { ...part.gradient, patches: [] } } : {}) })), warnings };
     }
   }
   return { parts, warnings };

@@ -92,6 +92,11 @@ function independentPose(doc: ArtworkDocument, id = 'a'): readonly Point[] {
     return { x, y };
   })));
 }
+/** The outside of every bend in these fixtures is plain blending; the inside corner is covered in weighted-binding.test.ts. */
+function outer(doc: ArtworkDocument, values: readonly Point[]): readonly Point[] {
+  const rest = restPoints(doc.weightedBindings.get('a')!);
+  return values.filter((_, index) => rest[index]!.y < 0);
+}
 function capture(doc: ArtworkDocument): CapturedDocument {
   return { scene: doc.scene, rig: doc.rig, bindings: doc.bindings, weighted: doc.weightedBindings,
     selection: doc.selection, undo: doc.undoLabel, redo: doc.redoLabel };
@@ -157,7 +162,7 @@ test('bind, bend and reset consume unchanged binding samples with numerical skin
     return { x, y };
   })));
   const bent = points(doc);
-  near(bent, expected);
+  near(outer(doc, bent), outer(doc, expected));
   assert.ok(bent.some((point, index) => Math.hypot(point.x - rest[index]!.x, point.y - rest[index]!.y) > 1));
   doc.resetPose();
   assert.equal(doc.weightedBindings, bindings);
@@ -211,7 +216,7 @@ test('rest rebinds refresh inverse binds so pose skinning matches independent LB
   doc.setBoneLocal(first, transform(0, 0, 0.3));
   doc.setBoneLocal(child, transform(40, 0, Math.PI / 3));
   doc.setBoneLocal(other, transform(100, 20, -0.4));
-  near(points(doc, 'a', 'pose'), independentPose(doc));
+  near(outer(doc, points(doc, 'a', 'pose')), outer(doc, independentPose(doc)));
   doc.setMode('setup');
   const edits = [
     ['root length', () => doc.setBoneLength(first, 65)],
@@ -223,7 +228,7 @@ test('rest rebinds refresh inverse binds so pose skinning matches independent LB
     assert.equal(edit(), true, label);
     near(points(doc, 'a', 'setup'), setup);
     const posed = points(doc, 'a', 'pose');
-    near(posed, independentPose(doc));
+    near(outer(doc, posed), outer(doc, independentPose(doc)));
     assert.ok(posed.some((point, index) => Math.hypot(point.x - setup[index]!.x, point.y - setup[index]!.y) > 1e-3), `${label}: pose deforms`);
   }
   assert.deepEqual(doc.rig.bones.map(bone => bone.id).sort(), [child, other].sort());
@@ -346,7 +351,12 @@ test('duplication, grouping, ungrouping and deletion retain independent weighted
   const copyA = copyGroup.children[0]!.id;
   assert.equal(doc.weightedBindings.size, 4);
   assert.equal(doc.weightedBindings.get(copyA)!.nodeId, copyA);
-  assert.equal(doc.weightedBindings.get(copyA)!.parts, original.get('a')!.parts);
+  // A whole character's copy has the same weights on its own bones.
+  const influences = (id: string) => { const binding = doc.weightedBindings.get(id)!; return binding.parts.flatMap(part => part.contours.flat(2)).map(sample =>
+    sample.influences.map(influence => [binding.boneIds[influence.bone], influence.weight])); };
+  const copied: Record<string, string> = { 'bone-1': 'bone-3', 'bone-2': 'bone-4' };
+  assert.deepEqual(influences(copyA), influences('a').map(sample => sample.map(([bone, weight]) => [copied[bone as string], weight])));
+  assert.equal(original.get('a')!.boneIds.length, 2);
   near(points(doc, copyA), setup);
   doc.transform(transform(20, 10));
   near(points(doc, copyA), setup.map(point => transformPoint(transform(20, 10), point)));
@@ -534,10 +544,11 @@ test('settings-only automatic edits are undoable and retain config on duplicate 
   assert.deepEqual(doc.weightedBindings.get('a')!.parts, original.parts, 'hard envelope size can change settings without changing weights');
   doc.undo(); assert.equal(doc.weightedBindings.get('a'), original);
   doc.duplicate();
-  const copy = doc.weightedBindings.get(doc.selection[0]!)!;
-  assert.equal(copy.automatic, original.automatic);
-  doc.deleteBone(second);
-  assert.deepEqual(doc.weightedBindings.get(copy.nodeId)!.automatic!.bones.map(bone => bone.boneId), [first]);
+  const copy = doc.weightedBindings.get(doc.selection[0]!)!, own = doc.rig.bones.slice(2).map(bone => bone.id);
+  assert.deepEqual(copy.automatic, { ...original.automatic, bones: original.automatic!.bones.map((bone, index) => ({ ...bone, boneId: own[index] })) });
+  doc.deleteBone(own[1]!);
+  assert.deepEqual(doc.weightedBindings.get(copy.nodeId)!.automatic!.bones.map(bone => bone.boneId), [own[0]]);
+  assert.deepEqual(doc.weightedBindings.get('a')!.automatic, original.automatic);
   doc.undo(); assert.equal(doc.weightedBindings.get(copy.nodeId), copy);
 });
 
@@ -644,6 +655,6 @@ test('gradient fill and overlapping stroke retain their bind material frames thr
   }
   const pinched = evaluateWeighted(doc.weightedBindings.get('a')!, doc.rig, 'pose');
   assert.ok(pinched.warnings.some(warning => /pinching/.test(warning)));
-  assert.ok(pinched.parts.every(part => part.contours[0]!.length > 3 && !part.triangles.length && !part.gradient!.patches.length),
-    'Invalid material poses retain their actual contour geometry and warnings, never a flat replacement color');
+  assert.ok(pinched.parts.every(part => part.contours[0]!.length > 3 && part.triangles.length > 0 && part.gradient!.patches.length > 0),
+    'Damaged poses warn but keep their gradient, never vanish or turn into a flat replacement color');
 });

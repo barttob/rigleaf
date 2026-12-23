@@ -6,6 +6,8 @@ import type { SvgScene } from '../scene/types.ts';
 
 export const PROJECT_FORMAT = 'riglf-project';
 export const PROJECT_VERSION = 2;
+export const MIN_CAMERA_ZOOM = 0.01;
+export const MAX_CAMERA_ZOOM = 64;
 
 /** Allocator reservations survive save/open, including IDs removed on undo branches. */
 export interface ProjectIds {
@@ -37,7 +39,8 @@ export interface ProjectEditor {
   readonly rigVisible: boolean;
   readonly meshVisible: boolean;
   readonly expanded: readonly string[];
-  readonly camera: { readonly x: number; readonly y: number; readonly zoom: number };
+  /** Zoom is within MIN_CAMERA_ZOOM–MAX_CAMERA_ZOOM. */
+  readonly camera: { readonly x: number; readonly y: number; readonly zoom: number; readonly fitted?: boolean };
   readonly timeline: ProjectTimeline;
 }
 /** One independent artboard and its paused editor context. */

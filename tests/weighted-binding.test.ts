@@ -7,7 +7,7 @@ import { containsPoint } from '../src/geometry/contours.ts';
 import { MAX_CONTOUR_SAMPLES, samplePathGeometry } from '../src/geometry/deformation.ts';
 import { createRigBone, deleteRigBone, EMPTY_RIG, evaluateRig, renameRigBone, resetRigPose, setRigLocal } from '../src/rig/authoring.ts';
 import type { RigState } from '../src/rig/authoring.ts';
-import { automaticWeightScale, automaticWeightSettings, automaticWeightedBinding, createWeightedBinding, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING,
+import { automaticWeightScale, automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING,
   normalizeWeights, rebindWeightedRest, transformWeighted } from '../src/rig/weighted.ts';
 import type { EvaluatedWeightedPart, WeightedBinding } from '../src/rig/weighted.ts';
 import type { PaintStyle, PathNode } from '../src/scene/types.ts';
@@ -85,6 +85,36 @@ test('proximity uses segments and stable bone IDs, with at most four normalized 
     assert.deepEqual(sample.influences, [0, 1, 2, 3].map(bone => ({ bone, weight: 0.25 })));
   }
   assert.deepEqual(createWeightedBinding(path(), IDENTITY, rig, 12), binding, 'binding is deterministic');
+});
+
+test('artwork beside one bone ignores a distant one, while limbs across the joint still blend', () => {
+  let rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 60, y: 110 }, { x: 140, y: 110 });
+  rig = createRigBone(rig, 'lower', 'upper', { x: 140, y: 110 }, { x: 220, y: 110 });
+  const head = path('M40 60 A20 20 0 1 0 80 60 A20 20 0 1 0 40 60 Z', { stroke: '#222', strokeWidth: 8 });
+  for (const preset of ['tight', 'balanced', 'smooth'] as const) {
+    const bound = createWeightedBinding(head, IDENTITY, rig, 4);
+    const binding = automaticWeightedBinding(bound, rig, automaticWeightSettings(rig, 4, preset, bound));
+    const upper = binding.boneIds.indexOf('upper');
+    for (const part of binding.parts) for (const sample of part.contours.flat()) assert.deepEqual(sample.influences, [{ bone: upper, weight: 1 }], preset);
+    // Bending the elbow leaves the head exactly where it was.
+    const bent = evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(80, 0, -1), 'pose'), 'pose');
+    bent.parts.forEach((part, p) => part.contours.forEach((ring, c) => ring.forEach((point, v) => near(point, binding.parts[p]!.contours[c]![v]!.point))));
+  }
+  const limb = createWeightedBinding(path('M60 96 H220 V124 H60 Z'), IDENTITY, rig, 4);
+  assert.ok(limb.parts[0]!.contours[0]!.some(sample => sample.influences.length === 2), 'the elbow still shares both bones');
+});
+
+test('fitted spacing gets finer for thin lines and coarser for outlines beyond the sample budget', () => {
+  const line = (width: number, length = 160) => path(`M0 0 H${length}`, { fill: null, stroke: '#222', strokeWidth: width, lineCap: 'butt' });
+  assert.equal(createFittedWeightedBinding(line(28), IDENTITY, oneBone()).spacing, 4);
+  for (const width of [8, 4]) {
+    const binding = createFittedWeightedBinding(line(width), IDENTITY, oneBone());
+    assert.ok(binding.spacing < width / 2 && binding.spacing >= MIN_WEIGHTED_SPACING);
+    assert.deepEqual(binding.warnings, []);
+  }
+  assert.throws(() => createWeightedBinding(line(28, 4000), IDENTITY, oneBone(), 4), /increase contour spacing/);
+  const long = createFittedWeightedBinding(line(28, 4000), IDENTITY, oneBone());
+  assert.ok(long.spacing > 4 && long.parts[0]!.contours[0]!.length <= MAX_CONTOUR_SAMPLES);
 });
 
 test('collinear multi-segment round strokes bend sixty degrees without folding and reset without drift', () => {
@@ -195,17 +225,17 @@ test('invalid rest rings and excessive geometry are rejected before triangulatio
   assert.match(squashed.warnings.join(' '), /Coarse/);
 });
 
-test('degenerate and folded poses keep visible samples, warn, and withhold invalid mesh indices', () => {
+test('degenerate and folded poses warn but stay drawable', () => {
   const rig = oneBone(), binding = createWeightedBinding(path(), IDENTITY, rig, 8);
   const collapsed = setRigLocal(rig, 'bone-z', transform(12, 17, 0, 0.001, 1), 'pose');
   const pinched = evaluateWeighted(binding, collapsed, 'pose');
   assert.match(pinched.warnings.join(' '), /pinching|degenerate/);
-  assert.equal(pinched.parts[0]!.triangles.length, 0);
+  assert.ok(pinched.parts[0]!.triangles.length > 0);
   assert.equal(pinched.parts[0]!.contours[0]!.length, binding.parts[0]!.contours[0]!.length);
   const inverted = setRigLocal(rig, 'bone-z', transform(12, 17, 0, -1, 1), 'pose');
   const folded = evaluateWeighted(binding, inverted, 'pose');
   assert.match(folded.warnings.join(' '), /folds|inverted/);
-  assert.equal(folded.parts[0]!.triangles.length, 0);
+  assert.ok(folded.parts[0]!.triangles.length > 0);
   assert.ok(folded.parts[0]!.contours[0]!.every(point => Number.isFinite(point.x) && Number.isFinite(point.y)));
 });
 
@@ -255,7 +285,7 @@ test('artwork transforms move Setup samples by exactly the artboard delta withou
   assert.deepEqual(evaluateWeighted(moved, rig, 'setup').parts.flatMap(part => part.contours.flat()), points(moved));
 });
 
-test('formerly disjoint filled islands warn on overlap instead of silently publishing a valid-looking mesh', () => {
+test('formerly disjoint filled islands warn on overlap and stay drawable', () => {
   let rig = createRigBone(EMPTY_RIG, 'a', null, { x: 0, y: 0 }, { x: 20, y: 0 });
   rig = createRigBone(rig, 'b', null, { x: 80, y: 0 }, { x: 100, y: 0 });
   const binding = createWeightedBinding(path('M0 0 H20 V20 H0 Z M80 0 H100 V20 H80 Z'), IDENTITY, rig, 4);
@@ -263,7 +293,92 @@ test('formerly disjoint filled islands warn on overlap instead of silently publi
   const evaluated = evaluateWeighted(binding, bent, 'pose');
   assert.match(evaluated.warnings.join(' '), /overlap/);
   assert.equal(evaluated.parts.length, 2);
-  assert.ok(evaluated.parts.every(part => part.triangles.length === 0 && part.contours[0]!.length > 0));
+  assert.ok(evaluated.parts.every(part => part.triangles.length > 0 && part.contours[0]!.length > 0));
+});
+
+test('limbs bend to a clean inner corner without a notch, hole or warning', () => {
+  for (const half of [4, 8, 14, 20, 30]) for (const angle of [20, 40, 60, 90, 110, 130]) for (const sign of [1, -1]) {
+    let rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 0, y: 0 }, { x: 80, y: 0 });
+    rig = createRigBone(rig, 'lower', 'upper', { x: 80, y: 0 }, { x: 160, y: 0 });
+    const binding = createWeightedBinding(path(`M0 ${-half} H160 V${half} H0 Z`), IDENTITY, rig, 4);
+    const radians = sign * angle * Math.PI / 180, posed = evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(80, 0, radians), 'pose'), 'pose');
+    const label = `${half * 2} thick at ${sign * angle}°`;
+    if (half * Math.tan(Math.abs(radians) / 2) < 70) assert.deepEqual(posed.warnings, binding.warnings, label);
+    assert.ok(posed.parts[0]!.triangles.length > 0, label);
+    // Every inner-edge sample lies on one of the limbs' straight edges, up to their meeting point.
+    const co = Math.cos(radians), si = Math.sin(radians);
+    if (half * Math.tan(Math.abs(radians) / 2) < 70) binding.parts[0]!.contours[0]!.forEach((sample, index) => {
+      if (sample.point.y !== sign * half || sample.point.x < 5 || sample.point.x > 155) return;
+      const p = posed.parts[0]!.contours[0]![index]!, x = p.x - 80;
+      const upper = sign * p.y, lower = sign * (-si * x + co * p.y);
+      assert.ok(Math.min(Math.abs(upper - half), Math.abs(lower - half)) < 1e-6 && upper > half - 1e-6 && lower > half - 1e-6, `${label}: inner sample ${index}`);
+    });
+  }
+});
+
+test('a limb drawn already bent creases only on the inside', () => {
+  // Rest elbow of 60°, bent further and straightened: the outside and an unchanged pose stay plainly blended.
+  const elbow = Math.PI / 3, end = { x: 80 + 80 * Math.cos(elbow), y: 80 * Math.sin(elbow) };
+  let rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 0, y: 0 }, { x: 80, y: 0 });
+  rig = createRigBone(rig, 'lower', 'upper', { x: 80, y: 0 }, end);
+  const node = path(`M0 0 L80 0 L${end.x} ${end.y}`, { fill: null, stroke: '#000', strokeWidth: 20, lineCap: 'butt', lineJoin: 'round' });
+  const binding = createWeightedBinding(node, IDENTITY, rig, 4), rest = binding.parts[0]!.contours[0]!;
+  const local = evaluateRig(rig, 'setup').find(bone => bone.id === 'lower')!.world;
+  for (const turn of [0, 0.6, -0.6]) {
+    const posedRig = setRigLocal(rig, 'lower', multiply(local, transform(0, 0, turn)), 'pose'), posed = evaluateWeighted(binding, posedRig, 'pose');
+    const bones = new Map(evaluateRig(posedRig, 'pose').map(bone => [bone.id, bone.world]));
+    assert.deepEqual(posed.warnings, binding.warnings);
+    rest.forEach((sample, index) => {
+      const { x, y } = sample.point, outside = turn > 0 ? y < 0 || Math.sin(elbow) * (x - 80) - Math.cos(elbow) * y > 0 : true;
+      if (turn < 0 || !outside) return;
+      let expected = { x: 0, y: 0 };
+      for (const { bone, weight } of sample.influences) {
+        const p = transformPoint(multiply(bones.get(binding.boneIds[bone]!)!, binding.inverseBinds[bone]!), sample.point);
+        expected = { x: expected.x + weight * p.x, y: expected.y + weight * p.y };
+      }
+      near(posed.parts[0]!.contours[0]![index]!, expected);
+    });
+  }
+});
+
+test('meshes cover everything the outline fills, however far a limb folds', () => {
+  let rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 0, y: 0 }, { x: 80, y: 0 });
+  rig = createRigBone(rig, 'lower', 'upper', { x: 80, y: 0 }, { x: 160, y: 0 });
+  for (const half of [8, 14, 30]) for (const angle of [90, 120, 150, 165, 175]) {
+    const binding = createWeightedBinding(path(`M0 ${-half} H160 V${half} H0 Z`), IDENTITY, rig, 4);
+    const part = evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(80, 0, angle * Math.PI / 180), 'pose'), 'pose').parts[0]!;
+    const ring = part.contours[0]!, side = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    let filled = 0, missed = 0;
+    for (let x = -80.5; x < 170; x += 2) for (let y = -100.5; y < 170; y += 2) {
+      const p = { x, y };
+      if (!containsPoint(ring, p)) continue;
+      filled++;
+      let covered = false;
+      for (let i = 0; i < part.triangles.length && !covered; i += 3) {
+        const [a, b, c] = part.triangles.slice(i, i + 3).map(index => ring[index]!) as [Point, Point, Point];
+        const sides = [side(a, b, p), side(b, c, p), side(c, a, p)];
+        covered = sides.every(value => value >= -1e-6) || sides.every(value => value <= 1e-6);
+      }
+      if (!covered) missed++;
+    }
+    assert.ok(filled > 200 && missed <= filled * 0.01, `${half * 2} thick at ${angle}°: ${missed} of ${filled} points unpainted`);
+  }
+});
+
+test('inner corners follow the bend smoothly and respect weights painted against their side', () => {
+  let rig = createRigBone(EMPTY_RIG, 'upper', null, { x: 0, y: 0 }, { x: 80, y: 0 });
+  rig = createRigBone(rig, 'lower', 'upper', { x: 80, y: 0 }, { x: 160, y: 0 });
+  const binding = createWeightedBinding(path('M0 -14 H160 V14 H0 Z'), IDENTITY, rig, 4);
+  const at = (angle: number) => evaluateWeighted(binding, setRigLocal(rig, 'lower', transform(80, 0, angle), 'pose'), 'pose').parts[0]!.contours[0]!;
+  for (let angle = -2.4; angle < 2.4; angle += 0.02) {
+    const before = at(angle), after = at(angle + 0.02);
+    before.forEach((point, index) => assert.ok(Math.hypot(point.x - after[index]!.x, point.y - after[index]!.y) < 6, `jump at ${angle}`));
+  }
+  const painted = { ...binding, parts: binding.parts.map(part => ({ ...part, contours: part.contours.map(ring => ring.map(sample => ({ ...sample, influences: [{ bone: binding.boneIds.indexOf('lower'), weight: 1 }] }))) })) };
+  const turned = evaluateWeighted(painted, setRigLocal(rig, 'lower', transform(80, 0, 1), 'pose'), 'pose').parts[0]!.contours[0]!;
+  binding.parts[0]!.contours[0]!.forEach((sample, index) => {
+    if (sample.point.x < 80) near(turned[index]!, transformPoint(transform(80, 0, 1), { x: sample.point.x - 80, y: sample.point.y }));
+  });
 });
 
 test('inside hard envelopes balanced weights follow r²/(d²+r²) using segment distance, not joints', () => {

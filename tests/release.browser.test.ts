@@ -261,7 +261,9 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
     await page.locator(`#skeleton-tree [data-bone-id="${child}"] > .tree-row`).click();
     await page.locator('#mode-animate').click();
     await field(page, 'timeline-clip-name', 'Bend'); await page.locator('#timeline-create').click();
+    await page.locator('#timeline-settings summary').click();
     await field(page, 'timeline-fps', '30');
+    await page.locator('#timeline-settings summary').click();
     await page.locator('#timeline-property').selectOption('rotation');
     await field(page, 'timeline-frame', '0'); await field(page, 'timeline-key-value', '0'); await page.locator('#timeline-insert-key').click();
     await field(page, 'timeline-frame', '60'); await field(page, 'timeline-key-value', '60'); await page.locator('#timeline-insert-key').click();
@@ -469,6 +471,8 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
     await probe(page, 'editor: empty workspace', workspace);
 
     // Keyboard: Tab from the top of the document reaches Import SVG; Enter opens the file chooser.
+    // Keep interception on from the start: enabling it is asynchronous and could lose a chooser opened right after.
+    page.on('filechooser', () => {});
     keyboard.tabToImport = await tabTo(page, 'import-svg', 'Tab');
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Enter');
@@ -514,6 +518,7 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
     await page.locator('#timeline-property').selectOption('rotation');
     await field(page, 'timeline-frame', '0'); await page.locator('#timeline-insert-key').click();
     await field(page, 'timeline-frame', '48'); await field(page, 'timeline-key-value', '60'); await page.locator('#timeline-insert-key').click();
+    await page.locator('#timeline-settings summary').click();
     await page.locator('#timeline-events summary').click(); await page.locator('.timeline-help summary').click();
     await page.locator('#timeline-tracks button[data-key-time]').first().click();
     await probe(page, 'editor: Animate with clip, keys, events and tips open', workspace);

@@ -657,7 +657,7 @@
           ]
         },
         {
-          "description": "Cubic Bézier handles, each in [0, 1].",
+          "description": "Cubic Bézier handles. X is in [0, 1]; Y may dip or overshoot within [-1, 2]. The codec keeps opacity tracks within [0, 1].",
           "type": "object",
           "properties": {
             "kind": {
@@ -667,13 +667,17 @@
               "$ref": "#/$defs/unit"
             },
             "y1": {
-              "$ref": "#/$defs/unit"
+              "type": "number",
+              "minimum": -1,
+              "maximum": 2
             },
             "x2": {
               "$ref": "#/$defs/unit"
             },
             "y2": {
-              "$ref": "#/$defs/unit"
+              "type": "number",
+              "minimum": -1,
+              "maximum": 2
             }
           },
           "required": [
@@ -741,6 +745,16 @@
             "property": {
               "$ref": "#/$defs/transformProperty"
             },
+            "pivot": {
+              "description": "Optional center of rotation or scale in artwork-local coordinates.",
+              "type": "object",
+              "properties": {
+                "x": { "$ref": "#/$defs/coordinate" },
+                "y": { "$ref": "#/$defs/coordinate" }
+              },
+              "required": ["x", "y"],
+              "additionalProperties": false
+            },
             "keys": {
               "type": "array",
               "items": {
@@ -755,6 +769,10 @@
             "id",
             "property",
             "keys"
+          ],
+          "anyOf": [
+            { "properties": { "pivot": false } },
+            { "properties": { "property": { "enum": ["rotation", "scaleX", "scaleY"] } } }
           ],
           "additionalProperties": false
         },
@@ -981,6 +999,10 @@
         },
         "kind": {
           "const": "path"
+        },
+        "keepBoundsWhenHidden": {
+          "type": "boolean",
+          "description": "Hidden paths retain geometry in ancestor bounds (SVG visibility:hidden instead of display:none)."
         },
         "sourceKind": {
           "enum": [
@@ -1548,6 +1570,7 @@
         "camera": {
           "type": "object",
           "properties": {
+            "fitted": { "type": "boolean" },
             "x": {
               "$ref": "#/$defs/number"
             },
@@ -1557,7 +1580,7 @@
             "zoom": {
               "type": "number",
               "minimum": 0.01,
-              "maximum": 16
+              "maximum": 64
             }
           },
           "required": [
@@ -1580,11 +1603,11 @@
             },
             "fps": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "minimum": 1
             },
             "speed": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "minimum": 0.01
             },
             "loop": {
               "type": "boolean"

@@ -60,7 +60,7 @@ Useful shortcuts: **V** / **R** / **S** select, rotate and scale. **F** fits the
 
 Riglf imports paths and basic shapes, nested groups and transforms, solid fills and strokes, both fill rules, group opacity, local clip paths and linear gradients.
 
-Import is **blocked** for radial gradients, masks, filters, images, text, patterns, `<use>`, nested `<svg>`, stylesheets, embedded animation and scripts. Dashed strokes and clipped shapes can be imported but not weight-deformed.
+Import is **blocked** for radial gradients, masks, filters, images, text, patterns, `<symbol>`, nested `<svg>`, embedded animation and scripts. Simple `<style>` class rules and `<use>` references within the file are supported. Dashed strokes and clipped shapes can be imported but not weight-deformed.
 
 Both exports (JSON player and baked SVG) support solid paint, opacity, static linear gradients and local clip paths. The per-feature matrix and the recorded Chromium, Firefox and WebKit results are in [DEVELOPMENT.md](DEVELOPMENT.md#compatibility-and-fidelity-step-20).
 

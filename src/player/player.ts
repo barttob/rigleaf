@@ -127,6 +127,7 @@ export class AnimationPlayer {
   private frame = 0;
   private last: number | null = null;
   private destroyed = false;
+  private measured = false;
 
   /** Loads, validates and draws the first frame. Rejects with an actionable error; never draws partial data. */
   static async load(options: PlayerOptions): Promise<AnimationPlayer> {
@@ -155,7 +156,6 @@ export class AnimationPlayer {
     this.background = options.background ?? null;
     this.canvas = options.canvas;
     this.renderer = new CanvasRenderer(this.canvas);
-    this.pinIntrinsicSize();
     this.observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.layout());
     this.observer?.observe(this.canvas);
     // Offscreen canvases and hidden pages suspend the clock; `playing` stays true.
@@ -335,11 +335,11 @@ export class AnimationPlayer {
       this.seconds = this.normalize(next, this.clipId, this.looping);
     }
     if (ended && !this.fade) { this.wantPlay = false; events.push('animationEnd'); }
+    if (!this.draw()) return;
     const markers = clip && this.listeners.get('clipEvent')?.size
       ? this.crossedMarkers(clip, previous, next, wrapped) : [];
     this.atClipStart = false;
     const playbackEvents = events.map(type => ({ type, clip: this.clipId, time: this.seconds }));
-    this.draw();
     // Continue the same clock; schedule() would restart it with a zero step.
     if (this.wantPlay && !this.suspended && !this.destroyed && this.frame === 0) this.frame = requestAnimationFrame(this.tick);
     for (const marker of markers) this.dispatch(marker);
@@ -406,8 +406,8 @@ export class AnimationPlayer {
   private alive(): void { if (this.destroyed) throw new Error('This player was destroyed'); }
 
   /** A canvas without author CSS sizes itself from its backing store; pin its CSS size once so DPR scaling cannot grow it. */
-  private pinIntrinsicSize(): void {
-    const canvas = this.canvas, rect = canvas.getBoundingClientRect(), width = canvas.width, height = canvas.height;
+  private pinIntrinsicSize(rect: DOMRect): void {
+    const canvas = this.canvas, width = canvas.width, height = canvas.height;
     canvas.width = width + 7; canvas.height = height + 7;
     const probe = canvas.getBoundingClientRect();
     canvas.width = width; canvas.height = height;
@@ -422,6 +422,15 @@ export class AnimationPlayer {
   private layout(initial = false): void {
     if (this.destroyed) return;
     const rect = this.canvas.getBoundingClientRect(), ratio = this.pixelRatio;
+    // A hidden canvas needs its original attributes to acquire a size when revealed.
+    if (!this.measured) {
+      if (!rect.width || !rect.height) {
+        if (initial) this.draw(true);
+        return;
+      }
+      this.pinIntrinsicSize(rect);
+      this.measured = true;
+    }
     const width = Math.max(0, Math.round(rect.width * ratio)), height = Math.max(0, Math.round(rect.height * ratio));
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
@@ -454,17 +463,20 @@ export class AnimationPlayer {
     for (const [id, value] of Object.entries(values.bones)) bones[id] = { ...value, ...this.overrides.get(id) };
     return { ...values, bones };
   }
-  private draw(initial = false): void {
-    const visibleSize = this.canvas.width > 0 && this.canvas.height > 0;
-    if (this.destroyed || (!initial && !visibleSize)) return;
+  private draw(initial = false): boolean {
+    const visibleSize = this.measured && this.canvas.width > 0 && this.canvas.height > 0;
+    if (this.destroyed) return false;
+    if (!initial && !visibleSize) return true;
     try {
       const frame = evaluateRuntimeValues(this.asset, this.artboard.id, this.values());
       if (visibleSize) this.renderer.render(this.artboard, frame, this.view(), this.background);
+      return true;
     } catch (error) {
       if (initial) throw error;
       this.wantPlay = false;
       this.schedule();
       this.emit('error', asError(error));
+      return false;
     }
   }
 }

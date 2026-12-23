@@ -36,6 +36,8 @@ export interface GroupNode extends NodeBase {
 }
 export interface PathNode extends NodeBase {
   readonly kind: 'path';
+  /** SVG visibility:hidden retains geometry for ancestor bounds; display:none does not. */
+  readonly keepBoundsWhenHidden?: boolean;
   readonly sourceKind: string;
   readonly commands: readonly PathCommand[];
 }

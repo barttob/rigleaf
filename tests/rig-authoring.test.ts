@@ -508,6 +508,14 @@ test('reparent undo and redo restore the parent link with unchanged rest and pos
   assert.equal(doc.rig, after, 'Redo restores the exact reparented rig');
 });
 
+test('aiming a child tip under a stretched parent preserves transverse scale', () => {
+  let rig = createRigBone(EMPTY_RIG, 'a', null, { x: 0, y: 0 }, { x: 100, y: 0 });
+  rig = createRigBone(rig, 'b', 'a', { x: 100, y: 0 }, { x: 150, y: 0 });
+  rig = editRigBone(rig, 'a', 'pose', { kind: 'endpoint', point: { x: 200, y: 0 } });
+  rig = editRigBone(rig, 'b', 'pose', { kind: 'endpoint', point: { x: 200, y: 75 } });
+  near(worlds(rig, 'pose').get('b')!, [0, 1.5, -1, 0, 200, 0]);
+});
+
 test('pose stretch and scale of a parent move children with its tip but never stretch or shear them', () => {
   let rig = createRigBone(EMPTY_RIG, 'a', null, { x: 0, y: 0 }, { x: 100, y: 0 });
   rig = createRigBone(rig, 'b', 'a', { x: 100, y: 0 }, { x: 170, y: 70 });

@@ -344,6 +344,8 @@ test('retarget, detach and bound artwork edits share reversible history and pres
     sameMatrix(await matrix(page, shell), initial,);
     await page.locator('#mode-setup').click();
     await bind(page, assembly, child);
+    // Adjusting artwork against its bone is the explicit alternative to moving both.
+    await page.locator('#move-skeleton').uncheck();
     const x = Number(await page.locator('#edit-x').inputValue());
     await field(page, '#edit-x', x + 12);
     const moved = {...initial, e: initial.e + 12};
@@ -360,7 +362,7 @@ test('retarget, detach and bound artwork edits share reversible history and pres
   });
 });
 
-test('subtree duplication retains independent bindings and deleting a bone atomically detaches both copies without a jump', {timeout: 30000}, async () => {
+test('a duplicated character has its own bones; posing or deleting the originals leaves it alone', {timeout: 30000}, async () => {
   await withEditor(async page => {
     const {root, child} = await skeleton(page);
     const assembly = await idOf(page, 'assembly'), nested = await idOf(page, 'nested');
@@ -397,11 +399,13 @@ test('subtree duplication retains independent bindings and deleting a bone atomi
     await selectBone(page, child);
     await field(page, '#bone-rotation', -30);
     const posed = await Promise.all(sourceIds.map(id => matrix(page, id)));
-    for (const [index, id] of clonedIds.entries()) sameMatrix(await matrix(page, id), posed[index]!);
+    for (const [index, id] of clonedIds.entries()) sameMatrix(await matrix(page, id), initial[index]!);
     await page.locator('#mode-setup').click();
     await selectBone(page, child);
     await page.locator('#delete-bone').click();
-    assert.deepEqual(await boneIds(page), [root]);
+    assert.match(await page.locator('#status').innerText(), /^Deleted .+\. 1 layer detached\.$/);
+    const remaining = await boneIds(page);
+    assert.equal(remaining.length, 3); assert.ok(remaining.includes(root) && !remaining.includes(child));
     for (const [index, id] of sourceIds.entries()) {
       sameMatrix(await matrix(page, id), initial[index]!);
       sameMatrix(await matrix(page, clonedIds[index]!), initial[index]!);
@@ -419,12 +423,12 @@ test('subtree duplication retains independent bindings and deleting a bone atomi
     for (const [index, id] of sourceIds.entries()) {
       const expected = multiply(rotation(90, 40, 80), initial[index]!);
       sameMatrix(await matrix(page, id), expected);
-      sameMatrix(await matrix(page, clonedIds[index]!), expected);
+      sameMatrix(await matrix(page, clonedIds[index]!), initial[index]!);
     }
     await history(page, 'undo');
     for (const [index, id] of sourceIds.entries()) {
       sameMatrix(await matrix(page, id), posed[index]!);
-      sameMatrix(await matrix(page, clonedIds[index]!), posed[index]!);
+      sameMatrix(await matrix(page, clonedIds[index]!), initial[index]!);
     }
     await page.locator('#mode-setup').click();
     await selectArt(page, duplicate);
@@ -433,6 +437,6 @@ test('subtree duplication retains independent bindings and deleting a bone atomi
     assert.equal(await node(page, assembly).count(), 1);
     await history(page, 'undo');
     await page.locator('#mode-pose').click();
-    for (const [index, id] of clonedIds.entries()) sameMatrix(await matrix(page, id), posed[index]!);
+    for (const [index, id] of clonedIds.entries()) sameMatrix(await matrix(page, id), initial[index]!);
   });
 });

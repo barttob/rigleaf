@@ -85,9 +85,10 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
     await page.locator('#timeline-property').selectOption('scaleX');
     await field(page, 'timeline-key-value', '0');
     await page.locator('#timeline-insert-key').click();
-    await page.locator('#status').filter({ hasText: 'scaleX at 0s must have a nonzero scale' }).waitFor();
+    await page.locator('#status').filter({ hasText: 'Scale X at 0s must have a nonzero scale' }).waitFor();
     assert.deepEqual(await artwork(page), animateRest);
     await page.locator(`#skeleton-tree [data-bone-id="${child}"] > .tree-row`).click();
+    await page.locator('#timeline-settings summary').click();
     await field(page, 'timeline-fps', '30'); await page.locator('#timeline-property').selectOption('rotation');
     await field(page, 'timeline-key-value', '0'); await page.locator('#timeline-insert-key').click();
     await field(page, 'timeline-frame', '60'); await field(page, 'timeline-key-value', '60');
@@ -147,6 +148,23 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
       assert.equal(await page.locator('#stage-camera').getAttribute('transform'), retainedCamera);
       await page.locator('#close-project-error').click();
     }
+    for (const [text, pattern] of [
+      ['<html></html>', /not a Riglf project.*downloaded with Save/],
+      ['{"format":"riglf-runtime","version":1}', /exported for the player.*\.riglf\.json/],
+      ['[]', /not a Riglf project/],
+    ] as const) {
+      await page.locator('#project-file').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+      await page.locator('#project-error').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#project-error-message').textContent() ?? '', pattern);
+      assert.deepEqual(await artwork(page), retained);
+      await page.locator('#close-project-error').click();
+    }
+    // An SVG chosen with Open is imported as artwork on its own artboard.
+    const boards = await page.locator('#artboard-list option').count();
+    await page.locator('#project-file').setInputFiles({ name: 'drawing.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="5"/></svg>') });
+    await page.waitForFunction(count => document.querySelectorAll('#artboard-list option').length === count, boards + 1);
+    assert.equal(await page.locator('#artboard-width').inputValue(), '10');
+    assert.equal(await page.locator('#project-error').isVisible(), false);
     const untrustedSource = changeActive(saved, board => ({ ...board, source: { ...board.source,
       originalSource: '<svg xmlns="http://www.w3.org/2000/svg"><script>window.__projectSourceExecuted=true</script><image href="https://evil.example/source"/></svg>' } }));
     await page.locator('#project-file').setInputFiles({ name: 'opaque-source.riglf.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(untrustedSource)) });

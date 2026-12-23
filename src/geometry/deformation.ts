@@ -22,7 +22,7 @@ export interface SampledPart {
 export interface SampledGeometry {
   readonly parts: readonly SampledPart[];
 }
-export const COARSE_SPACING_WARNING = 'Coarse contour spacing relative to artwork thickness; reduce spacing for smoother bends';
+export const COARSE_SPACING_WARNING = 'Coarse deformation detail for artwork this thin; lower Deformation detail for smoother bends';
 
 function distance(a: Point, b: Point): number { return Math.hypot(a.x - b.x, a.y - b.y); }
 function midpoint(a: Point, b: Point): Point { return { x: a.x / 2 + b.x / 2, y: a.y / 2 + b.y / 2 }; }
@@ -432,6 +432,37 @@ export function assertDisjointParts(parts: readonly SampledPart[]): void {
       throw new Error('Deformation overlaps formerly disjoint filled parts; reduce the bend');
     }
   }
+}
+
+const MAX_FLIP_PASSES = 12;
+/** Swap shared edges until triangles are as even as their vertices allow (Delaunay). Earcut's long slivers would
+ * stretch colors sampled at one end of a limb across the other. Coverage and outline edges do not change. */
+export function evenTriangles(vertices: readonly Point[], source: readonly number[]): readonly number[] {
+  const triangles = [...source], count = vertices.length;
+  const cross = (a: Point, b: Point, c: Point) => (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+  for (let pass = 0; pass < MAX_FLIP_PASSES; pass++) {
+    const edges = new Map<number, number>(), touched = new Set<number>();
+    let flipped = false;
+    for (let slot = 0; slot < triangles.length; slot++) {
+      const triangle = slot-slot%3, a = triangles[slot]!, b = triangles[triangle+(slot+1)%3]!;
+      const key = a < b ? a*count+b : b*count+a, other = edges.get(key);
+      if (other === undefined) { edges.set(key, slot); continue; }
+      const neighbor = other-other%3;
+      if (touched.has(triangle) || touched.has(neighbor) || neighbor === triangle) continue;
+      const c = triangles[triangle+(slot+2)%3]!, d = triangles[neighbor+(other+2)%3]!;
+      const A = vertices[a]!, B = vertices[b]!, C = vertices[c]!, D = vertices[d]!;
+      // The swapped diagonal must cross the shared edge well inside it, or a triangle would flatten or turn over.
+      const c1 = cross(C, D, A), c2 = cross(C, D, B), d1 = cross(A, B, C), d2 = cross(A, B, D), limit = 1e-6*((A.x-B.x)**2+(A.y-B.y)**2+(C.x-D.x)**2+(C.y-D.y)**2);
+      if (c1*c2 >= 0 || d1*d2 >= 0 || Math.min(Math.abs(c1), Math.abs(c2), Math.abs(d1), Math.abs(d2)) <= limit) continue;
+      const angle = (p: Point) => Math.atan2(Math.abs(cross(p, A, B)), (A.x-p.x)*(B.x-p.x)+(A.y-p.y)*(B.y-p.y));
+      if (angle(C)+angle(D) <= Math.PI+1e-9) continue;
+      triangles.splice(triangle, 3, c, d, b); triangles.splice(neighbor, 3, d, c, a);
+      touched.add(triangle); touched.add(neighbor);
+      flipped = true;
+    }
+    if (!flipped) break;
+  }
+  return triangles;
 }
 
 /** Indices address the concatenated rings. Only call after simple-ring validation. */

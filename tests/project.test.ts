@@ -51,7 +51,7 @@ function fixture(): ProjectFile {
 // Leaf values are unknown: these tests exercise runtime validation, not TS types.
 type FixtureArray<T> = [T, T, ...T[]];
 interface FixtureKey { time: unknown; value: unknown; easing: Record<string, unknown> }
-interface FixtureTrack { target: unknown; id: unknown; property: unknown; keys: FixtureArray<FixtureKey> }
+interface FixtureTrack { target: unknown; id: unknown; property: unknown; keys: FixtureArray<FixtureKey>; pivot?: unknown }
 interface FixturePath {
   id: unknown; transform: unknown; clipPath: unknown;
   commands: FixtureArray<Record<string, unknown>>; [key: string]: unknown;
@@ -221,10 +221,38 @@ test('weighted samples retain corrected values but reject malformed palettes, in
   reject(p => { p.artboards[0]!.document.weightedBindings[0].parts.push(p.artboards[0]!.document.weightedBindings[0].parts[0]); }, /overlaps/);
 });
 
+test('old positive sub-minimum settings remain recoverable but cannot be written anew', () => {
+  const project = editable();
+  Object.assign(project.artboards[0].editor.timeline, {fps:0.25, speed:0.001});
+  assert.throws(() => encodeProject(project), /timeline/);
+  const recovered = decodeProject(JSON.stringify(project)).artboards[0]!.editor.timeline;
+  assert.equal(recovered.fps,1);
+  assert.equal(recovered.speed,0.01);
+});
+
+test('only artwork rotation and scale tracks accept a bounded two-coordinate pivot', () => {
+  reject(p => { p.artboards[0].document.clips[0].tracks[0].pivot = { x: 0, y: 1 }; }, /tracks\[0\]\.pivot/);
+  for (const property of ['opacity', 'x', 'y']) {
+    reject(p => {
+      const track = p.artboards[0].document.clips[0].tracks[1];
+      track.property = property;
+      track.pivot = { x: 0, y: 1 };
+    }, /tracks\[1\]\.pivot/);
+  }
+  for (const pivot of [null, [], { x: 0 }, { x: '1', y: 0 }, { x: 0, y: 1, z: 2 }, { x: -1_000_000_001, y: 0 }, { x: 0, y: 1_000_000_001 }]) {
+    reject(p => {
+      const track = p.artboards[0].document.clips[0].tracks[1];
+      track.property = 'rotation';
+      track.pivot = pivot;
+    }, /tracks\[1\]\.pivot/);
+  }
+});
+
 test('animation targets, keys, easing, duplicate tracks and editor context are validated', () => {
   reject(p => { p.artboards[0]!.document.clips[0].tracks[0].id = 'absent'; }, /tracks\[0\]\.id:.*Unknown/);
   reject(p => { p.artboards[0]!.document.clips[0].tracks[0].keys[1].time = 0; }, /time:.*strictly/);
   reject(p => { p.artboards[0]!.document.clips[0].tracks[0].keys[1].easing.x1 = 2; }, /easing\.x1/);
+  reject(p => { p.artboards[0]!.document.clips[0].tracks[0].keys[1].easing.y1 = 2.5; }, /easing\.y1/);
   reject(p => { p.artboards[0]!.document.clips[0].tracks[0].property = 'opacity'; }, /property/);
   reject(p => { p.artboards[0]!.document.clips[0].tracks[1].keys[0].value = -0.1; }, /keys\[0\]\.value/);
   reject(p => { p.artboards[0]!.document.clips[0].tracks.push(p.artboards[0]!.document.clips[0].tracks[0]); }, /Duplicate/);

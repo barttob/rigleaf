@@ -34,6 +34,14 @@ async function draw(page:Page,start:{x:number;y:number},end:{x:number;y:number},
   if (cancel) await page.keyboard.press('Escape');
   await page.mouse.up();
 }
+/** Showing or hiding the timeline refits the canvas on a later frame. */
+async function settled(page:Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const camera = document.getElementById('stage-camera')!; let last = '',still = 0;
+    const step = () => { const now = camera.getAttribute('transform')!; still = now === last ? still+1 : 0; last = now; if (still > 5) resolve(); else requestAnimationFrame(step); };
+    step();
+  }));
+}
 async function boneIds(page:Page): Promise<string[]> {
   return page.locator('#skeleton-tree [role="treeitem"]').evaluateAll(rows => rows.map(row => row.getAttribute('data-bone-id')!));
 }
@@ -49,13 +57,15 @@ async function rename(page:Page,name:string): Promise<void> {
   await page.locator('#selection-name').filter({hasText:name}).waitFor();
 }
 async function point(page:Page,id:string,part:'joint'|'tip'): Promise<{x:number;y:number}> {
-  return page.locator('#skeleton-overlay circle[data-bone-id="'+id+'"][data-bone-part="'+part+'"]').first().evaluate(element => {
-    const shape = element as SVGGraphicsElement,box = shape.getBBox();
+  // A camera refit replaces the circles. Resolve and measure one in the same frame.
+  return page.locator('#skeleton-overlay').evaluate((overlay,{id,part}) => {
+    const shape = overlay.querySelector<SVGGraphicsElement>(`circle[data-bone-id="${id}"][data-bone-part="${part}"]`)!;
+    const box = shape.getBBox();
     const screen = shape.getScreenCTM(),camera = document.getElementById('stage-camera') as unknown as SVGGraphicsElement;
     if (!screen || !camera.getScreenCTM()) throw new Error('Missing bone transform');
     const p = new DOMPoint(box.x+box.width/2,box.y+box.height/2).matrixTransform(screen).matrixTransform(camera.getScreenCTM()!.inverse());
     return {x:p.x,y:p.y};
-  });
+  },{id,part});
 }
 function near(actual:{x:number;y:number},expected:{x:number;y:number}): void {
   assert.ok(Math.hypot(actual.x-expected.x,actual.y-expected.y) < 0.1,JSON.stringify({actual,expected}));
@@ -95,6 +105,11 @@ test('draw a connected skeleton, pose a parent, hide/show, and reset without cha
     near(await point(page,root,'tip'),{x:40,y:140});
     await page.locator('#tool-select').click();
     await draw(page,{x:40,y:140},{x:70,y:180});
+    // Aiming keeps the 60-unit length; only Shift stretches.
+    const reach = 60/Math.hypot(30,100);
+    near(await point(page,root,'tip'),{x:40+30*reach,y:80+100*reach});
+    await page.locator('#undo').click();
+    await page.keyboard.down('Shift'); await draw(page,{x:40,y:140},{x:70,y:180}); await page.keyboard.up('Shift');
     near(await point(page,root,'tip'),{x:70,y:180});
     near(await point(page,child,'joint'),await point(page,root,'tip'));
     await page.locator('#undo').click();
@@ -110,14 +125,101 @@ test('draw a connected skeleton, pose a parent, hide/show, and reset without cha
     assert.equal(await page.locator('#bone-rotation').isDisabled(),true);
     await page.locator('#toggle-skeleton').click();
     near(await point(page,child,'tip'),{x:40,y:190});
+    await page.locator('#pose-copy').click();
+    await page.locator('#mode-setup').click(); await rename(page,'Renamed upper arm');
+    await page.locator('#mode-pose').click();
+    assert.equal(await page.locator('#pose-paste').isEnabled(),true);
     await page.locator('#reset-pose').click();
     near(await point(page,root,'tip'),{x:100,y:80}); near(await point(page,child,'tip'),{x:150,y:80});
     await page.locator('#undo').click(); near(await point(page,child,'tip'),{x:40,y:190});
     await page.locator('#redo').click(); near(await point(page,child,'tip'),{x:150,y:80});
+    await page.locator('#pose-paste').click(); near(await point(page,child,'tip'),{x:40,y:190});
+    await page.locator('#pose-new-clip').click();
+    await page.locator('#timeline-panel').waitFor(); near(await point(page,child,'tip'),{x:40,y:190});
+    await page.locator('#timeline-frame').fill('24'); await page.locator('#timeline-frame').press('Tab');
+    await page.locator('#mode-pose').click(); await page.locator('#reset-pose').click();
+    await page.locator('#pose-record').click(); near(await point(page,child,'tip'),{x:150,y:80});
+    await page.locator('#timeline-frame').fill('0'); await page.locator('#timeline-frame').press('Tab');
+    near(await point(page,child,'tip'),{x:40,y:190});
     assert.deepEqual(await artwork(page),originalArt);
     await page.locator('#mode-setup').click(); await page.locator('#tool-select').click();
     await page.locator('#skeleton-overlay circle[data-bone-id="'+root+'"][data-bone-part="joint"]').click();
     assert.match(await page.locator('#inspector-panel').innerText(),/joint/i,'Joints can be selected independently of bodies');
+  });
+});
+
+test('the keyboard can build a chain, rename without moving anything, and keep its place on timeline keys', async () => {
+  await withRigEditor(async page => {
+    const el = (id:string) => page.locator('#'+id),press = (key:string) => page.keyboard.press(key);
+    const focused = () => page.evaluate(() => document.activeElement?.closest('[role="treeitem"]')?.getAttribute('aria-label') ?? document.activeElement?.id ?? '');
+    await el('new-root-bone').focus(); await press('Enter'); await waitBones(page,1);
+    assert.match((await el('status').textContent())!,/^Root bone placed/); assert.equal(await focused(),'Bone 1');
+    const root = (await boneIds(page))[0]!,start = await point(page,root,'joint'),end = await point(page,root,'tip');
+    assert.ok(end.x > start.x && Math.abs(end.y-start.y) < 1e-6);
+    await el('add-child-bone').focus(); await press('Enter'); await waitBones(page,2); assert.equal(await focused(),'Bone 2');
+    const child = (await boneIds(page))[1]!; near(await point(page,child,'joint'),end); near(await point(page,child,'tip'),{x:2*end.x-start.x,y:end.y});
+
+    // F2 returns to the row, so arrows browse instead of nudging.
+    await press('F2'); await page.keyboard.type('Elbow'); await press('Enter'); assert.equal(await focused(),'Elbow');
+    await press('ArrowUp'); assert.equal(await focused(),'Bone 1'); near(await point(page,child,'joint'),end);
+    await press('F2'); await press('Escape'); assert.equal(await focused(),'Bone 1');
+    const art = page.locator('#hierarchy [role="treeitem"]').nth(1); await art.locator(':scope > .tree-row').click();
+    const before = await artwork(page),name = await art.getAttribute('aria-label');
+    await press('F2'); await page.keyboard.type('Renamed'); await press('Enter'); assert.equal(await focused(),'Renamed');
+    await press('ArrowUp'); await press('ArrowDown'); await press('F2'); await press('Escape'); assert.equal(await focused(),'Renamed');
+    assert.deepEqual(await artwork(page),before,`${name} did not move`);
+
+    // Selecting a key or a summary diamond keeps the focus there; deleting it leaves the timeline focused.
+    await el('mode-animate').click(); await el('timeline-create').click();
+    await page.locator('#skeleton-tree [data-bone-id="'+child+'"] > .tree-row').click(); await el('timeline-property').selectOption('rotation');
+    await el('timeline-frame').fill('24'); await press('Tab'); await el('timeline-key-value').fill('40'); await press('Enter');
+    const key = page.locator('.timeline-key[data-key-time="1"]'),current = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.key ?? (document.activeElement as HTMLElement).dataset.summary ?? document.activeElement!.id);
+    await key.first().focus(); const id = await current(); await press('Enter'); assert.equal(await current(),id);
+    await press('Shift+F10'); await page.getByRole('menuitem',{name:'Delete keys'}).waitFor(); await press('Escape'); assert.equal(await current(),id);
+    const diamond = page.locator('[data-summary][data-summary-time="1"]'); await diamond.focus(); const summary = await current();
+    await press('Enter'); assert.equal(await current(),summary); assert.match(await el('timeline-panel').innerText(),/1 key selected/);
+    await key.first().focus(); await press('Delete'); assert.equal(await key.count(),0); assert.equal(await current(),'timeline-panel');
+  });
+});
+
+test('a pose made in the Pose tab is offered in Animate until it is recorded', async () => {
+  await withRigEditor(async page => {
+    const el = (id:string) => page.locator('#'+id), keys = page.locator('.timeline-key');
+    await el('new-root-bone').click(); await draw(page,{x:40,y:80},{x:100,y:80}); await waitBones(page,1);
+    const id = (await boneIds(page))[0]!;
+    await el('mode-pose').click(); await page.locator('#skeleton-tree .tree-row').first().click();
+    await el('bone-rotation').fill('90'); await el('bone-rotation').press('Tab');
+    await el('mode-animate').click(); assert.match((await el('status').textContent())!,/pose from the Pose tab/);
+    // The empty frame shows no pose, so a new clip takes the waiting one.
+    await el('pose-new-clip').click(); near(await point(page,id,'tip'),{x:40,y:140}); assert.equal(await el('pose-use').isVisible(),false);
+    await el('mode-pose').click(); await el('bone-rotation').fill('180'); await el('bone-rotation').press('Tab'); await el('mode-animate').click();
+    await el('timeline-frame').fill('24'); await el('timeline-frame').press('Tab');
+    await el('pose-use').click(); near(await point(page,id,'tip'),{x:-20,y:80}); assert.equal(await el('pose-use').isVisible(),false);
+    assert.equal(await page.locator('.timeline-key[data-key-time="1"]').count() > 0,true);
+    // A posed frame is what "New clip from pose" saves, even with another pose waiting.
+    await el('mode-pose').click(); await el('bone-rotation').fill('30'); await el('bone-rotation').press('Tab'); await el('mode-animate').click();
+    await el('pose-new-clip').click(); near(await point(page,id,'tip'),{x:-20,y:80}); assert.equal(await el('pose-use').isVisible(),true); assert.ok(await keys.count() > 0);
+  });
+});
+
+test('copying an unwrapped turn through Pose does not spin backward when recorded', async () => {
+  await withRigEditor(async page => {
+    const click = (id:string) => page.locator('#'+id).click();
+    const set = async (id:string,value:string) => {
+      await page.locator('#'+id).fill(value);
+      await page.locator('#'+id).press('Tab');
+    };
+    await click('new-root-bone'); await draw(page,{x:40,y:80},{x:100,y:80}); await waitBones(page,1);
+    await click('mode-animate'); await click('timeline-create');
+    await page.locator('#timeline-property').selectOption('rotation');
+    await set('timeline-frame','24'); await set('timeline-key-value','445'); await click('timeline-insert-key');
+    await click('pose-copy'); await set('timeline-frame','36'); await click('pose-paste');
+    await click('mode-pose'); await click('pose-paste'); await click('pose-record');
+    await set('timeline-frame','30');
+    assert.equal(await page.locator('#timeline-key-value').inputValue(),'445');
+    await set('timeline-frame','36'); await click('mode-pose');
+    await set('bone-rotation','90'); await click('pose-record');
+    assert.equal(await page.locator('#timeline-key-value').inputValue(),'450');
   });
 });
 
@@ -181,8 +283,19 @@ test('a detached child joint dropped near its parent tip snaps back on and follo
     const joint = page.locator(`#skeleton-overlay [data-bone-id="${child}"][data-bone-part="joint"]`);
     const tip = page.locator(`#skeleton-overlay [data-bone-id="${parent}"][data-bone-part="tip"]`);
     const position = async (locator: typeof joint) => ({x:Number(await locator.getAttribute('cx')),y:Number(await locator.getAttribute('cy'))});
-    // Detach by 30 units, then drop just off the tip: it snaps exactly onto it.
-    await draw(page,{x:140,y:110},{x:140,y:140});
+    // Dragging the elbow bends the parent in every mode, whichever bone is selected.
+    for (const mode of ['setup','pose','animate']) for (const selected of [null,parent!,child!]) {
+      await page.locator('#mode-'+mode).click();
+      await settled(page);
+      if (selected) await page.locator('#skeleton-tree [data-bone-id="'+selected+'"] > .tree-row').click(); else await page.keyboard.press('Escape');
+      await draw(page,{x:140,y:110},{x:140,y:140});
+      const elbow = await position(joint),end = await position(tip);
+      assert.ok(Math.hypot(elbow.x-end.x,elbow.y-end.y) < 1e-6,`${mode} keeps the elbow connected`); assert.ok(end.y > 120,`${mode} bends the parent`);
+      await page.locator('#undo').click();
+    }
+    await page.locator('#mode-setup').click(); await settled(page);
+    // Alt detaches by 30 units; dropping just off the tip then snaps exactly onto it.
+    await page.keyboard.down('Alt'); await draw(page,{x:140,y:110},{x:140,y:140}); await page.keyboard.up('Alt');
     assert.ok(Math.abs((await position(joint)).y-140) < 1e-4,'Drag detaches the joint by 30 units (pointer mapping is zoom-dependent float)');
     await draw(page,{x:140,y:140},{x:140.6,y:110.5});
     const snapped = await position(joint),tipPoint = await position(tip);

@@ -56,6 +56,29 @@ test('documents produced by the codec validate against the published schemas', (
   assert.deepEqual(validateProject(legacy), []);
 });
 
+test('both schemas and codecs restrict pivots to bounded artwork rotation and scale centers', () => {
+  const project = JSON.parse(encodeProject(armProject())), runtime = JSON.parse(armAssetJson());
+  for (const [file, doc, validate, decode] of [
+    [project, project.artboards[0].document, validateProject, decodeProject],
+    [runtime, runtime.artboards[0], validateRuntime, decodeRuntimeAsset],
+  ] as const) {
+    const tracks = doc.clips[0].tracks, pivot = { x: -1_000_000_000, y: 1_000_000_000 };
+    const rotation = { ...tracks[1], property: 'rotation', pivot };
+    tracks.push(rotation);
+    assert.deepEqual(validate(file), []);
+    decode(JSON.stringify(file));
+    for (const invalid of [
+      { ...tracks[0], pivot }, { ...tracks[1], pivot }, { ...rotation, property: 'x' },
+      { ...rotation, pivot: { x: 0 } }, { ...rotation, pivot: { ...pivot, z: 0 } },
+      { ...rotation, pivot: { ...pivot, y: 1_000_000_001 } },
+    ]) {
+      doc.clips[0].tracks = [invalid];
+      assert.ok(validate(file).length);
+      assert.throws(() => decode(JSON.stringify(file)), /tracks\[0\]\.pivot/);
+    }
+  }
+});
+
 test('invalid projects fail both the schema and the codec', () => {
   const source = encodeProject(armProject());
   const cases: [string, Json, RegExp][] = [

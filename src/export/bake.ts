@@ -13,6 +13,8 @@ import type { PaintStyle } from '../scene/types.ts';
 export interface FrameOptions {
   readonly width?: number;
   readonly height?: number;
+  /** Let the SVG shrink, keeping its proportions, when its markup sits in a narrower container (default false). */
+  readonly shrinkToFit?: boolean;
   /** Visible region in artboard units. */
   readonly viewBox?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 }
@@ -69,6 +71,11 @@ export function bakeSampleTimes(duration: number, fps: number): readonly number[
   return times;
 }
 
+// Path-coordinate precision must not quantize transforms: even a tiny scale can map a large viewBox to the whole artboard.
+function scalar(value: number): string {
+  if (!Number.isFinite(value)) throw new Error('Baked values must be finite');
+  return String(value);
+}
 function xml(value: string): string {
   return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
 }
@@ -84,7 +91,7 @@ function resolveClip(board: RuntimeArtboard, clip: string) {
 }
 interface RigidParts { readonly x: number; readonly y: number; readonly rotation: number; readonly scaleX: number; readonly scaleY: number; readonly skew: number }
 /** translate·rotate·scale·skewX per sample, rotation unwrapped so interpolation never takes the long way round. */
-function rigidParts(matrices: readonly Affine[]): RigidParts[] {
+function rigidParts(matrices: readonly Affine[], pivot?: Point): RigidParts[] {
   let previous: number | null = null;
   return matrices.map(m => {
     const { values, residual } = decomposeTransform(m);
@@ -94,11 +101,34 @@ function rigidParts(matrices: readonly Affine[]): RigidParts[] {
       while (rotation - previous < -Math.PI) rotation += 2 * Math.PI;
     }
     previous = rotation;
-    return { x: values.x, y: values.y, rotation, scaleX: values.scaleX, scaleY: values.scaleY, skew: Math.atan(residual[2]) };
+    // Interpolate the position of the pivot, not the orbiting local origin.
+    const { x, y } = pivot ? transformPoint(m,pivot) : values;
+    return { x, y, rotation, scaleX: values.scaleX, scaleY: values.scaleY, skew: Math.atan(residual[2]) };
   });
 }
-function composeRigid(p: RigidParts): Affine {
-  return multiply(transform(p.x, p.y, p.rotation, p.scaleX, p.scaleY), [1, 0, Math.tan(p.skew), 1, 0, 0]);
+function composeRigid(p: RigidParts, pivot?: Point): Affine {
+  const matrix = multiply(transform(p.x, p.y, p.rotation, p.scaleX, p.scaleY), [1, 0, Math.tan(p.skew), 1, 0, 0]);
+  return pivot ? multiply(matrix,transform(-pivot.x,-pivot.y)) : matrix;
+}
+
+function rotationPivots(board: RuntimeArtboard, clip: AnimationClip): Map<string,Point> {
+  const pivots = new Map<string,Point>();
+  // One anchor per node keeps the SVG stack short; the orbiting rotation center matters most.
+  for (const track of clip.tracks) {
+    if (track.target === 'artwork' && track.pivot && (track.property === 'rotation' || !pivots.has(track.id))) pivots.set(track.id,track.pivot);
+  }
+  // The SVG transform stack ends in skewX. Undo the rest shear once to
+  // express the stored point in geometry coordinates for the final translate.
+  const visit = (node: RuntimeNode): void => {
+    const point = pivots.get(node.id);
+    if (point) {
+      const shear = decomposeTransform(node.transform).residual[2];
+      pivots.set(node.id,{ x: point.x - shear * point.y, y: point.y });
+    }
+    if (node.kind === 'group') node.children.forEach(visit);
+  };
+  if (pivots.size) visit(board.scene.root);
+  return pivots;
 }
 function frameHeader(board: RuntimeArtboard, options: FrameOptions): Required<FrameOptions> {
   const width = options.width ?? board.scene.width, height = options.height ?? board.scene.height;
@@ -107,7 +137,7 @@ function frameHeader(board: RuntimeArtboard, options: FrameOptions): Required<Fr
   if (![viewBox.x, viewBox.y].every(Number.isFinite) || ![viewBox.width, viewBox.height].every(v => Number.isFinite(v) && v > 0)) {
     throw new Error('viewBox must be finite with a positive width and height');
   }
-  return { width, height, viewBox };
+  return { width, height, viewBox, shrinkToFit: options.shrinkToFit ?? false };
 }
 /** Least-squares affine from rest samples to posed samples (approximate material frame). */
 function fitAffine(from: readonly Point[], to: readonly Point[]): Affine {
@@ -143,7 +173,9 @@ class Baker {
 
   private readonly framing: Required<FrameOptions>;
 
-  constructor(board: RuntimeArtboard, frames: readonly AnimationPreview[], keyTimes: string, timing: string, digits: number, prefix: string, framing: Required<FrameOptions>) {
+  private readonly pivots: ReadonlyMap<string,Point> | undefined;
+  constructor(board: RuntimeArtboard, frames: readonly AnimationPreview[], keyTimes: string, timing: string, digits: number, prefix: string, framing: Required<FrameOptions>, pivots?: ReadonlyMap<string,Point>) {
+    this.pivots = pivots;
     this.board = board; this.frames = frames; this.keyTimes = keyTimes; this.timing = timing; this.digits = digits; this.prefix = prefix; this.framing = framing;
     this.weighted = new Map(board.weightedBindings.map(b => [b.nodeId, b]));
   }
@@ -155,13 +187,14 @@ class Baker {
       this.defs.push(`<clipPath id="${this.id(`clip:${clip.id}`)}" clipPathUnits="${clip.units}"${clip.display ? '' : ' display="none"'}${this.matrixAttr('transform', clip.transform)}>${shapes}</clipPath>`);
     }
     for (const gradient of scene.linearGradients) {
-      const coordinate = (c: { value: number; unit: string }) => this.num(c.value) + (c.unit === 'percent' ? '%' : '');
+      const coordinate = (c: { value: number; unit: string }) => scalar(c.value) + (c.unit === 'percent' ? '%' : '');
       this.defs.push(`<linearGradient id="${this.id(`gradient:${gradient.id}`)}" gradientUnits="${gradient.units}"${this.matrixAttr('gradientTransform', gradient.transform)}`
         + ` x1="${coordinate(gradient.x1)}" y1="${coordinate(gradient.y1)}" x2="${coordinate(gradient.x2)}" y2="${coordinate(gradient.y2)}">${this.stops(gradient.stops)}</linearGradient>`);
     }
     const body = this.node(scene.root);
-    const { width, height, viewBox: v } = this.framing;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${this.num(width)}" height="${this.num(height)}" viewBox="${[v.x, v.y, v.width, v.height].map(n => this.num(n)).join(' ')}">`
+    const { width, height, viewBox: v, shrinkToFit } = this.framing;
+    const style = shrinkToFit ? ` style="max-width:100%;height:auto;aspect-ratio:${width}/${height}"` : '';
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${v.x} ${v.y} ${v.width} ${v.height}"${style}>`
       + (this.defs.length ? `<defs>${this.defs.join('')}</defs>` : '') + body + '</svg>';
   }
 
@@ -179,12 +212,12 @@ class Baker {
   private path(commands: Parameters<typeof pathData>[0]): string {
     return pathData(commands).replace(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi, n => this.num(Number(n)));
   }
-  private matrix(m: Affine): string { return `matrix(${m.map(v => this.num(v)).join(' ')})`; }
+  private matrix(m: Affine): string { return `matrix(${m.map(scalar).join(' ')})`; }
   private matrixAttr(name: string, m: Affine): string {
     return m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0 ? '' : ` ${name}="${this.matrix(m)}"`;
   }
   private stops(stops: readonly { offset: number; color: string; opacity: number }[]): string {
-    return stops.map(s => `<stop offset="${this.num(s.offset)}" stop-color="${xml(s.color)}"${s.opacity === 1 ? '' : ` stop-opacity="${this.num(s.opacity)}"`}/>`).join('');
+    return stops.map(s => `<stop offset="${scalar(s.offset)}" stop-color="${xml(s.color)}"${s.opacity === 1 ? '' : ` stop-opacity="${scalar(s.opacity)}"`}/>`).join('');
   }
   private paintRef(value: string | null): string {
     if (value === null) return 'none';
@@ -196,11 +229,11 @@ class Baker {
   private paint(style: PaintStyle): string {
     const parts = [` fill="${this.paintRef(style.fill)}"`];
     if (style.fillRule !== 'nonzero') parts.push(` fill-rule="${style.fillRule}"`);
-    if (style.fillOpacity !== 1) parts.push(` fill-opacity="${this.num(style.fillOpacity)}"`);
+    if (style.fillOpacity !== 1) parts.push(` fill-opacity="${scalar(style.fillOpacity)}"`);
     parts.push(` stroke="${this.paintRef(style.stroke)}"`);
     if (style.stroke !== null) {
       parts.push(` stroke-width="${this.num(style.strokeWidth)}"`);
-      if (style.strokeOpacity !== 1) parts.push(` stroke-opacity="${this.num(style.strokeOpacity)}"`);
+      if (style.strokeOpacity !== 1) parts.push(` stroke-opacity="${scalar(style.strokeOpacity)}"`);
       if (style.lineCap !== 'butt') parts.push(` stroke-linecap="${style.lineCap}"`);
       if (style.lineJoin !== 'miter') parts.push(` stroke-linejoin="${style.lineJoin}"`);
       if (style.miterLimit !== 4) parts.push(` stroke-miterlimit="${this.num(style.miterLimit)}"`);
@@ -214,17 +247,18 @@ class Baker {
     return `<animate attributeName="${attribute}" values="${xml(values.join(';'))}" keyTimes="${this.keyTimes}" calcMode="linear"${this.timing}/>`;
   }
   /** Rigid motion as translate·rotate·scale·skewX (exact at every sample; rotation unwrapped between samples). */
-  private animateMatrix(attribute: string, matrices: readonly Affine[]): string {
-    const strings = matrices.map(m => this.matrix(m));
-    if (strings.every(s => s === strings[0])) return '';
-    const parts = rigidParts(matrices);
-    const deg = (r: number) => this.num(r * 180 / Math.PI);
+  private animateMatrix(attribute: string, matrices: readonly Affine[], pivot?: Point): string {
+    const first = matrices[0]!;
+    if (matrices.every(m => m === first || m.every((v, i) => v === first[i]))) return '';
+    const parts = rigidParts(matrices,pivot);
+    const deg = (r: number) => scalar(r * 180 / Math.PI);
     const component = (type: string, values: readonly string[], additive: boolean) =>
       `<animateTransform attributeName="${attribute}" type="${type}" values="${values.join(';')}" keyTimes="${this.keyTimes}" calcMode="linear"${additive ? ' additive="sum"' : ''}${this.timing}/>`;
-    return component('translate', parts.map(p => `${this.num(p.x)} ${this.num(p.y)}`), false)
+    return component('translate', parts.map(p => `${scalar(p.x)} ${scalar(p.y)}`), false)
       + component('rotate', parts.map(p => deg(p.rotation)), true)
-      + component('scale', parts.map(p => `${this.num(p.scaleX)} ${this.num(p.scaleY)}`), true)
-      + component('skewX', parts.map(p => deg(p.skew)), true);
+      + component('scale', parts.map(p => `${scalar(p.scaleX)} ${scalar(p.scaleY)}`), true)
+      + component('skewX', parts.map(p => deg(p.skew)), true)
+      + (pivot ? `<animateTransform attributeName="${attribute}" type="translate" values="${scalar(-pivot.x)} ${scalar(-pivot.y)}" additive="sum"${this.timing}/>` : '');
   }
 
   private node(node: RuntimeNode): string {
@@ -233,11 +267,11 @@ class Baker {
     const weighted = node.kind === 'path' && this.weighted.has(node.id);
     const tag = node.kind === 'group' || weighted ? 'g' : 'path';
     let attributes = this.matrixAttr('transform', first.transform);
-    if (first.opacity !== 1) attributes += ` opacity="${this.num(first.opacity)}"`;
-    if (!node.visible) attributes += ' display="none"';
+    if (first.opacity !== 1) attributes += ` opacity="${scalar(first.opacity)}"`;
+    if (!node.visible) attributes += node.kind === 'path' && node.keepBoundsWhenHidden ? ' visibility="hidden"' : ' display="none"';
     if (node.clipPath !== null) attributes += ` clip-path="url(#${this.id(`clip:${node.clipPath}`)})"`;
-    let children = this.animateMatrix('transform', samples.map(s => s.transform))
-      + this.animate('opacity', samples.map(s => this.num(s.opacity)));
+    let children = this.animateMatrix('transform', samples.map(s => s.transform),this.pivots?.get(node.id))
+      + this.animate('opacity', samples.map(s => scalar(s.opacity)));
     if (node.kind === 'group') children += node.children.map(child => this.node(child)).join('');
     else if (weighted) children += this.weightedParts(node.id);
     else attributes += this.paint(node.paint) + ` d="${xml(this.path(node.commands))}"`;
@@ -256,11 +290,11 @@ class Baker {
       if (part.gradient) {
         const gradient = part.gradient, id = this.id(`material:${nodeId}:${index}`), points = rest.flat();
         const frames = posed.map((p: EvaluatedWeightedPart) => multiply(fitAffine(points, p.contours.flat()), gradient.transform));
-        this.defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${this.matrix(frames[0]!)}" x1="${this.num(gradient.x1)}" y1="${this.num(gradient.y1)}"`
-          + ` x2="${this.num(gradient.x2)}" y2="${this.num(gradient.y2)}">${this.stops(gradient.stops)}${this.animateMatrix('gradientTransform', frames)}</linearGradient>`);
+        this.defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${this.matrix(frames[0]!)}" x1="${scalar(gradient.x1)}" y1="${scalar(gradient.y1)}"`
+          + ` x2="${scalar(gradient.x2)}" y2="${scalar(gradient.y2)}">${this.stops(gradient.stops)}${this.animateMatrix('gradientTransform', frames)}</linearGradient>`);
         fill = `url(#${id})`;
       }
-      return `<path fill="${fill}" fill-rule="evenodd"${part.opacity === 1 ? '' : ` fill-opacity="${this.num(part.opacity)}"`} stroke="none" d="${xml(values[0]!)}">${this.animate('d', values)}</path>`;
+      return `<path fill="${fill}" fill-rule="evenodd"${part.opacity === 1 ? '' : ` fill-opacity="${scalar(part.opacity)}"`} stroke="none" d="${xml(values[0]!)}">${this.animate('d', values)}</path>`;
     }).join('');
   }
 }
@@ -305,7 +339,7 @@ interface Deviation { readonly geometry: number; readonly opacity: number }
  * interpolate their decomposed components (composed through interpolated parents), weighted outlines their
  * points; geometry is the largest artboard-unit distance (rigid-path bbox corners, every outline sample),
  * opacity the largest local opacity difference. */
-function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, a: AnimationPreview, b: AnimationPreview, w: number, exact: AnimationPreview): Deviation {
+function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots: ReadonlyMap<string,Point>, a: AnimationPreview, b: AnimationPreview, w: number, exact: AnimationPreview): Deviation {
   let geometry = 0, opacity = 0;
   const lerp = (p: number, q: number) => p + (q - p) * w;
   const measure = (points: readonly Point[], interpolated: Affine, reference: Affine, exactPoints: readonly Point[] = points) => {
@@ -318,9 +352,10 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, a: Ani
     if (!node.visible) return;
     const va = a.artwork.get(node.id)!, vb = b.artwork.get(node.id)!, ve = exact.artwork.get(node.id)!;
     opacity = Math.max(opacity, Math.abs(lerp(va.opacity, vb.opacity) - ve.opacity));
-    const [p, q] = rigidParts([va.transform, vb.transform]) as [RigidParts, RigidParts];
+    const pivot = pivots.get(node.id);
+    const [p, q] = rigidParts([va.transform, vb.transform],pivot) as [RigidParts, RigidParts];
     const local = composeRigid({ x: lerp(p.x, q.x), y: lerp(p.y, q.y), rotation: lerp(p.rotation, q.rotation),
-      scaleX: lerp(p.scaleX, q.scaleX), scaleY: lerp(p.scaleY, q.scaleY), skew: lerp(p.skew, q.skew) });
+      scaleX: lerp(p.scaleX, q.scaleX), scaleY: lerp(p.scaleY, q.scaleY), skew: lerp(p.skew, q.skew) },pivot);
     const world = multiply(parent, local), reference = ve.world;
     if (node.kind === 'group') { for (const child of node.children) visit(child, world); return; }
     if (weighted.has(node.id)) {
@@ -346,12 +381,15 @@ interface BakeSample {
   readonly time: number;
   readonly frame: AnimationPreview;
 }
-function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean) {
+function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, inspect?: (frame: AnimationPreview) => void) {
   const base = timeline(asset, options), { board, clip, start, end, jumps, fixedTimes } = base;
   const weighted = new Set(board.weightedBindings.map(b => b.nodeId));
-  const at = (time: number, before = false): BakeSample => ({
-    time, frame: evaluateRuntimeClip(asset, board.id, clip.id, time, false, before),
-  });
+  const pivots = rotationPivots(board,clip);
+  const at = (time: number, before = false): BakeSample => {
+    const frame = evaluateRuntimeClip(asset, board.id, clip.id, time, false, before);
+    if (!before) inspect?.(frame);
+    return { time, frame };
+  };
   let maxDeviation = 0, maxOpacityDeviation = 0, worst = start, probes = 0;
   const tolerance = options.tolerance ?? Infinity, opacityTolerance = options.opacityTolerance ?? 1 / 255;
   if (options.tolerance !== undefined) {
@@ -368,7 +406,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean) 
       const t = a.time + (b.time - a.time) * fraction;
       if (t <= a.time || t >= b.time) continue;
       if (++probes > MAX_PROBES) throw new Error('Too many fidelity checks; shorten the range or lower the sample rate');
-      const d = deviation(board, weighted, a.frame, b.frame, fraction, at(t).frame);
+      const d = deviation(board, weighted, pivots, a.frame, b.frame, fraction, at(t).frame);
       if (!Number.isFinite(d.geometry) || !Number.isFinite(d.opacity)) throw new Error('Could not measure SVG fidelity for this clip');
       if (d.geometry > geometry) { geometry = d.geometry; time = t; }
       opacity = Math.max(opacity, d.opacity);
@@ -420,17 +458,17 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean) 
   }
   const fidelity: BakeFidelity = { maxDeviation, maxOpacityDeviation, at: worst, samples: samples.length,
     fixedSamples: fixedTimes.length + jumps.size };
-  return { board, start, end, samples, fidelity };
+  return { board, start, end, samples, fidelity, pivots };
 }
 
-function renderPlan({ board, start, end, samples }: ReturnType<typeof plan>, options: BakeOptions): string {
+function renderPlan({ board, start, end, samples, pivots }: ReturnType<typeof plan>, options: BakeOptions): string {
   const { digits, prefix } = settings(options);
   const duration = end - start;
   // Unwrapped evaluation: the last sample is the pose AT the range end. Looping SMIL then restarts
   // at the first value, matching the runtime's half-open [0,duration) wrap.
   const keyTimes = samples.map(({ time }) => (time - start) / duration).join(';');
   const timing = ` begin="0s" dur="${duration}s" ${options.loop ?? true ? 'repeatCount="indefinite"' : 'fill="freeze"'}`;
-  return new Baker(board, samples.map(sample => sample.frame), keyTimes, timing, digits, prefix, frameHeader(board, options)).document();
+  return new Baker(board, samples.map(sample => sample.frame), keyTimes, timing, digits, prefix, frameHeader(board, options),pivots).document();
 }
 
 /** Self-contained SMIL SVG of one clip range. Static attributes hold the first frame. */
@@ -439,8 +477,8 @@ export function bakeAnimatedSvg(asset: RuntimeAsset, options: BakeOptions): stri
 }
 
 /** Produces the SVG and its interpolation measurements from the same evaluated samples. */
-export function bakeSvgWithFidelity(asset: RuntimeAsset, options: BakeOptions): { svg: string; fidelity: BakeFidelity } {
-  const result = plan(asset, options, true);
+export function bakeSvgWithFidelity(asset: RuntimeAsset, options: BakeOptions, inspect?: (frame: AnimationPreview) => void): { svg: string; fidelity: BakeFidelity } {
+  const result = plan(asset, options, true, inspect);
   return { svg: renderPlan(result, options), fidelity: result.fidelity };
 }
 

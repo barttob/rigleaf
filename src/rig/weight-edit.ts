@@ -5,7 +5,7 @@ import { evaluateRig } from './authoring.ts';
 import type { EvaluatedRigBone, RigState } from './authoring.ts';
 import type { Influence } from './skinning.ts';
 import { MAX_WEIGHTED_BONES, normalizeWeights } from './weighted.ts';
-import type { WeightedBinding, WeightedPart } from './weighted.ts';
+import type { WeightedBinding, WeightedEvaluation, WeightedPart } from './weighted.ts';
 
 export interface WeightVertex {
   readonly part: number;
@@ -19,8 +19,8 @@ export interface WeightBrush {
   /** Blend each vertex a stroke changes with its painted ring neighbours (add/subtract only). */
   readonly autoSmooth?: boolean;
 }
-export const MIN_WEIGHT_BRUSH_RADIUS = 1;
-export const MAX_WEIGHT_BRUSH_RADIUS = 512;
+export const MIN_WEIGHT_BRUSH_RADIUS = 0.05;
+export const MAX_WEIGHT_BRUSH_RADIUS = 8192;
 export const MAX_WEIGHT_STROKE_POINTS = 4096;
 
 function validateWeight(weight: number): void {
@@ -176,6 +176,7 @@ function strokeDabs(points: readonly Point[], radius: number): Point[] {
  * average of the same closed ring. */
 export function applyWeightStroke(
   binding: WeightedBinding, rig: RigState, boneId: string, points: readonly Point[], brush: WeightBrush,
+  frame?: WeightedEvaluation,
 ): WeightedBinding {
   if (!['add', 'subtract', 'smooth'].includes(brush.operation)) throw new Error('Unknown weight brush operation');
   if (!Number.isFinite(brush.radius) || brush.radius < MIN_WEIGHT_BRUSH_RADIUS || brush.radius > MAX_WEIGHT_BRUSH_RADIUS) {
@@ -192,10 +193,11 @@ export function applyWeightStroke(
     const current = scalar(sample, bone);
     // Each dab keeps (1 - amount) of the remaining distance to a fixed goal; the product is order-free.
     let remaining = 1;
+    const point = frame?.parts[p]!.contours[c]![v]! ?? sample.point;
     for (const dab of dabs) {
-      const dx = sample.point.x - dab.x, dy = sample.point.y - dab.y;
+      const dx = point.x - dab.x, dy = point.y - dab.y;
       if (Math.abs(dx) >= brush.radius || Math.abs(dy) >= brush.radius) continue;
-      const distance = segmentDistance(sample.point, dab, dab);
+      const distance = segmentDistance(point, dab, dab);
       if (distance < brush.radius) remaining *= 1 - (1 - distance / brush.radius) * brush.strength;
     }
     if (remaining === 1) return current;

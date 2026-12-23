@@ -1,5 +1,5 @@
 import { animationDefaults } from '../animation/authoring.ts';
-import { compileAnimation, MAX_CLIP_EVENT_NAME } from '../animation/clips.ts';
+import { compileAnimation, isPivotProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
@@ -13,7 +13,7 @@ import type { RigidBinding } from '../rig/binding.ts';
 import { evaluateWeighted } from '../rig/weighted.ts';
 import type { WeightedBinding, WeightedPart } from '../rig/weighted.ts';
 import type { GradientCoordinate, GroupNode, PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
-import { PROJECT_FORMAT, PROJECT_VERSION } from './types.ts';
+import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, PROJECT_FORMAT, PROJECT_VERSION } from './types.ts';
 import type { ProjectArtboard, ProjectEditor, ProjectFile } from './types.ts';
 
 export const MAX_PROJECT_BYTES = 32 * 1024 * 1024;
@@ -273,7 +273,8 @@ class Reader {
   node(value: unknown, path: string, inheritedClip = false): SceneNode {
     this.budget.add('nodes', 1, path, 'scene node');
     const obj = record(value, path), kind = choice(obj.kind, `${path}.kind`, ['group','path']);
-    fields(obj, path, ['id','sourceId','name','transform','opacity','visible','locked','paint','clipPath','kind', ...(kind === 'group' ? ['children'] : ['sourceKind','commands'])]);
+    fields(obj, path, ['id','sourceId','name','transform','opacity','visible','locked','paint','clipPath','kind', ...(kind === 'group' ? ['children'] : ['sourceKind','commands'])],
+      kind === 'path' ? ['keepBoundsWhenHidden'] : []);
     const nodeId = unique(id(obj.id, `${path}.id`), this.allNodeIds, `${path}.id`);
     const base = { id: nodeId, sourceId: obj.sourceId === null ? null : text(obj.sourceId, `${path}.sourceId`), name: text(obj.name, `${path}.name`), transform: matrix(obj.transform, `${path}.transform`), opacity: num(obj.opacity, `${path}.opacity`, 0, 1), visible: bool(obj.visible, `${path}.visible`), locked: bool(obj.locked, `${path}.locked`), paint: paint(obj.paint, `${path}.paint`, this.legacy ? undefined : this.gradients), clipPath: nullableId(obj.clipPath, `${path}.clipPath`) };
     if (base.clipPath !== null) reference(base.clipPath, this.clipPaths, `${path}.clipPath`);
@@ -283,7 +284,8 @@ class Reader {
     const placeholder: GroupNode = { ...base, kind: 'group', children: [] };
     this.nodes.set(nodeId, placeholder);
     const result: SceneNode = kind === 'group' ? { ...base, kind, children: array(obj.children, `${path}.children`, PROJECT_LIMITS.nodes).map((v, i) => this.node(v, `${path}.children[${i}]`, clipped)) }
-      : { ...base, kind, sourceKind: choice(obj.sourceKind, `${path}.sourceKind`, ['path','rect','circle','ellipse','line','polyline','polygon']), commands: this.commandsAt(obj.commands, `${path}.commands`) };
+      : { ...base, kind, sourceKind: choice(obj.sourceKind, `${path}.sourceKind`, ['path','rect','circle','ellipse','line','polyline','polygon']), commands: this.commandsAt(obj.commands, `${path}.commands`),
+        ...(Object.hasOwn(obj, 'keepBoundsWhenHidden') ? { keepBoundsWhenHidden: bool(obj.keepBoundsWhenHidden, `${path}.keepBoundsWhenHidden`) } : {}) };
     this.nodes.set(nodeId, result); return result;
   }
   scene(value: unknown, path: string): SvgScene {
@@ -495,7 +497,7 @@ class Reader {
       const at = `${path}[${i}]`, c = fields(value, at, ['id','name','duration','tracks'], ['events']);
       const clipId = unique(id(c.id, `${at}.id`), this.clipIds, `${at}.id`), name = unique(nonempty(c.name, `${at}.name`), names, `${at}.name`), duration = positive(c.duration, `${at}.duration`), used = new Set<string>();
       const tracks = array(c.tracks, `${at}.tracks`, PROJECT_LIMITS.tracks).map((value, j): Track => {
-        const loc = `${at}.tracks[${j}]`, t = fields(value, loc, ['target','id','property','keys']);
+        const loc = `${at}.tracks[${j}]`, t = fields(value, loc, ['target','id','property','keys'], ['pivot']);
         this.budget.add('tracks', 1, loc, 'animation track');
         const target = choice(t.target, `${loc}.target`, ['bone','artwork']), targetId = id(t.id, `${loc}.id`);
         if (target === 'bone') reference(targetId, this.bones, `${loc}.id`);
@@ -514,11 +516,18 @@ class Reader {
           if (typeof key.easing === 'string') easing = choice(key.easing, `${keyAt}.easing`, ['linear','stepped'] as const);
           else {
             const e = fields(key.easing, `${keyAt}.easing`, ['kind','x1','y1','x2','y2']);
-            easing = { kind: choice(e.kind, `${keyAt}.easing.kind`, ['cubic']), x1: num(e.x1, `${keyAt}.easing.x1`, 0, 1), y1: num(e.y1, `${keyAt}.easing.y1`, 0, 1), x2: num(e.x2, `${keyAt}.easing.x2`, 0, 1), y2: num(e.y2, `${keyAt}.easing.y2`, 0, 1) };
+            easing = { kind: choice(e.kind, `${keyAt}.easing.kind`, ['cubic']), x1: num(e.x1, `${keyAt}.easing.x1`, 0, 1), y1: num(e.y1, `${keyAt}.easing.y1`, MIN_EASING_Y, MAX_EASING_Y), x2: num(e.x2, `${keyAt}.easing.x2`, 0, 1), y2: num(e.y2, `${keyAt}.easing.y2`, MIN_EASING_Y, MAX_EASING_Y) };
+            if (property === 'opacity' && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, 'Opacity easing cannot overshoot');
           }
           return { time, value: v, easing };
         });
         if (!keys.length) fail(`${loc}.keys`, 'Tracks need at least one key');
+        if (Object.hasOwn(t, 'pivot')) {
+          const at = `${loc}.pivot`;
+          if (target !== 'artwork' || !isPivotProperty(property)) fail(at, 'Only artwork rotation and scale tracks may have a pivot');
+          const point = fields(t.pivot, at, ['x','y']);
+          return { target, id: targetId, property, keys, pivot: { x: coordinate(point.x, `${at}.x`), y: coordinate(point.y, `${at}.y`) } };
+        }
         if (target === 'bone') {
           if (property === 'opacity') fail(`${loc}.property`, 'Bones do not have opacity');
           return { target, id: targetId, property, keys };
@@ -556,14 +565,15 @@ class Reader {
       const at = `${path}.expanded[${i}]`, result = unique(id(v, at), expandedIds, at);
       if (this.nodes.get(result)?.kind !== 'group') fail(at, 'Expanded IDs must reference existing groups'); return result;
     });
-    const cam = fields(e.camera, `${path}.camera`, ['x','y','zoom']), timeline = fields(e.timeline, `${path}.timeline`, ['clipId','seconds','fps','speed','loop']);
+    const cam = fields(e.camera, `${path}.camera`, ['x','y','zoom'], ['fitted']), timeline = fields(e.timeline, `${path}.timeline`, ['clipId','seconds','fps','speed','loop']);
     const clipId = nullableId(timeline.clipId, `${path}.timeline.clipId`), seconds = num(timeline.seconds, `${path}.timeline.seconds`, 0);
     if (clipId !== null) {
       reference(clipId, this.clipIds, `${path}.timeline.clipId`);
       if (seconds > clips.find(clip => clip.id === clipId)!.duration) fail(`${path}.timeline.seconds`, 'Time exceeds the selected clip duration');
     } else if (seconds !== 0) fail(`${path}.timeline.seconds`, 'Time must be zero when no clip is selected');
     return { mode: choice(e.mode, `${path}.mode`, ['setup','pose','animate']), selection, boneSelection, rigVisible: bool(e.rigVisible, `${path}.rigVisible`), meshVisible: bool(e.meshVisible, `${path}.meshVisible`), expanded,
-      camera: { x: num(cam.x, `${path}.camera.x`), y: num(cam.y, `${path}.camera.y`), zoom: num(cam.zoom, `${path}.camera.zoom`, 0.01, 16) },
+      camera: { x: num(cam.x, `${path}.camera.x`), y: num(cam.y, `${path}.camera.y`), zoom: num(cam.zoom, `${path}.camera.zoom`, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM),
+        ...('fitted' in cam ? {fitted:bool(cam.fitted, `${path}.camera.fitted`)} : {}) },
       timeline: { clipId, seconds, fps: positive(timeline.fps, `${path}.timeline.fps`), speed: positive(timeline.speed, `${path}.timeline.speed`), loop: bool(timeline.loop, `${path}.timeline.loop`) } };
   }
 }
@@ -620,11 +630,19 @@ function reconstruct(value: unknown, allowLegacy = false): ProjectFile {
   const header = record(value, '$');
   if (header.format !== PROJECT_FORMAT) fail('$.format', `Expected "${PROJECT_FORMAT}"; choose a Riglf project JSON file`);
   const budget = new Budget();
+  // Earlier editors saved positive settings below the controls' minima.
+  // Recover those view preferences on open, but never write invalid settings.
+  function transport(board: ProjectArtboard, path: string): ProjectArtboard {
+    const { editor } = board, { timeline } = editor;
+    if (timeline.fps >= 1 && timeline.speed >= 0.01) return board;
+    if (!allowLegacy) fail(`${path}.editor.timeline`, 'FPS must be at least 1 and speed at least 0.01');
+    return { ...board, editor: { ...editor, timeline: { ...timeline, fps: Math.max(1,timeline.fps), speed: Math.max(0.01,timeline.speed) } } };
+  }
   if (allowLegacy && header.version === 1) {
     // Validate the entire released v1 schema before constructing the canonical envelope.
     const root = fields(value, '$', ['format','version','name','source','document','editor']);
     const name = nonempty(root.name, '$.name'), board = readArtboard(root, '$', budget, 'artboard-1', name, true);
-    return freeze({ format: PROJECT_FORMAT, version: PROJECT_VERSION, name, activeArtboardId: board.id, nextArtboard: 2, artboards: [board] });
+    return freeze({ format: PROJECT_FORMAT, version: PROJECT_VERSION, name, activeArtboardId: board.id, nextArtboard: 2, artboards: [transport(board,'$')] });
   }
   if (header.version !== PROJECT_VERSION) fail('$.version', `Unsupported or missing project version${typeof header.version === 'number' ? ` ${header.version}` : ''}; this editor writes version 2 and can open versions 1 and 2 only`);
   const root = fields(value, '$', ['format','version','name','activeArtboardId','nextArtboard','artboards']), boardIds = new Set<string>();
@@ -632,7 +650,7 @@ function reconstruct(value: unknown, allowLegacy = false): ProjectFile {
   if (!values.length) fail('$.artboards', 'Needs at least one artboard');
   const artboards = values.map((value, i) => {
     const path = `$.artboards[${i}]`, board = fields(value, path, ['id','name','source','document','editor']);
-    return readArtboard(board, path, budget, unique(id(board.id, `${path}.id`), boardIds, `${path}.id`), nonempty(board.name, `${path}.name`));
+    return transport(readArtboard(board, path, budget, unique(id(board.id, `${path}.id`), boardIds, `${path}.id`), nonempty(board.name, `${path}.name`)),path);
   });
   const activeArtboardId = reference(id(root.activeArtboardId, '$.activeArtboardId'), boardIds, '$.activeArtboardId'), nextArtboard = integer(root.nextArtboard, '$.nextArtboard', 1);
   counter(nextArtboard, boardIds, 'artboard-', '$.nextArtboard');

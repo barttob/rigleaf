@@ -21,7 +21,11 @@ interface RuntimeNodeBase {
   readonly clipPath: string | null;
 }
 export interface RuntimeGroup extends RuntimeNodeBase { readonly kind: 'group'; readonly children: readonly RuntimeNode[] }
-export interface RuntimePath extends RuntimeNodeBase { readonly kind: 'path'; readonly commands: readonly PathCommand[] }
+export interface RuntimePath extends RuntimeNodeBase {
+  readonly kind: 'path';
+  readonly keepBoundsWhenHidden?: boolean;
+  readonly commands: readonly PathCommand[];
+}
 export type RuntimeNode = RuntimeGroup | RuntimePath;
 export interface RuntimeClipPath {
   readonly id: string;
@@ -137,7 +141,8 @@ function runtimeNode(node: SceneNode): RuntimeNode {
   const base = { id: node.id, name: node.name, transform: node.transform, opacity: node.opacity,
     visible: node.visible, paint: node.paint, clipPath: node.clipPath };
   return node.kind === 'group' ? { ...base, kind: 'group', children: node.children.map(runtimeNode) }
-    : { ...base, kind: 'path', commands: node.commands };
+    : { ...base, kind: 'path', commands: node.commands,
+      ...(node.keepBoundsWhenHidden === undefined ? {} : { keepBoundsWhenHidden: node.keepBoundsWhenHidden }) };
 }
 function runtimeArtboard(id: string, name: string, doc: PlaybackDocument): RuntimeArtboard {
   const { scene } = doc;

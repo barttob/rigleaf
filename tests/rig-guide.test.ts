@@ -180,7 +180,7 @@ test('empty placement adopts source normalization once without moving existing r
   doc.createBone(null, { x: 2, y: 3 }, { x: 12, y: 3 });
   const oldRig = doc.rig;
   const imported = scene(transform(240, 240));
-  doc.placeScene({ ...imported, viewBox: { minX: -240, minY: -240, width: 200, height: 100 } }, 'Fixture');
+  doc.placeScene({ ...imported, viewBox: { minX: -240, minY: -240, width: 200, height: 100 } }, 'Fixture', true);
   assert.equal(doc.rig, oldRig);
   const value = guide(); value.viewBox = [-240, -240, 200, 100];
   doc.importRigGuide(JSON.stringify(value));

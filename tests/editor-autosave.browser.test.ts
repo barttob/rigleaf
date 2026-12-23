@@ -54,6 +54,7 @@ test('reload recovers completed rig, binding and clip edits, not an interrupted 
     await page.locator(`#skeleton-tree [data-bone-id="${child}"] > .tree-row`).click();
     await page.locator('#mode-animate').click();
     await field(page, 'timeline-clip-name', 'Bend'); await page.locator('#timeline-create').click();
+    await page.locator('#timeline-settings summary').click();
     await field(page, 'timeline-fps', '30'); await page.locator('#timeline-property').selectOption('rotation');
     await field(page, 'timeline-key-value', '0'); await page.locator('#timeline-insert-key').click();
     await field(page, 'timeline-frame', '60'); await field(page, 'timeline-key-value', '60');
@@ -80,6 +81,7 @@ test('reload recovers completed rig, binding and clip edits, not an interrupted 
     assert.equal(await page.locator('#undo').isDisabled(), true);
     assert.equal(await page.locator('#timeline-play').textContent(), 'Play');
     assert.deepEqual(await page.locator('#skeleton-tree [data-bone-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-bone-id')!)), ids);
+    await page.locator('#timeline-settings summary').click();
     await field(page, 'timeline-clip-name', 'Temporary rename'); await page.locator('#timeline-rename').click();
     await page.locator('#undo').click(); await saved(page);
     await page.reload(); await page.locator('#status').filter({ hasText: 'Recovered local autosave' }).waitFor();
@@ -170,6 +172,100 @@ test('Projects window deletes another local project, keeps the open one, and the
     await openRows();
     assert.equal(await rows.count(), 1);
     assert.deepEqual(errors, []);
+  } finally { await browser.close(); await server.close(); }
+});
+
+test('stale tab cannot overwrite newer edits, even when only changing the view', async () => {
+  const server = await startEditorServer(),browser = await chromium.launch();
+  try {
+    const context = await browser.newContext();
+    context.setDefaultTimeout(5000);
+    const first = await context.newPage(),stale = await context.newPage();
+    await first.goto(server.url); await importSimple(first); await saved(first);
+    await stale.goto(server.url); await stale.locator('#status').filter({hasText:'Recovered local autosave'}).waitFor();
+    await field(first,'artboard-name','Newer edit'); await saved(first);
+    await stale.locator('#zoom-in').click();
+    await stale.locator('#autosave-error').filter({hasText:'another tab'}).waitFor();
+    assert.equal(await stale.locator('#autosave-status').textContent(),'Changed in another tab');
+    assert.equal(JSON.parse(await downloadText(stale)).artboards[0].name,'local');
+    await stale.reload(); await stale.locator('#status').filter({hasText:'Recovered local autosave'}).waitFor();
+    assert.equal(await stale.locator('#artboard-name').inputValue(),'Newer edit');
+  } finally { await browser.close(); await server.close(); }
+});
+
+test('a tab that only looks around never blocks another; a real conflict can be kept or warns before leaving', async () => {
+  const server = await startEditorServer(0),browser = await chromium.launch();
+  try {
+    const context = await browser.newContext();
+    context.setDefaultTimeout(5000);
+    const first = await context.newPage(),second = await context.newPage();
+    const dialogs: string[] = [];
+    first.on('dialog',dialog => { dialogs.push(dialog.type()); void dialog.dismiss(); });
+    await first.goto(server.url); await importSimple(first); await saved(first);
+    await second.goto(server.url); await second.locator('#status').filter({hasText:'Recovered local autosave'}).waitFor();
+    // Looking around in either tab, repeatedly, leaves both able to save.
+    for (const page of [second,first,second]) {
+      await page.locator('#zoom-in').click(); await page.locator('#autosave-status[data-state="pending"]').waitFor(); await saved(page);
+    }
+    await field(first,'artboard-name','Edited first'); await saved(first);
+    assert.equal(await first.locator('#autosave-error').isVisible(),false);
+
+    // The second tab now edits an outdated copy: nothing is overwritten, and leaving asks first.
+    await field(second,'artboard-name','Edited second');
+    await second.locator('#autosave-keep').waitFor();
+    second.on('dialog',dialog => { dialogs.push(dialog.type()); void dialog.dismiss(); });
+    await second.evaluate(() => { setTimeout(() => location.reload()); });
+    await second.waitForTimeout(400);
+    assert.deepEqual(dialogs,['beforeunload']);
+    assert.equal(await second.locator('#artboard-name').inputValue(),'Edited second');
+    // A downloaded copy is safe, so leaving no longer asks; a newer edit is not.
+    await downloadText(second);
+    assert.equal(await second.evaluate(() => window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
+    await field(second,'artboard-name','Edited again');
+    assert.equal(await second.evaluate(() => window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
+    await second.locator('#autosave-keep').click(); await saved(second);
+    assert.equal(await second.locator('#document-name').inputValue(),'local copy');
+    assert.equal(await second.locator('#autosave-error').isVisible(),false);
+    await field(first,'artboard-name','First continues'); await saved(first);
+    await second.locator('#projects-button').click();
+    await second.waitForFunction(() => document.querySelectorAll('#projects-recent .recent-row').length === 2);
+  } finally { await browser.close(); await server.close(); }
+});
+
+test('cached page resume keeps editing, project rename, backup and independent duplication working', async () => {
+  const server = await startEditorServer(),browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:900}});
+    page.setDefaultTimeout(5000);
+    await page.goto(server.url); await importSimple(page); await saved(page);
+    // Exercise the browser lifecycle even when automation disables the back-forward cache.
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+      window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    });
+    const name = page.locator('#document-name');
+    await name.fill('Character A');
+    const download = page.waitForEvent('download');
+    await name.press('ControlOrMeta+s');
+    assert.equal((await download).suggestedFilename(),'Character A.riglf.json');
+    await page.locator('#undo').click(); assert.equal(await name.inputValue(),'local');
+    await page.locator('#redo').click();
+    await page.locator('#projects-button').click();
+    await page.locator('.recent-project strong').filter({hasText:'Character A'}).waitFor();
+    await page.locator('#projects-duplicate').click();
+    await page.locator('#status').filter({hasText:'independent copy'}).waitFor();
+    assert.equal(await name.inputValue(),'Character A copy');
+    await field(page,'artboard-name','Copy only'); await saved(page);
+    await page.locator('#projects-button').click();
+    await page.locator('.recent-project:not([aria-current])').filter({hasText:'Character A'}).click();
+    await page.locator('#status').filter({hasText:'Opened recent project'}).waitFor();
+    assert.equal(await page.locator('#artboard-name').inputValue(),'local');
+    await page.locator('#mode-animate').click();
+    await page.locator('#timeline-collapse').click();
+    assert.equal(await page.locator('#timeline-clip').isVisible(),false);
+    assert.equal(await page.locator('#timeline-play').isVisible(),true);
+    await page.locator('#timeline-collapse').click();
+    assert.equal(await page.locator('#timeline-clip').isVisible(),true);
   } finally { await browser.close(); await server.close(); }
 });
 

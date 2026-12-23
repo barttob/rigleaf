@@ -1,6 +1,11 @@
-import { animationDefaults } from '../animation/authoring.ts';
+import { changesCompositing, copiedScene, usedDefinitions } from './artwork-copy.ts';
+import type { ArtworkCopy } from './artwork-copy.ts';
+import { copyName } from './names.ts';
+import { animationDefaults, keyChannel, movedTime, sortMovedKeys } from '../animation/authoring.ts';
 import type { KeyReference } from '../animation/authoring.ts';
-import { compileAnimation } from '../animation/clips.ts';
+import { boneRestChanges, shiftWithRest } from '../animation/rest-shift.ts';
+import type { RestChange } from '../animation/rest-shift.ts';
+import { compileAnimation, easingFor, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ArtworkValues, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { IDENTITY, inverse, multiply } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
@@ -8,15 +13,15 @@ import type { Point } from '../math/affine.ts';
 import type { ProjectArtboard, ProjectDocument } from '../project/types.ts';
 import {
   EMPTY_RIG, createRigBone, deleteRigBone, editRigBone, renameRigBone, reparentRigBone,
-  evaluateRig, resetRigPose, rigLocal, setRigInfluence, setRigLength, setRigLocal,
+  addRigCopy, copyRigTrees, evaluateRig, resetRigPose, rigDescendants, rigLocal, setRigInfluence, setRigLength, setRigLocal, similarityScale, transformRigTree,
 } from '../rig/authoring.ts';
 import type { BoneEdit, BoneInfluence, RigMode, RigSelection, RigState } from '../rig/authoring.ts';
 import { EMPTY_BINDINGS, evaluateRigid, rebindRigidRest } from '../rig/binding.ts';
 import type { RigidBindings, RigidBinding } from '../rig/binding.ts';
 import { readRigGuide } from '../rig/guide.ts';
 import type { RigGuideReport } from '../rig/guide.ts';
-import { automaticWeightSettings, automaticWeightedBinding, createWeightedBinding, EMPTY_WEIGHTED_BINDINGS, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING, rebindWeightedRest, transformWeighted } from '../rig/weighted.ts';
-import type { AutomaticWeightSettings, WeightedBinding, WeightedBindings } from '../rig/weighted.ts';
+import { automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING, rebindWeightedRest, transformWeighted } from '../rig/weighted.ts';
+import type { AutomaticWeightSettings, WeightedBinding, WeightedBindings, WeightedEvaluation } from '../rig/weighted.ts';
 import { applyWeightStroke, setWeightedVertexWeight } from '../rig/weight-edit.ts';
 import type { WeightBrush, WeightVertex } from '../rig/weight-edit.ts';
 import type { GroupNode, PathNode, SceneNode, SvgScene } from '../scene/types.ts';
@@ -50,6 +55,41 @@ interface Gesture {
   readonly baselineNodes: ReadonlyMap<string, SceneNode>;
   readonly boundWorlds: ReadonlyMap<string, Affine>;
   readonly weightedIds: readonly string[];
+  /** Root bones that move with this artwork. */
+  readonly skeletons: readonly string[];
+}
+/** Bones that actually influence a weighted binding. */
+const influencingBones = new WeakMap<WeightedBinding, ReadonlySet<string>>();
+function bonesOf(binding: WeightedBinding): ReadonlySet<string> {
+  let bones = influencingBones.get(binding);
+  if (!bones) {
+    const used = new Set<number>();
+    for (const part of binding.parts) for (const ring of part.contours) for (const sample of ring) for (const { bone, weight } of sample.influences) if (weight > 0) used.add(bone);
+    influencingBones.set(binding, bones = new Set([...used].map(index => binding.boneIds[index]!)));
+  }
+  return bones;
+}
+/** Root bones whose attached artwork is entirely `inside`: together they are a whole character. */
+function wholeSkeletons(rig: RigState, bindings: RigidBindings, weighted: WeightedBindings, inside: (id: string) => boolean): string[] {
+  const attached = new Map<string, boolean>();
+  const attach = (bone: string, id: string): void => { attached.set(bone, (attached.get(bone) ?? true) && inside(id)); };
+  for (const binding of bindings.values()) attach(binding.boneId, binding.nodeId);
+  for (const binding of weighted.values()) for (const bone of bonesOf(binding)) attach(bone, binding.nodeId);
+  return rig.bones.filter(bone => bone.parentId === null).map(bone => bone.id).filter(root => {
+    const states = [root, ...rigDescendants(rig, root)].flatMap(id => attached.has(id) ? [attached.get(id)!] : []);
+    return states.length > 0 && states.every(Boolean);
+  });
+}
+/** Copied state expressed in this document's rig, plus the skeletons that came along. */
+interface CarriedRig {
+  readonly scene: SvgScene;
+  readonly rig: RigState;
+  readonly bindings: RigidBindings;
+  readonly weightedBindings: WeightedBindings;
+  /** Copied bone ID → its new bone. Shared bones are absent. */
+  readonly bones: ReadonlyMap<string, string>;
+  /** False when an attachment was dropped because its skeleton is only partly covered by the copy. */
+  readonly complete: boolean;
 }
 interface BoneGesture {
   readonly kind: 'bone';
@@ -59,6 +99,7 @@ interface BoneGesture {
   readonly mode: RigMode;
 }
 interface WeightGesture {
+  readonly frame?: WeightedEvaluation;
   readonly kind: 'weight';
   readonly label: string;
   readonly before: Snapshot;
@@ -69,7 +110,7 @@ interface ClipGesture {
   readonly kind: 'clip';
   readonly label: string;
   readonly before: Snapshot;
-  readonly clipId: string;
+  readonly original: AnimationClip;
 }
 
 const HISTORY_LIMIT = 100;
@@ -87,12 +128,18 @@ function sameClipEvents(a: readonly ClipEvent[] = [], b: readonly ClipEvent[] = 
   return a.length === b.length && a.every((event, index) => event.time === b[index]!.time && event.name === b[index]!.name);
 }
 
+function samePivot(a: Track, b: Track): boolean {
+  return a.target !== 'artwork' || b.target !== 'artwork' ||
+    (a.pivot?.x === b.pivot?.x && a.pivot?.y === b.pivot?.y);
+}
+
 function sameClip(a: AnimationClip, b: AnimationClip): boolean {
   return a.id === b.id && a.name === b.name && a.duration === b.duration && a.tracks.length === b.tracks.length
     && sameClipEvents(a.events, b.events)
     && a.tracks.every((track, index) => {
       const other = b.tracks[index]!;
       return track.target === other.target && track.id === other.id && track.property === other.property
+        && samePivot(track,other)
         && track.keys.length === other.keys.length && track.keys.every((key, keyIndex) => {
           const otherKey = other.keys[keyIndex]!;
           return key.time === otherKey.time && key.value === otherKey.value && sameEasing(key.easing, otherKey.easing);
@@ -105,7 +152,8 @@ function freezeClip(clip: AnimationClip): AnimationClip {
   return Object.freeze({ ...settings,
     ...(events?.length ? { events: Object.freeze(events.map(event => Object.freeze({ ...event }))) } : {}),
     tracks: Object.freeze(clip.tracks.map(track => Object.freeze({
-    ...track, keys: Object.freeze(track.keys.map(key => Object.freeze({
+    ...track, ...(track.target === 'artwork' && track.pivot ? { pivot: Object.freeze({ ...track.pivot }) } : {}),
+    keys: Object.freeze(track.keys.map(key => Object.freeze({
       time: key.time, value: key.value,
       easing: typeof key.easing === 'object' ? Object.freeze({ ...key.easing }) : key.easing ?? 'linear',
     }))),
@@ -314,12 +362,14 @@ export class ArtworkDocument {
     if (active) this.currentMode = 'pose';
   }
 
-  /** Resize the canvas extent only: root placement, artwork, samples and rig stay untouched. */
-  /** Place another imported scene into this artboard as one new top-level group with fresh IDs.
-   * An empty artboard also adopts the imported canvas size. */
-  placeScene(imported: SvgScene, name: string): boolean {
+  /** Only Import can opt into adopting the source canvas on a blank board. */
+  placeScene(imported: SvgScene, name: string, adoptCanvas = false, unwrap = false,
+    attach?: (nodes: ReadonlyMap<string, string>, gradients: ReadonlyMap<string, string>) => void): boolean {
     this.requireIdle();
     this.requireSetup();
+    const root = this.scene.root, empty = adoptCanvas && root.children.length === 0;
+    const transform = empty ? IDENTITY : multiply(inverse(root.transform), imported.root.transform);
+    validateTransform(transform);
     const clipIds = new Map(imported.clipPaths.map(clip => [clip.id, this.freshId()]));
     const gradientIds = new Map((imported.linearGradients ?? []).map(gradient => [gradient.id, this.freshId()]));
     const paintReference = (value: string | null): string | null => {
@@ -327,30 +377,41 @@ export class ArtworkDocument {
       const match = /^url\(#([^)]+)\)$/.exec(value), id = match ? gradientIds.get(match[1]!) : undefined;
       return id ? `url(#${id})` : value;
     };
+    const nodeIds = new Map<string, string>();
     const clone = (node: SceneNode): SceneNode => {
       const id = this.freshId(), clipPath = node.clipPath === null ? null : clipIds.get(node.clipPath)!;
+      nodeIds.set(node.id, id);
       const paint = { ...node.paint, fill: paintReference(node.paint.fill), stroke: paintReference(node.paint.stroke) };
       return node.kind === 'group' ? { ...node, id, paint, clipPath, children: node.children.map(clone) } : { ...node, id, paint, clipPath };
     };
-    const root = this.scene.root, empty = root.children.length === 0;
-    const placed = { ...clone(imported.root), name: name.trim() || 'Placed artwork',
-      ...(empty ? { transform: IDENTITY } : {}) };
+    // Pasted layers join the artboard directly; a placed file keeps one group around its content.
+    const placed = unwrap ? imported.root.children.map(child => ({ ...clone(child), transform: multiply(transform, child.transform) }))
+      : [{ ...clone(imported.root), name: name.trim() || 'Placed artwork', transform }];
+    // Keep the original SVG's compositing boundary around its own children only.
+    const isolate = root.clipPath !== null || root.opacity !== 1 || !root.visible || root.locked;
+    const children = isolate && root.children.length
+      ? [{ ...root, id: this.freshId(), transform: IDENTITY }] : root.children;
     const before = this.snapshot();
     this.install({
       ...this.scene,
       ...(empty ? { width: imported.width, height: imported.height, viewBox: imported.viewBox,
-        preserveAspectRatio: imported.preserveAspectRatio } : {}),
-      root: { ...root, ...(empty ? { transform: imported.root.transform } : {}), children: [...root.children, placed] },
+        preserveAspectRatio: imported.preserveAspectRatio, title: imported.title, description: imported.description } : {}),
+      root: { ...root, transform: empty ? imported.root.transform : root.transform,
+        ...(isolate ? { clipPath:null, opacity:1, visible:true, locked:false, sourceId:null } : {}),
+        children: [...children, ...placed] },
       clipPaths: [...this.scene.clipPaths, ...imported.clipPaths.map(clip => ({ ...clip, id: clipIds.get(clip.id)! }))],
       linearGradients: [...(this.scene.linearGradients ?? []),
         ...(imported.linearGradients ?? []).map(gradient => ({ ...gradient, id: gradientIds.get(gradient.id)! }))],
     });
-    this.selected = Object.freeze([placed.id]);
+    this.selected = Object.freeze(placed.map(node => node.id));
     this.selectedBone = null;
-    this.record('Place SVG', before);
+    try { attach?.(nodeIds, gradientIds); }
+    catch (error) { this.restore(before); throw error; }
+    this.record(unwrap ? 'Paste layers' : 'Place SVG', before);
     return true;
   }
 
+  /** Resize the canvas extent only: root placement, artwork, samples and rig stay untouched. */
   resizeArtboard(width: number, height: number): boolean {
     this.requireIdle();
     if (![width, height].every(value => Number.isFinite(value) && value > 0 && value <= 1e9)) {
@@ -363,14 +424,32 @@ export class ArtworkDocument {
     return true;
   }
 
-  createClip(name: string): boolean {
+  private newClip(name: string): AnimationClip {
+    return { id: `clip-${this.nextClipId}`, name, duration: 2, tracks: [] };
+  }
+
+  createClip(name: string, tracks: readonly Track[] = []): boolean {
     this.requireIdle();
     this.requireAnimating();
-    const clip: AnimationClip = { id: `clip-${this.nextClipId}`, name, duration: 2, tracks: [] };
+    for (const track of tracks) this.requireKeyTarget(track.target, track.id, track.property);
+    const clip = { ...this.newClip(name), tracks };
     // Reserve the counter first: the commit validator must see it exceed the new clip ID.
     this.nextClipId++;
     let changed = false;
     try { changed = this.replaceClips('Create clip', [...this.clips, clip]); }
+    finally { if (!changed) this.nextClipId--; }
+    return changed;
+  }
+
+  /** Copy a clip with its keys, length and events, right after the original. */
+  duplicateClip(id: string): boolean {
+    this.requireIdle();
+    this.requireAnimating();
+    const source = this.clip(id), index = this.clips.indexOf(source);
+    const copy = { ...source, id: `clip-${this.nextClipId}`, name: copyName(source.name, new Set(this.clips.map(clip => clip.name))) };
+    this.nextClipId++;
+    let changed = false;
+    try { changed = this.replaceClips('Duplicate clip', [...this.clips.slice(0, index + 1), copy, ...this.clips.slice(index + 1)]); }
     finally { if (!changed) this.nextClipId--; }
     return changed;
   }
@@ -392,7 +471,19 @@ export class ArtworkDocument {
   setClipDuration(id: string, duration: number): boolean {
     this.requireIdle();
     this.requireAnimating();
-    return this.replaceClip('Change clip duration', { ...this.clip(id), duration });
+    const clip = this.clip(id);
+    if (Number.isFinite(duration) && duration > 0) {
+      const late = clip.tracks.flatMap(track => track.keys.filter(key => key.time > duration).map(key => ({ id: track.id, target: track.target, time: key.time })));
+      if (late.length) {
+        const last = late.reduce((a, b) => b.time > a.time ? b : a);
+        const name = last.target === 'bone' ? this.rig.bones.find(bone => bone.id === last.id)?.name : this.nodes.get(last.id)?.name;
+        const seconds = (time: number): string => `${Number(time.toFixed(3))} s`;
+        throw new Error(`${late.length} key${late.length === 1 ? ' is' : 's are'} after ${seconds(duration)}; the last is “${name ?? last.id}” at ${seconds(last.time)}. Move or delete ${late.length === 1 ? 'it' : 'them'} before shortening the clip.`);
+      }
+      const event = clip.events?.findLast(item => item.time > duration);
+      if (event) throw new Error(`Event “${event.name}” is at ${Number(event.time.toFixed(3))} s. Remove it before shortening the clip.`);
+    }
+    return this.replaceClip('Change clip duration', { ...clip, duration });
   }
 
   addClipEvent(id: string, event: ClipEvent): boolean {
@@ -419,22 +510,7 @@ export class ArtworkDocument {
     this.requireAnimating();
     const clip = this.clip(clipId);
     this.requireKeyTarget(target, id, property);
-    const tracks = [...clip.tracks];
-    const index = tracks.findIndex(track => track.target === target && track.id === id && track.property === property);
-    const key: Keyframe = { time, value, easing };
-    if (index < 0) {
-      if (target === 'bone') {
-        if (property === 'opacity') throw new Error('Bones do not have animation opacity');
-        tracks.push({ target, id, property, keys: [key] });
-      } else {
-        tracks.push({ target, id, property, keys: [key] });
-      }
-    } else {
-      const track = tracks[index]!;
-      tracks[index] = { ...track, keys: [...track.keys.filter(candidate => candidate.time !== time), key]
-        .sort((a, b) => a.time - b.time) };
-    }
-    return this.replaceClip('Insert key', { ...clip, tracks });
+    return this.replaceClip('Insert key', keyChannel(this.scene,this.rig,clip,target,id,property,{time,value,easing}));
   }
 
   updateKeys(
@@ -452,8 +528,9 @@ export class ArtworkDocument {
       this.requireKeyTarget(track.target, track.id, track.property);
       for (const time of times) first = Math.min(first, time);
     }
-    const offset = change.time === undefined ? 0 : change.time - first;
-    if (duplicate && offset === 0) throw new Error('Duplicating keys requires a different time');
+    const destination = change.time ?? first;
+    const moving = !sameKeyTime(destination,first);
+    if (duplicate && !moving) throw new Error('Duplicating keys requires a different time');
     const tracks = clip.tracks.map((track, index): Track => {
       const times = selected.get(index);
       if (!times) return track;
@@ -462,13 +539,13 @@ export class ArtworkDocument {
         if (!times.has(key.time)) { edited.push(key); continue; }
         if (duplicate) edited.push(key);
         edited.push({
-          time: offset === 0 ? key.time : key.time + offset,
+          time: moving ? movedTime(key.time,first,destination,clip.duration) : key.time,
           value: change.value ?? key.value,
-          easing: change.easing ?? key.easing ?? 'linear',
+          easing: easingFor(track.property, change.easing ?? key.easing ?? 'linear'),
         });
       }
-      edited.sort((a, b) => a.time - b.time);
-      return { ...track, keys: edited };
+      const next = moving ? sortMovedKeys(edited) : edited;
+      return { ...track, keys: change.value === undefined ? next : stepSignChanges(track.property, next) };
     });
     return this.replaceClip(duplicate ? 'Duplicate keys' : 'Edit keys', { ...clip, tracks });
   }
@@ -492,24 +569,26 @@ export class ArtworkDocument {
     return this.replaceClip('Delete keys', { ...clip, tracks });
   }
 
-  /** Clip previews share the document transaction boundary, never the transient rig Pose. */
-  beginClipGesture(clipId: string, label: string): void {
+  /** With no clips, a null ID starts a provisional clip. Only committed keys consume its ID. */
+  beginClipGesture(clipId: string | null, label: string): AnimationClip {
     this.requireIdle();
     this.requireAnimating();
-    this.clip(clipId);
-    this.gesture = { kind: 'clip', label, before: this.snapshot(), clipId };
+    if (clipId === null && this.clips.length) throw new Error('Select an animation clip');
+    const original = clipId === null ? freezeClip(this.newClip('Clip 1')) : this.clip(clipId);
+    this.gesture = { kind: 'clip', label, before: this.snapshot(), original };
+    return original;
   }
 
   previewClip(clip: AnimationClip): void {
     const gesture = this.gesture;
-    if (!gesture || gesture.kind !== 'clip' || gesture.clipId !== clip.id) throw new Error('No matching clip gesture is active');
-    const original = gesture.before.clips.find(candidate => candidate.id === clip.id)!;
+    if (!gesture || gesture.kind !== 'clip' || gesture.original.id !== clip.id) throw new Error('No matching clip gesture is active');
+    const original = gesture.original;
     if (clip.duration !== original.duration || clip.name !== original.name || !sameClipEvents(clip.events, original.events)) {
       throw new Error('Key gestures cannot change clip settings');
     }
     for (const track of clip.tracks) {
       const before = original.tracks.find(candidate => candidate.target === track.target && candidate.id === track.id && candidate.property === track.property);
-      if (!before || before.keys.length !== track.keys.length || track.keys.some((key, index) => {
+      if (!before || !samePivot(before,track) || before.keys.length !== track.keys.length || track.keys.some((key, index) => {
         const old = before.keys[index]!;
         return old.time !== key.time || old.value !== key.value || !sameEasing(old.easing, key.easing);
       })) this.requireKeyTarget(track.target, track.id, track.property);
@@ -519,13 +598,14 @@ export class ArtworkDocument {
         this.requireKeyTarget(track.target, track.id, track.property);
       }
     }
-    compileAnimation({ artboardId: this.scene.root.id, defaults: animationDefaults(this.scene, this.rig), clips: [clip] });
-    this.currentClips = sameClip(original, clip) ? gesture.before.clips
-      : Object.freeze(gesture.before.clips.map(candidate => candidate.id === clip.id ? freezeClip(clip) : candidate));
+    this.validateClips([clip]);
+    if (sameClip(original, clip)) this.currentClips = gesture.before.clips;
+    else if (!gesture.before.clips.length) this.currentClips = Object.freeze([freezeClip(clip)]);
+    else this.currentClips = Object.freeze(gesture.before.clips.map(candidate => candidate.id === clip.id ? freezeClip(clip) : candidate));
   }
 
   setClipKeys(clip: AnimationClip, label = 'Set animation keys'): boolean {
-    this.beginClipGesture(clip.id, label);
+    this.beginClipGesture(this.clips.length ? clip.id : null, label);
     try { this.previewClip(clip); return this.commitGesture(); }
     catch (error) { this.cancelGesture(); throw error; }
   }
@@ -624,6 +704,15 @@ export class ArtworkDocument {
     return this.replaceRig('Reparent bone', reparentRigBone(this.rig, id, parentId));
   }
 
+  /** What deleting a bone and its descendants would affect. */
+  boneUse(id: string): { readonly bones: number; readonly animated: boolean; readonly rigid: number; readonly weighted: number } {
+    const tree = new Set([id, ...rigDescendants(this.rig, id)]);
+    return { bones: tree.size,
+      animated: this.clips.some(clip => clip.tracks.some(track => track.target === 'bone' && tree.has(track.id))),
+      rigid: [...this.bindings.values()].filter(binding => tree.has(binding.boneId)).length,
+      weighted: [...this.weightedBindings.values()].filter(binding => [...bonesOf(binding)].some(bone => tree.has(bone))).length };
+  }
+
   deleteBone(id: string): boolean {
     this.requireIdle();
     this.requireSetup();
@@ -636,6 +725,12 @@ export class ArtworkDocument {
     this.requireIdle();
     this.requireNotAnimating();
     return this.replaceRig(this.mode === 'setup' ? 'Transform bone' : 'Pose bone', setRigLocal(this.rig, id, local, this.mode));
+  }
+
+  pastePose(pose: RigState['pose']): boolean {
+    this.requireIdle();
+    if (this.mode !== 'pose' || this.animating) throw new Error('Switch to Pose to paste a pose.');
+    return this.replaceRig('Paste pose', Object.freeze({ bones:this.rig.bones, pose }));
   }
 
   resetPose(): boolean {
@@ -661,6 +756,7 @@ export class ArtworkDocument {
     this.currentRig = rig;
     this.currentBindings = compensated.bindings;
     this.currentWeightedBindings = weighted;
+    this.currentClips = shiftWithRest(gesture.before.clips, 'bone', boneRestChanges(gesture.before.rig, rig));
   }
 
   bindRigid(boneId: string): boolean {
@@ -707,10 +803,11 @@ export class ArtworkDocument {
     return this.replace('Detach rigid binding', replacements, this.selected, bindings);
   }
 
-  bindWeighted(spacing: number): boolean {
+  /** Without a spacing, each path gets one that suits its thickness. */
+  bindWeighted(spacing?: number): boolean {
     this.requireIdle();
     this.requireSetup();
-    if (!Number.isFinite(spacing) || spacing < MIN_WEIGHTED_SPACING || spacing > MAX_WEIGHTED_SPACING) {
+    if (spacing !== undefined && (!Number.isFinite(spacing) || spacing < MIN_WEIGHTED_SPACING || spacing > MAX_WEIGHTED_SPACING)) {
       throw new Error(`Sample spacing must be between ${MIN_WEIGHTED_SPACING} and ${MAX_WEIGHTED_SPACING}`);
     }
     const paths = this.selectedPaths();
@@ -721,7 +818,8 @@ export class ArtworkDocument {
     let bindings: Map<string, RigidBinding> | undefined;
     let weighted: Map<string, WeightedBinding> | undefined;
     for (const node of paths) {
-      const binding = createWeightedBinding(node, evaluation.world(node.id), this.rig, spacing, this.scene);
+      const binding = spacing === undefined ? createFittedWeightedBinding(node, evaluation.world(node.id), this.rig, this.scene)
+        : createWeightedBinding(node, evaluation.world(node.id), this.rig, spacing, this.scene);
       const previous = this.weightedBindings.get(node.id);
       if (!previous || !sameWeightedBinding(previous, binding)) {
         weighted ??= new Map(this.weightedBindings);
@@ -738,7 +836,7 @@ export class ArtworkDocument {
   }
 
   /** Produce a view-only candidate; existing binding topology and manual weights remain intact. */
-  automaticWeightSource(nodeId: string, spacing = 4): WeightedBinding {
+  automaticWeightSource(nodeId: string, spacing?: number): WeightedBinding {
     this.requireIdle();
     this.requireSetup();
     const node = this.node(nodeId);
@@ -748,10 +846,11 @@ export class ArtworkDocument {
     const existing = this.weightedBindings.get(nodeId);
     if (existing) return existing;
     const evaluation = evaluateRigid(this.scene, this.rig, this.bindings, 'setup');
-    return createWeightedBinding(node, evaluation.world(nodeId), this.rig, spacing, this.scene);
+    return spacing === undefined ? createFittedWeightedBinding(node, evaluation.world(nodeId), this.rig, this.scene)
+      : createWeightedBinding(node, evaluation.world(nodeId), this.rig, spacing, this.scene);
   }
 
-  applyAutomaticWeights(nodeId: string, settings: AutomaticWeightSettings, spacing = 4, keepManual = true): boolean {
+  applyAutomaticWeights(nodeId: string, settings: AutomaticWeightSettings, spacing?: number, keepManual = true): boolean {
     const source = this.automaticWeightSource(nodeId, spacing);
     const candidate = automaticWeightedBinding(source, this.rig, settings, keepManual);
     const existing = this.weightedBindings.get(nodeId);
@@ -795,17 +894,18 @@ export class ArtworkDocument {
     return true;
   }
 
-  beginWeightGesture(nodeId: string, boneId: string, label: string): void {
+  beginWeightGesture(nodeId: string, boneId: string, label: string, posed = false): void {
     this.requireIdle();
     this.weightTarget(nodeId, boneId);
-    this.gesture = { kind: 'weight', label, before: this.snapshot(), nodeId, boneId };
+    this.gesture = { kind: 'weight', label, before: this.snapshot(), nodeId, boneId,
+      ...(posed ? {frame:evaluateWeighted(this.weightedBindings.get(nodeId)!,this.rig,'pose')} : {}) };
   }
 
   previewWeightStroke(points: readonly Point[], brush: WeightBrush): void {
     const gesture = this.gesture;
     if (!gesture || gesture.kind !== 'weight') throw new Error('No weight gesture is active');
     const binding = gesture.before.weightedBindings.get(gesture.nodeId)!;
-    const changed = applyWeightStroke(binding, gesture.before.rig, gesture.boneId, points, brush);
+    const changed = applyWeightStroke(binding, gesture.before.rig, gesture.boneId, points, brush, gesture.frame);
     if (changed === binding) {
       this.currentWeightedBindings = gesture.before.weightedBindings;
     } else {
@@ -845,7 +945,19 @@ export class ArtworkDocument {
     }
   }
 
-  beginGesture(label: string): void {
+  /** Root bones whose attached artwork is entirely inside the selection: moving it moves the whole character. */
+  followingSkeletons(): readonly string[] {
+    if (!this.rig.bones.length || !this.selected.length) return [];
+    const selected = new Set(this.selected);
+    const inside = (id: string): boolean => {
+      for (let node: string | null | undefined = id; node != null; node = this.parents.get(node)) if (selected.has(node)) return true;
+      return false;
+    };
+    return wholeSkeletons(this.rig, this.bindings, this.weightedBindings, inside);
+  }
+
+  /** With `moveSkeleton`, bones that drive nothing but this artwork come along; stretching leaves them. */
+  beginGesture(label: string, moveSkeleton = false): void {
     this.requireIdle();
     const roots = this.selectedRoots();
     if (!roots.length) throw new Error('Select artwork to transform');
@@ -875,7 +987,8 @@ export class ArtworkDocument {
       while (ancestor != null && !rootIds.has(ancestor)) ancestor = this.parents.get(ancestor);
       if (ancestor != null) weightedIds.push(id);
     }
-    this.gesture = { kind: 'artwork', label, before: this.snapshot(), targets, ancestors, baselineNodes, boundWorlds, weightedIds };
+    this.gesture = { kind: 'artwork', label, before: this.snapshot(), targets, ancestors, baselineNodes, boundWorlds, weightedIds,
+      skeletons: moveSkeleton ? this.followingSkeletons() : [] };
   }
 
   previewTransform(delta: Affine): void {
@@ -892,6 +1005,17 @@ export class ArtworkDocument {
       replacements.set(node.id, [node]);
     }
     const updates = new Map<string, SceneNode>();
+    const moved = new Map<string, RestChange>();
+    for (const { node } of gesture.targets) {
+      const next = replacements.get(node.id)![0]!;
+      if (next !== node) moved.set(node.id, { before: node.transform, after: next.transform });
+    }
+    const scale = similarityScale(delta), flipped = scale !== null && gesture.skeletons.length > 0 && delta[0] * delta[3] - delta[1] * delta[2] < 0;
+    // A resized character travels proportionally and a flipped one as its mirror image, including keys on these layers.
+    if (gesture.skeletons.length && scale !== null) for (const { node, parentInverse } of gesture.targets) {
+      const change = moved.get(node.id), local = multiply(multiply(parentInverse, delta), inverse(parentInverse));
+      if (change) moved.set(node.id, { ...change, scale, ...(flipped ? { mirror: { x: local[0] < 0 ? -1 : 1, y: local[3] < 0 ? -1 : 1 } } : {}) });
+    }
     const scene = this.rewrite(gesture.before.scene, replacements, gesture.ancestors, updates);
     let bindings = gesture.before.bindings;
     if (!sameTransform(delta, IDENTITY) && gesture.boundWorlds.size) {
@@ -908,13 +1032,31 @@ export class ArtworkDocument {
       for (const id of gesture.weightedIds) changed.set(id, transformWeighted(weighted.get(id)!, delta));
       weighted = changed;
     }
-    evaluateRigid(scene, gesture.before.rig, bindings, 'setup');
+    let rig = gesture.before.rig, clips = shiftWithRest(gesture.before.clips, 'artwork', moved);
+    if (gesture.skeletons.length && scale !== null) {
+      for (const root of gesture.skeletons) rig = transformRigTree(rig, root, delta);
+      // The artwork already sits at its new place; only the bind matrices follow the bones.
+      bindings = rebindRigidRest(scene, gesture.before.rig, rig, bindings).bindings;
+      weighted = rebindWeightedRest(gesture.before.rig, rig, weighted);
+      const changes = new Map<string, RestChange>();
+      if (flipped) {
+        // Every bone in the skeleton turns the other way, even where its rest happens to be its own mirror image.
+        for (const root of gesture.skeletons) for (const id of [root, ...rigDescendants(rig, root)]) {
+          changes.set(id, { before: rigLocal(gesture.before.rig, id, 'setup'), after: rigLocal(rig, id, 'setup'), scale,
+            mirror: id === root ? { x: delta[0] < 0 ? -1 : 1, y: delta[3] < 0 ? -1 : 1 } : { x: 1, y: -1 } });
+        }
+      } else for (const [id, change] of boneRestChanges(gesture.before.rig, rig)) changes.set(id, { ...change, scale });
+      clips = shiftWithRest(clips, 'bone', changes);
+    }
+    evaluateRigid(scene, rig, bindings, 'setup');
     // Only affected paths are replaced; geometry, clips and untouched subtrees stay shared.
     for (const [id, node] of gesture.baselineNodes) this.nodeIndex.set(id, node);
     for (const [id, node] of updates) this.nodeIndex.set(id, node);
     this.currentScene = scene;
+    this.currentRig = rig;
     this.currentBindings = bindings;
     this.currentWeightedBindings = weighted;
+    this.currentClips = clips;
   }
 
   commitGesture(): boolean {
@@ -924,7 +1066,13 @@ export class ArtworkDocument {
     if (this.scene === gesture.before.scene && this.rig === gesture.before.rig
       && this.bindings === gesture.before.bindings && this.weightedBindings === gesture.before.weightedBindings
       && this.clips === gesture.before.clips) return false;
-    this.record(gesture.label, gesture.before);
+    const creatingClip = gesture.kind === 'clip' && !gesture.before.clips.length;
+    if (creatingClip) this.nextClipId++;
+    try { this.record(gesture.label, gesture.before); }
+    catch (error) {
+      if (creatingClip) this.nextClipId--;
+      throw error;
+    }
     return true;
   }
 
@@ -935,11 +1083,11 @@ export class ArtworkDocument {
     this.gesture = null;
   }
 
-  transform(delta: Affine, label = 'Transform artwork'): boolean {
+  transform(delta: Affine, label = 'Transform artwork', moveSkeleton = false): boolean {
     this.requireIdle();
     this.requireSetup();
     if (!this.selected.length) return false;
-    this.beginGesture(label);
+    this.beginGesture(label, moveSkeleton);
     try {
       this.previewTransform(delta);
       return this.commitGesture();
@@ -958,32 +1106,188 @@ export class ArtworkDocument {
     return this.replace('Rename layer', new Map([[id, [{ ...node, name }]]]));
   }
 
+  /** Copy the selected layers with everything needed to paste them here again, or as plain artwork elsewhere. */
+  copySelection(): ArtworkCopy | null {
+    const roots = this.selectedRoots();
+    if (!roots.length) return null;
+    return { document: this, ids: roots.map(node => node.id), name: roots.length === 1 ? roots[0]!.name : `${roots.length} layers`,
+      scene: this.scene, rig: this.rig, bindings: this.bindings, weightedBindings: this.weightedBindings, clips: this.clips };
+  }
+
   duplicate(): boolean {
     this.requireIdle();
     this.requireSetup();
     const roots = this.selectedRoots();
     if (!roots.length) return false;
     this.requireEditable(roots, true);
-    const bindings = new Map(this.bindings);
-    const weighted = new Map(this.weightedBindings);
+    return this.insertCopy('Duplicate artwork', this.copySelection()!);
+  }
+
+  /** Paste copied layers with their attachments, weights and animation. In their own artboard they return to their
+   * group and stacking position ('linked'), even after the originals were deleted; elsewhere they join the artboard
+   * directly ('placed'). A skeleton only comes along whole, so parts of a character arrive 'unrigged'. */
+  pasteLayers(copy: ArtworkCopy): 'linked' | 'placed' | 'unrigged' {
+    this.requireIdle();
+    this.requireSetup();
+    if (copy.document === this) {
+      if (copy.ids.includes(this.scene.root.id)) throw new Error('Select layers inside the artboard to copy them. Use Duplicate for the whole artboard.');
+      if (this.insertCopy('Paste layers', copy)) return 'linked';
+    }
+    const carried = this.carryRig(copy);
+    this.placeScene(copiedScene({ ...copy, scene: carried.scene }, this.scene.root.transform), copy.name, false, true, (nodes, gradients) => {
+      const bindings = new Map(this.bindings);
+      const weighted = new Map(carried.rig === this.rig ? this.weightedBindings : rebindWeightedRest(this.rig, carried.rig, this.weightedBindings));
+      for (const [source, id] of nodes) {
+        const binding = carried.bindings.get(source), weights = carried.weightedBindings.get(source);
+        if (binding) bindings.set(id, Object.freeze({ ...binding, nodeId: id }));
+        // Placement gave the gradients fresh IDs; weighted material refers to them directly.
+        if (weights) weighted.set(id, Object.freeze({ ...weights, nodeId: id, parts: Object.freeze(weights.parts.map(part => {
+          const gradient = part.gradient && gradients.get(part.gradient.id);
+          return gradient ? Object.freeze({ ...part, fill: `url(#${gradient})`, gradient: Object.freeze({ ...part.gradient!, id: gradient }) }) : part;
+        })) }));
+      }
+      evaluateRigid(this.scene, carried.rig, bindings, 'setup');
+      this.currentRig = carried.rig;
+      this.currentBindings = bindings;
+      this.currentWeightedBindings = weighted;
+      this.currentClips = this.carryClips(copy, nodes, carried.bones);
+    });
+    return carried.complete ? 'placed' : 'unrigged';
+  }
+
+  /** Re-express copied attachments for this document. A skeleton copied with everything attached to it gets its own
+   * bones, unless it is still here and free because the original artwork was cut. Other attachments keep sharing. */
+  private carryRig(copy: ArtworkCopy): CarriedRig {
+    const own = copy.document === this, copied = new Set<string>();
+    const collect = (node: SceneNode, inside: boolean): void => {
+      inside ||= copy.ids.includes(node.id);
+      if (inside) copied.add(node.id);
+      if (node.kind === 'group') for (const child of node.children) collect(child, inside);
+    };
+    collect(copy.scene.root, false);
+    const present = new Set(this.rig.bones.map(bone => bone.id));
+    const roots = wholeSkeletons(copy.rig, copy.bindings, copy.weightedBindings, id => copied.has(id)).filter(root => {
+      if (!own || !present.has(root)) return true;
+      const use = this.boneUse(root);
+      return use.rigid + use.weighted > 0;
+    });
+    const names = new Set(this.rig.bones.map(bone => bone.name));
+    const bones = copyRigTrees(copy.rig, roots, () => `bone-${this.nextBoneId++}`, original => {
+      const name = names.has(original) ? copyName(original, names) : original;
+      names.add(name);
+      return name;
+    });
+    const rig = addRigCopy(this.rig, bones), ids = bones.ids;
+    let complete = true;
+    const rigid = new Map<string, RigidBinding>(), weighted = new Map<string, WeightedBinding>();
+    for (const [id, binding] of copy.bindings) {
+      const bone = ids.get(binding.boneId);
+      if (bone) rigid.set(id, Object.freeze({ ...binding, boneId: bone }));
+      else if (own) rigid.set(id, binding);
+      else if (copied.has(id)) complete = false;
+    }
+    for (const [id, binding] of copy.weightedBindings) {
+      const whole = [...bonesOf(binding)].every(bone => ids.has(bone));
+      if (!own && !whole) { if (copied.has(id)) complete = false; continue; }
+      // Bones of another artboard may share IDs with bones here; only copied ones keep their automatic settings.
+      weighted.set(id, !ids.size ? binding : Object.freeze({ ...binding, boneIds: Object.freeze(binding.boneIds.map(bone => ids.get(bone) ?? bone)),
+        ...(binding.automatic ? { automatic: Object.freeze({ ...binding.automatic, bones: Object.freeze(binding.automatic.bones
+          .filter(bone => own || ids.has(bone.boneId)).map(bone => Object.freeze({ ...bone, boneId: ids.get(bone.boneId) ?? bone.boneId }))) }) } : {}) }));
+    }
+    // Shared bones may have moved or gone since the copy; attachments follow the same rules as artwork that stayed.
+    const rebound = own ? rebindRigidRest(copy.scene, addRigCopy(copy.rig, bones), rig, rigid) : { scene: copy.scene, bindings: rigid };
+    return { ...rebound, rig, bones: ids, complete,
+      weightedBindings: rebindWeightedRest(ids.size ? EMPTY_RIG : copy.rig, rig, weighted) };
+  }
+
+  /** Add the copied layers' and bones' keys to the clips they came from. Another artboard uses its clip of the same
+   * name and length, or receives a new one. */
+  private carryClips(copy: ArtworkCopy, nodes: ReadonlyMap<string, string>, bones: ReadonlyMap<string, string>): readonly AnimationClip[] {
+    const own = copy.document === this, clips = [...this.clips];
+    for (const source of copy.clips) {
+      const index = clips.findIndex(clip => own ? clip.id === source.id : clip.name === source.name && clip.duration === source.duration);
+      if (own && index < 0) continue;
+      const duration = clips[index]?.duration ?? source.duration;
+      const tracks = source.tracks.flatMap((track): Track[] => {
+        const id = (track.target === 'artwork' ? nodes : bones).get(track.id);
+        const keys = id ? track.keys.filter(key => key.time <= duration) : [];
+        return id && keys.length ? [Object.freeze({ ...track, id, keys: keys.length === track.keys.length ? track.keys : Object.freeze(keys) }) as Track] : [];
+      });
+      if (!tracks.length) continue;
+      if (index >= 0) clips[index] = Object.freeze({ ...clips[index]!, tracks: Object.freeze([...clips[index]!.tracks, ...tracks]) });
+      else {
+        const names = new Set(clips.map(clip => clip.name));
+        clips.push(Object.freeze({ ...source, id: `clip-${this.nextClipId++}`,
+          name: names.has(source.name) ? copyName(source.name, names) : source.name, tracks: Object.freeze(tracks) }));
+      }
+    }
+    return Object.freeze(clips);
+  }
+
+  /** False when a deleted group faded, clipped or hid the layers: only a plain placement can keep that look. */
+  private insertCopy(label: string, copy: ArtworkCopy): boolean {
+    const { scene, rig, bindings: copiedBindings, weightedBindings: copiedWeights, bones } = this.carryRig(copy);
+    const nodes = new Map<string, SceneNode>(), parents = new Map<string, GroupNode | null>(), order: string[] = [];
+    const index = (node: SceneNode, parent: GroupNode | null): void => {
+      nodes.set(node.id, node); parents.set(node.id, parent); order.push(node.id);
+      if (node.kind === 'group') for (const child of node.children) index(child, node);
+    };
+    index(scene.root, null);
+    const chosen = new Set(copy.ids), roots = order.filter(id => chosen.has(id));
+    for (const id of roots) {
+      const parent = parents.get(id)!;
+      if (this.nodeIndex.has(parent.id)) continue;
+      for (let group: GroupNode | null = parent; group; group = parents.get(group.id)!) {
+        if (group.id !== scene.root.id && !this.nodeIndex.has(group.id) && changesCompositing(group)) return false;
+      }
+    }
+    const bindings = new Map(this.bindings), weighted = new Map(rebindWeightedRest(this.rig, rig, this.weightedBindings));
+    const copiedIds = new Map<string, string>();
     const clone = (node: SceneNode): SceneNode => {
       const id = this.freshId();
-      const binding = this.bindings.get(node.id);
+      copiedIds.set(node.id, id);
+      const binding = copiedBindings.get(node.id);
       if (binding) bindings.set(id, Object.freeze({ ...binding, nodeId: id }));
-      const weightedBinding = this.weightedBindings.get(node.id);
+      const weightedBinding = copiedWeights.get(node.id);
       if (weightedBinding) weighted.set(id, Object.freeze({ ...weightedBinding, nodeId: id }));
-      return node.kind === 'group'
-        ? { ...node, id, children: node.children.map(clone) }
-        : { ...node, id };
+      return node.kind === 'group' ? { ...node, id, children: node.children.map(clone) } : { ...node, id };
     };
-    const replacements = new Map<string, readonly SceneNode[]>();
-    const selection: string[] = [];
-    for (const node of roots) {
-      const copy = clone(node);
-      replacements.set(node.id, [node, copy]);
-      selection.push(copy.id);
+    const names = new Set([...this.nodes.values()].map(node => node.name));
+    const groups = new Map<string, SceneNode[]>(), selection = new Map<string, string>();
+    for (const id of roots) {
+      const node = nodes.get(id)!, home = parents.get(id)!, restored = this.nodeIndex.has(home.id);
+      const parent = restored ? this.groupNode(home.id) : this.scene.root;
+      if (parent.id !== this.scene.root.id) this.requireEditable([parent], false);
+      else if (this.isHidden(parent.id) || this.isLocked(parent.id)) throw new Error('The artboard is hidden or locked');
+      const name = names.has(node.name) ? copyName(node.name, names) : node.name;
+      names.add(name);
+      let result = { ...clone(node), name };
+      if (!restored) {
+        const world = evaluateRigid(scene, rig, copiedBindings, 'setup').world(home.id);
+        result = { ...result, transform: multiply(inverse(parent.transform), multiply(world, node.transform)) };
+        validateTransform(result.transform);
+      }
+      let children = groups.get(parent.id);
+      if (!children) groups.set(parent.id, children = [...parent.children]);
+      // Land right above the original, else above the nearest layer that used to sit below it.
+      let at = restored ? 0 : children.length;
+      if (restored) for (let sibling = home.children.findIndex(child => child.id === id); sibling >= 0; sibling--) {
+        const original = home.children[sibling]!.id, pasted = selection.get(original);
+        const found = children.findLastIndex(child => child.id === pasted || child.id === original);
+        if (found >= 0) { at = found + 1; break; }
+      }
+      children.splice(at, 0, result);
+      selection.set(id, result.id);
     }
-    return this.replace('Duplicate artwork', replacements, selection, bindings, weighted);
+    const clips = this.carryClips(copy, copiedIds, bones);
+    // Undoing the placement that introduced a definition removes it; a paste brings it back.
+    const used = usedDefinitions(copy.scene, roots.map(id => nodes.get(id)!));
+    const clipPaths = used.clipPaths.filter(clip => !this.scene.clipPaths.some(other => other.id === clip.id));
+    const gradients = used.linearGradients.filter(gradient => !this.scene.linearGradients?.some(other => other.id === gradient.id));
+    const base = clipPaths.length || gradients.length ? { ...this.scene, clipPaths: [...this.scene.clipPaths, ...clipPaths],
+      linearGradients: [...(this.scene.linearGradients ?? []), ...gradients] } : this.scene;
+    return this.replace(label, new Map([...groups].map(([id, children]) => [id, [{ ...this.groupNode(id), children }]])),
+      copy.ids.map(id => selection.get(id)!), bindings, weighted, clips, base, rig);
   }
 
   remove(): boolean {
@@ -1040,8 +1344,15 @@ export class ArtworkDocument {
     const selection: string[] = [];
     const bindings = new Map(this.bindings);
     const evaluation = evaluateRigid(this.scene, this.rig, this.bindings, 'setup');
+    const animated = new Map<string, boolean>();
+    for (const clip of this.clips) {
+      for (const track of clip.tracks) {
+        if (track.target === 'artwork') animated.set(track.id, track.property !== 'opacity' || animated.get(track.id) === true);
+      }
+    }
     for (const node of roots) {
       if (node.kind !== 'group') throw new Error('Ungroup requires selected groups');
+      if (animated.has(node.id)) throw new Error(`Cannot ungroup “${node.name}” without losing its animation. Remove its keys first.`);
       if (node.opacity !== 1 || node.clipPath !== null) {
         throw new Error('Cannot ungroup artwork with group opacity or a clip without changing compositing');
       }
@@ -1061,7 +1372,12 @@ export class ArtworkDocument {
         }
         validateTransform(transform);
         selection.push(child.id);
-        return sameTransform(transform, child.transform) ? child : { ...child, transform };
+        if (sameTransform(transform, child.transform)) return child;
+        // Only promoted children change local frames. Deeper descendants keep their parents.
+        if (animated.get(child.id)) {
+          throw new Error(`Cannot ungroup “${node.name}” without changing transform animation on “${child.name}”.`);
+        }
+        return { ...child, transform };
       });
       replacements.set(node.id, children);
     }
@@ -1105,6 +1421,24 @@ export class ArtworkDocument {
     }
     const labels = { forward: 'Bring forward', backward: 'Send backward', front: 'Bring to front', back: 'Send to back' };
     return this.replace(labels[direction], replacements);
+  }
+
+  /** Move a layer, or the whole selection containing it, next to a sibling in the stacking order. */
+  moveBeside(id: string, targetId: string, after: boolean): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    const roots = this.selected.includes(id) ? this.selectedRoots() : [this.node(id)];
+    this.requireEditable(roots, true);
+    const parentId = this.parents.get(targetId);
+    if (parentId == null || roots.some(node => this.parents.get(node.id) !== parentId)) {
+      throw new Error('Layers can be reordered only within their own group.');
+    }
+    const parent = this.groupNode(parentId), moving = new Set(roots.map(node => node.id));
+    if (moving.has(targetId)) return false;
+    const children = parent.children.filter(node => !moving.has(node.id));
+    children.splice(children.findIndex(node => node.id === targetId) + (after ? 1 : 0), 0, ...parent.children.filter(node => moving.has(node.id)));
+    if (children.every((child, position) => child === parent.children[position])) return false;
+    return this.replace('Reorder layers', new Map([[parentId, [{ ...parent, children }]]]), roots.map(node => node.id));
   }
 
   setVisible(id: string, value: boolean): boolean {
@@ -1163,7 +1497,7 @@ export class ArtworkDocument {
     return clip;
   }
 
-  private requireKeyTarget(target: 'bone' | 'artwork', id: string, property: keyof ArtworkValues): void {
+  requireKeyTarget(target: 'bone' | 'artwork', id: string, property: keyof ArtworkValues): void {
     if (target === 'bone') {
       rigLocal(this.rig, id, 'setup');
       if (property === 'opacity') throw new Error('Bones do not have animation opacity');
@@ -1185,8 +1519,20 @@ export class ArtworkDocument {
     return this.replaceClips(label, this.clips.map(candidate => candidate.id === clip.id ? clip : candidate));
   }
 
+  /** Evaluate clips, naming the layer or bone in evaluator errors instead of its internal ID. */
+  validateClips(clips: readonly AnimationClip[]): void {
+    try { compileAnimation({ artboardId: this.scene.root.id, defaults: animationDefaults(this.scene, this.rig), clips }); }
+    catch (error) {
+      const match = error instanceof Error ? /^(artwork|bone) (.+) scale([XY]) (at .+|crosses .+)$/s.exec(error.message) : null;
+      if (!match) throw error;
+      const [, target, id, axis, reason] = match;
+      const name = target === 'bone' ? this.rig.bones.find(bone => bone.id === id)?.name : this.nodes.get(id!)?.name;
+      throw new Error(`“${name ?? id}” Scale ${axis} ${reason}`, { cause: error });
+    }
+  }
+
   private replaceClips(label: string, clips: readonly AnimationClip[]): boolean {
-    compileAnimation({ artboardId: this.scene.root.id, defaults: animationDefaults(this.scene, this.rig), clips });
+    this.validateClips(clips);
     if (clips.length === this.clips.length && clips.every((clip, index) => sameClip(clip, this.clips[index]!))) return false;
     const before = this.snapshot();
     this.currentClips = Object.freeze(clips.map(clip => freezeClip(clip)));
@@ -1338,6 +1684,7 @@ export class ArtworkDocument {
     this.currentWeightedBindings = weighted;
     this.currentRig = rig;
     this.pruneClips();
+    this.currentClips = shiftWithRest(this.clips, 'bone', boneRestChanges(before.rig, rig));
     this.selectedBone = selection ? Object.freeze({ ...selection }) : null;
     if (selection) this.selected = EMPTY_SELECTION;
     this.record(label, before);
@@ -1360,18 +1707,21 @@ export class ArtworkDocument {
   private replace(
     label: string, replacements: ReadonlyMap<string, readonly SceneNode[]>,
     selection = this.selected, bindings = this.bindings, weighted = this.weightedBindings,
+    clips?: readonly AnimationClip[], base = this.scene, rig = this.rig,
   ): boolean {
     if (!replacements.size && bindings === this.bindings && weighted === this.weightedBindings) return false;
     const before = this.snapshot();
     const ancestors = this.ancestorsOf([...replacements.keys()]);
-    const scene = this.rewrite(this.scene, replacements, ancestors);
+    const scene = this.rewrite(base, replacements, ancestors);
     if (scene === this.scene && bindings === this.bindings && weighted === this.weightedBindings) return false;
-    evaluateRigid(scene, this.rig, bindings, 'setup');
+    evaluateRigid(scene, rig, bindings, 'setup');
     this.install(scene);
+    this.currentRig = rig;
     this.currentBindings = bindings;
     this.currentWeightedBindings = weighted;
     this.selected = Object.freeze([...selection]);
-    this.pruneClips();
+    if (clips) this.currentClips = clips;
+    else this.pruneClips();
     this.record(label, before);
     return true;
   }

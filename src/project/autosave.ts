@@ -7,11 +7,20 @@ export interface AutosaveRecord {
   /** Local project identity; records with an id are also kept in the recent-projects library. */
   readonly id?: string;
   readonly name?: string;
+  /** Identifies the authored content. Saves that only change the view (selection, zoom, open panels) keep it. */
+  readonly content?: string;
 }
 export interface RecentProject {
   readonly id: string;
   readonly name: string;
   readonly savedAt: number;
+  readonly content?: string;
+}
+/** Another tab saved different content for this project, or deleted it. Retrying cannot help; the user must choose. */
+export class ProjectConflict extends Error {
+  constructor() {
+    super('This project was changed or deleted in another tab, so autosave has stopped here. Keep your version as a separate project, or reload to open the other one.');
+  }
 }
 export interface AutosaveStorage {
   read(): Promise<AutosaveRecord | null>;
@@ -27,6 +36,7 @@ export type AutosaveStatus = {
   state: 'idle' | 'pending' | 'saving' | 'saved' | 'error';
   savedAt?: number;
   message?: string;
+  conflict?: boolean;
 };
 
 const DATABASE = 'riglf-local-project';
@@ -50,10 +60,11 @@ function checkpoint(value: unknown): AutosaveRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw failure('Local checkpoint envelope is corrupt; the stored data was left intact.');
   }
-  const { source, savedAt, id, name } = value as Partial<AutosaveRecord>;
+  const { source, savedAt, id, name, content } = value as Partial<AutosaveRecord>;
   if (typeof source !== 'string' || typeof savedAt !== 'number' || !Number.isFinite(savedAt)
     || (id !== undefined && (typeof id !== 'string' || !id || id.length > MAX_ID_LENGTH))
-    || (name !== undefined && (typeof name !== 'string' || name.length > MAX_NAME_LENGTH))) {
+    || (name !== undefined && (typeof name !== 'string' || name.length > MAX_NAME_LENGTH))
+    || (content !== undefined && (typeof content !== 'string' || content.length > MAX_ID_LENGTH))) {
     throw failure('Local checkpoint envelope is corrupt; the stored data was left intact.');
   }
   if (source.length > MAX_PROJECT_CHARACTERS) {
@@ -71,7 +82,7 @@ function checkpoint(value: unknown): AutosaveRecord {
       throw failure(`Local checkpoint exceeds the ${MAX_PROJECT_BYTES}-byte project limit; the stored data was left intact.`);
     }
   }
-  return { source, savedAt, ...(id === undefined ? {} : { id }), ...(name === undefined ? {} : { name }) };
+  return { source, savedAt, ...(id === undefined ? {} : { id }), ...(name === undefined ? {} : { name }), ...(content === undefined ? {} : { content }) };
 }
 function recentList(value: unknown): RecentProject[] {
   if (!Array.isArray(value)) return [];
@@ -79,7 +90,7 @@ function recentList(value: unknown): RecentProject[] {
     && typeof entry.id === 'string' && entry.id.length > 0 && entry.id.length <= MAX_ID_LENGTH
     && typeof entry.name === 'string' && entry.name.length <= MAX_NAME_LENGTH
     && typeof entry.savedAt === 'number' && Number.isFinite(entry.savedAt))
-    .slice(0, MAX_RECENT_PROJECTS).map(({ id, name, savedAt }) => ({ id, name, savedAt }));
+    .slice(0, MAX_RECENT_PROJECTS).map(({ id, name, savedAt, content }) => ({ id, name, savedAt, ...(typeof content === 'string' ? { content } : {}) }));
 }
 
 /** A successful write means browser transaction completion, not guaranteed durable disk storage. */
@@ -90,6 +101,15 @@ export function createAutosaveStorage(factory?: IDBFactory): AutosaveStorage {
   let unavailable: Error | null = null;
   let closed = false;
   const active = new Map<IDBTransaction, (error: Error) => void>();
+  // The recent index and project are written together. Compare its revision inside
+  // that same transaction so a stale tab cannot overwrite a newer copy.
+  const revisions = new Map<string, { readonly savedAt: number; readonly content: string | undefined }>();
+  const remember = (value: unknown): AutosaveRecord | null => {
+    if (value === undefined) return null;
+    const record = checkpoint(value);
+    if (record.id) revisions.set(record.id, { savedAt: record.savedAt, content: record.content });
+    return record;
+  };
 
   const invalidate = (error: Error): void => {
     unavailable = error;
@@ -182,13 +202,13 @@ export function createAutosaveStorage(factory?: IDBFactory): AutosaveStorage {
         request.onerror = () => fail(failure('Local checkpoint request failed; the previous checkpoint was retained', request?.error));
         request.onsuccess = () => {
           try { value = result(request!.result, transaction); }
-          catch (error) { fail(failure('Could not read the local checkpoint', error)); }
+          catch (error) { fail(error instanceof ProjectConflict ? error : failure('Could not read the local checkpoint', error)); }
         };
       } catch (error) { fail(failure('Could not access the local checkpoint store', error)); }
     });
   };
   return {
-    read: () => transact('readonly', [STORE], tx => tx.objectStore(STORE).get(KEY), value => value === undefined ? null : checkpoint(value)),
+    read: () => transact('readonly', [STORE], tx => tx.objectStore(STORE).get(KEY), remember),
     write: async record => {
       const copy = checkpoint(record);
       if (copy.id === undefined) {
@@ -196,19 +216,26 @@ export function createAutosaveStorage(factory?: IDBFactory): AutosaveStorage {
         return;
       }
       const id = copy.id;
-      // One transaction: the latest checkpoint, the library entry and the recent index change together.
-      await transact('readwrite', [STORE, PROJECTS], tx => {
-        tx.objectStore(STORE).put(copy, KEY);
-        tx.objectStore(PROJECTS).put(copy, id);
-        return tx.objectStore(STORE).get(RECENT);
-      }, (value, tx) => {
-        const next = [{ id, name: copy.name ?? '', savedAt: copy.savedAt }, ...recentList(value).filter(entry => entry.id !== id)];
+      const expected = revisions.get(id);
+      let savedAt = copy.savedAt;
+      await transact('readwrite', [STORE, PROJECTS], tx => tx.objectStore(STORE).get(RECENT), (value, tx) => {
+        const recent = recentList(value);
+        const stored = recent.find(entry => entry.id === id);
+        // A tab that merely looked around saved the same content again; overwriting that loses nothing.
+        const known = stored?.savedAt === expected?.savedAt || (stored?.content !== undefined && stored.content === expected?.content);
+        if (!known) throw new ProjectConflict();
+        if (stored) savedAt = Math.max(savedAt, stored.savedAt + 1);
+        const revision = savedAt === copy.savedAt ? copy : { ...copy, savedAt };
+        tx.objectStore(STORE).put(revision, KEY);
+        tx.objectStore(PROJECTS).put(revision, id);
+        const next = [{ id, name: copy.name ?? '', savedAt, ...(copy.content === undefined ? {} : { content: copy.content }) }, ...recent.filter(entry => entry.id !== id)];
         tx.objectStore(STORE).put(next.slice(0, MAX_RECENT_PROJECTS), RECENT);
         for (const dropped of next.slice(MAX_RECENT_PROJECTS)) tx.objectStore(PROJECTS).delete(dropped.id);
       });
+      revisions.set(id, { savedAt, content: copy.content });
     },
     list: () => transact('readonly', [STORE], tx => tx.objectStore(STORE).get(RECENT), recentList),
-    load: id => transact('readonly', [PROJECTS], tx => tx.objectStore(PROJECTS).get(id), value => value === undefined ? null : checkpoint(value)),
+    load: id => transact('readonly', [PROJECTS], tx => tx.objectStore(PROJECTS).get(id), remember),
     // One transaction: the stored project, its index entry and a matching reload checkpoint go together.
     remove: id => transact('readwrite', [STORE, PROJECTS], tx => {
       tx.objectStore(PROJECTS).delete(id);
@@ -235,7 +262,7 @@ export class LocalAutosave {
   private readonly onStatus: (status: AutosaveStatus) => void;
   private readonly delayMs: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private pending: { readonly project: ProjectFile; readonly id: string | undefined } | null = null;
+  private pending: { readonly project: ProjectFile; readonly id: string | undefined; readonly content: string | undefined } | null = null;
   private tail: Promise<void> = Promise.resolve();
   private running: Promise<void> | null = null;
   private disposed = false;
@@ -249,10 +276,13 @@ export class LocalAutosave {
     this.emit({ state: 'idle' });
   }
 
-  /** With an id, the snapshot is also stored as that recent project. */
-  schedule(project: ProjectFile, id?: string): void {
+  /** The latest changes could not be stored. */
+  get failed(): boolean { return this.error !== null; }
+
+  /** With an id, the snapshot is also stored as that recent project. `content` tells edits from view-only saves. */
+  schedule(project: ProjectFile, id?: string, content?: string): void {
     if (this.disposed) return;
-    this.pending = { project, id };
+    this.pending = { project, id, content };
     this.progress({ state: 'pending' });
     this.clearTimer();
     this.timer = setTimeout(() => {
@@ -309,9 +339,10 @@ export class LocalAutosave {
 
   reportError(error: unknown): void {
     if (this.disposed) return;
-    this.error = message(error);
+    const conflict = error instanceof ProjectConflict;
+    this.error = conflict ? error.message : message(error);
     this.errorRevision++;
-    this.emit({ state: 'error', message: this.error });
+    this.emit({ state: 'error', message: this.error, ...(conflict ? { conflict } : {}) });
   }
 
   dispose(): void {
@@ -330,7 +361,7 @@ export class LocalAutosave {
 
   private async drain(): Promise<void> {
     while (!this.disposed && this.pending) {
-      const { project, id } = this.pending;
+      const { project, id, content } = this.pending;
       this.pending = null;
       this.clearTimer();
       const revision = this.errorRevision;
@@ -339,11 +370,11 @@ export class LocalAutosave {
       try {
         const source = encodeProject(project);
         savedAt = Date.now();
-        await this.storage.write(id === undefined ? { source, savedAt } : { source, savedAt, id, name: project.name });
+        await this.storage.write(id === undefined ? { source, savedAt } : { source, savedAt, id, name: project.name, ...(content === undefined ? {} : { content }) });
       } catch (error) {
         if (!this.disposed) {
           // A newer snapshot, if present, supersedes the failed one.
-          this.pending ??= { project, id };
+          this.pending ??= { project, id, content };
           this.clearTimer();
           this.reportError(error);
         }

@@ -1,19 +1,23 @@
 import { importSvg } from '../import/svg.ts';
 import type { ImportIssue, SceneNode } from '../scene/types.ts';
 import type { SvgScene } from '../scene/types.ts';
+import { similarityScale } from '../rig/authoring.ts';
 import type { RigMode, RigSelection } from '../rig/authoring.ts';
-import { RigControls } from './rig-controls.ts';
+import { boneDeletionNote, RigControls } from './rig-controls.ts';
 import { BindingControls } from './binding-controls.ts';
 import { WeightControls } from './weight-controls.ts';
 import { MAX_WEIGHT_STROKE_POINTS } from '../rig/weight-edit.ts';
 import { MAX_RIG_GUIDE_BYTES } from '../rig/guide.ts';
 import { IDENTITY, inverse, multiply, transform } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
+import { copyName } from './names.ts';
+import type { ArtworkCopy } from './artwork-copy.ts';
 import { ArtworkDocument } from './document.ts';
 import { ArtworkStage } from './stage.ts';
 import type { EditorTool, SelectionBounds } from './stage.ts';
 import { installPanelResizers } from './panels.ts';
 import { TimelineControls } from './timeline-controls.ts';
+import { PoseControls } from './pose-controls.ts';
 import { installNumberScrubbing } from './number-scrub.ts';
 import { evaluateAnimationPreview } from '../animation/preview.ts';
 import { decodeProject, encodeProject, MAX_PROJECT_BYTES } from '../project/codec.ts';
@@ -55,6 +59,7 @@ const projectErrorDialog = element<HTMLDialogElement>('project-error');
 let fileBusy = false;
 let workspaceChanging = false;
 const artboardButton = element<HTMLButtonElement>('artboard-context');
+const projectName = element<HTMLInputElement>('document-name');
 const reportButton = element<HTMLButtonElement>('report-trigger'),reportDialog = element<HTMLDialogElement>('import-report');
 const rows = new Map<string,HTMLElement>(),expanded = new Set<string>();
 const guideNotes = new WeakMap<ArtworkDocument, string>();
@@ -65,15 +70,26 @@ let focused: string | null = null;
 let activeTool: EditorTool = 'select';
 let stageGesture = false;
 let boneGesture = false;
+let boneClips: readonly AnimationClip[] = [];
+/** Setup view preference: a fully selected character takes its skeleton along. */
+let moveSkeleton = true;
 let weightGesture = false;
 let rigVisible = true;
 let renderedScene: SvgScene | null = null;
 let lastReport: readonly ImportIssue[] = [];
 let reportFilename = '';
 type TransformField = 'x'|'y'|'rotation'|'scale-x'|'scale-y';
-let fieldGesture: {input:HTMLInputElement;field:TransformField;bounds:SelectionBounds;valid:boolean} | null = null;
-let nudge: {x:number;y:number;keys:Set<string>} | null = null;
+let fieldGesture: {input:HTMLInputElement;field:TransformField;bounds:SelectionBounds;valid:boolean;delta:Affine} | null = null;
+/** `animate` nudges go through the timeline, which keys them or keeps an unkeyed preview. */
+let nudge: {x:number;y:number;keys:Set<string>;animate:boolean;bone:RigSelection|null} | null = null;
+/** The last copy. Its token travels on the system clipboard, so a newer copy from elsewhere wins. */
+let clipboard: {token:string;layers:ArtworkCopy|null} | null = null;
 let autosaveIdentity: readonly unknown[] | null = null;
+/** Authored content only: a second tab that just looks around must not count as an edit. */
+let contentIdentity: readonly unknown[] = [];
+let contentToken: string = crypto.randomUUID();
+/** Content known to exist outside this page: autosaved, downloaded, or opened from storage or a file. */
+let safeToken: string | null = null;
 let restoringAutosave = false;
 let recoveryObsolete = false;
 let autosaveStopping = false;
@@ -86,13 +102,13 @@ const stage = new ArtworkStage(element('stage-host'),{
     element<HTMLOutputElement>('zoom-value').value = format(camera.zoom*100)+'%';
     queueMicrotask(scheduleCompletedAutosave);
   },
-  onTransform:(phase,delta) => {
-    if (!model) return false;
-    if (model.animating) return timeline.artworkGesture(phase,delta);
+  onTransform:(phase,delta,turn) => {
+    if (!model || weightControls.posedPreview) return false;
+    if (model.animating) return timeline.artworkGesture(phase,delta,turn);
     try {
       if (phase === 'start') {
         finishField(); finishNudge();
-        model.beginGesture(activeTool === 'rotate' ? 'Rotate artwork' : activeTool === 'scale' ? 'Scale artwork' : 'Move artwork');
+        model.beginGesture(activeTool === 'rotate' ? 'Rotate artwork' : activeTool === 'scale' ? 'Scale artwork' : 'Move artwork',moveSkeleton);
         stageGesture = true; return true;
       }
       if (!stageGesture) return false;
@@ -100,7 +116,7 @@ const stage = new ArtworkStage(element('stage-host'),{
       if (phase === 'cancel') model.cancelGesture();
       else { model.previewTransform(delta); model.commitGesture(); }
       stageGesture = false; refreshDocument();
-      status.textContent = phase === 'cancel' ? 'Transform cancelled.' : 'Artwork transformed.';
+      status.textContent = phase === 'cancel' ? 'Transform cancelled.' : 'Artwork transformed.'+skeletonNote(delta);
       return true;
     } catch (error) {
       if (stageGesture) { model.cancelGesture(); stageGesture = false; refreshDocument(); }
@@ -109,21 +125,23 @@ const stage = new ArtworkStage(element('stage-host'),{
   },
   onSelectBone:selection => selectBone(selection),
   onCreateBone:(parentId,start,end) => runCommand('Bone created.',doc => doc.createBone(parentId,start,end)),
-  onBoneTransform:(phase,selection,edit) => {
-    if (!model || !rigVisible) return false;
-    if (model.animating) return timeline.boneGesture(phase,selection,edit);
+  onBoneTransform:(phase,selection,edit,turn) => {
+    if (!model || !rigVisible || weightControls.posedPreview) return false;
+    if (model.animating) return timeline.boneGesture(phase,selection,edit,turn);
     try {
       if (phase === 'start') {
         finishField(); finishNudge(); rigControls.finishGesture();
         model.beginBoneGesture(selection.id,model.mode === 'pose' ? 'Pose bone' : 'Edit rest bone');
-        boneGesture = true; return true;
+        boneGesture = true; boneClips = model.clips; return true;
       }
       if (!boneGesture) return false;
       if (phase === 'preview') { model.previewBone(edit); refreshScene(); return true; }
+      const clips = boneClips;
       if (phase === 'cancel') model.cancelGesture();
       else { model.previewBone(edit); model.commitGesture(); }
       boneGesture = false; refreshDocument();
-      status.textContent = phase === 'cancel' ? 'Bone gesture cancelled.' : model.mode === 'pose' ? 'Pose updated; rest skeleton unchanged.' : 'Rest skeleton updated.';
+      status.textContent = phase === 'cancel' ? 'Bone gesture cancelled.' : model.mode === 'pose' ? 'Pose updated; rest skeleton unchanged.'
+        : 'Rest skeleton updated.'+(clips !== model.clips ? ' Its animation keeps the same motion.' : '');
       return true;
     } catch (error) {
       if (boneGesture) { model.cancelGesture(); boneGesture = false; refreshDocument(); }
@@ -143,7 +161,7 @@ const stage = new ArtworkStage(element('stage-host'),{
         const context = weightControls.context();
         if (!context) { status.textContent = 'Choose a bone before painting weights.'; return false; }
         if (model.mode !== 'setup') { status.textContent = 'Switch to Setup to paint weights; Pose only previews them.'; return false; }
-        model.beginWeightGesture(context.nodeId,context.boneId,brush.operation === 'smooth' ? 'Smooth weights' : 'Paint weights');
+        model.beginWeightGesture(context.nodeId,context.boneId,brush.operation === 'smooth' ? 'Smooth weights' : 'Paint weights',weightControls.posedPreview);
         weightGesture = true; return true;
       }
       if (!weightGesture) return false;
@@ -177,9 +195,19 @@ const rigControls = new RigControls({
     if (!rigVisible && activeTool === 'bone') setTool('select');
     refreshDocument(); status.textContent = rigVisible ? 'Skeleton shown.' : 'Skeleton hidden; authored bones and pose retained.';
   },
-  onRoot:() => {
+  onRoot:keyboard => {
     if (!model || model.mode !== 'setup' || stageGesture || boneGesture || weightGesture) return;
     finishField(); finishNudge(); rigControls.finishGesture();
+    if (keyboard) {
+      // Nothing to drag with: lay the bone along the selected artwork, or across the middle of the artboard.
+      const {width,height} = model.scene,bounds = model.selection.length ? stage.selectionBounds() : null;
+      const box = bounds && Math.max(bounds.width,bounds.height) > 0 ? bounds
+        : {x:width*3/8,y:height/2,width:width/4,height:0};
+      const wide = box.width >= box.height,x = box.x+box.width/2,y = box.y+box.height/2;
+      const start = wide ? {x:box.x,y} : {x,y:box.y},end = wide ? {x:box.x+box.width,y} : {x,y:box.y+box.height};
+      runCommand('Root bone placed. Adjust its length, position and rotation in the Inspector.',doc => doc.createBone(null,start,end));
+      return;
+    }
     model.selectBone(null); rigVisible = true; setTool('bone'); refreshDocument();
     status.textContent = 'Draw a new root bone by dragging on the artboard.';
   },
@@ -200,20 +228,30 @@ const weightControls = new WeightControls({
   getDocument:() => model,
   isActive:() => activeTool === 'weights',
   onActivate:() => setTool('weights'),
+  onPosePreview:enabled => {
+    if (!model || model.animating || weightGesture || boneGesture || stageGesture) return;
+    if (enabled && model.mode === 'pose') void setMode('setup');
+    if (activeTool !== 'weights') setTool('weights');
+    weightControls.setPosedPreview(enabled);
+    refreshDocument();
+  },
   onSelectBone:selection => selectBone(selection),
-  onCommand:(label,command) => { runCommand(label,command); },
+  onCommand:(label,command) => { runCommand(label,command,true); },
   onViewChange:render => { refreshScene(); if (render) renderInspector(); },
   onError:error => showError(error),
 });
 const timeline = new TimelineControls({
+  onClipSwitch:doc => exportControls.resetTarget(doc),
   getDocument:() => model,
+  showPivot:center => stage.setRotationPivot(center),
+  selectionCenter:() => stage.rotationPivot(true),
   onAnimate:() => {
     if (!model || !prepareTimeline()) return;
     try {
-      model.setAnimating(true);
-      setTool('select');
+      enterAnimate(model);
       refreshDocument();
-      status.textContent = 'Animate · Select a bone or artwork, set a key value, and insert explicitly.';
+      status.textContent = poseControls.hasWaitingPose(model) ? 'Animate shows the clip. To use your pose from the Pose tab here, choose Use pose from Pose tab in the Inspector.'
+        : 'Animate · Choose a bone or artwork. Drag on the stage or insert a key on the timeline.';
     } catch (error) { showError(error); }
   },
   onCommand:(label,command) => { runCommand(label,command); },
@@ -227,28 +265,55 @@ const timeline = new TimelineControls({
   prepare:() => prepareTimeline(),
   onSelectTarget:target => { if (target.target === 'bone') selectBone({id:target.id,part:'bone'}); else selectNode(target.id); },
 });
+function enterAnimate(doc: ArtworkDocument): void {
+  doc.setAnimating(true);
+  setTool('select');
+}
+const poseControls = new PoseControls({getDocument:() => model,timeline,onCommand:runCommand,enterAnimate,refresh:refreshDocument,status,signal});
 const localAutosave = new LocalAutosave(createAutosaveStorage(),renderAutosaveStatus);
 
 function renderAutosaveStatus(value: AutosaveStatus): void {
   const output = element<HTMLOutputElement>('autosave-status');
   output.dataset.state = value.state;
-  output.value = value.state === 'error' ? 'Autosave failed · Save project'
+  output.value = value.state === 'error' ? value.conflict ? 'Changed in another tab' : 'Autosave failed · Save project'
     : value.state === 'pending' ? 'Autosave pending…'
       : value.state === 'saving' ? 'Autosaving…'
         : value.state === 'saved' ? 'Autosaved locally' : 'No local autosave yet';
   if (value.state === 'error') {
-    const warning = element('autosave-error');
-    warning.textContent = 'Local autosave/recovery failed: '+(value.message ?? 'Browser storage is unavailable. Use Save project to download your work.');
-    warning.hidden = false;
-  } else if (value.state === 'saved') element('autosave-error').hidden = true;
+    element('autosave-error-text').textContent = value.conflict ? value.message!
+      : 'Local autosave/recovery failed: '+(value.message ?? 'Browser storage is unavailable. Use Save project to download your work.');
+    element('autosave-keep').hidden = !value.conflict;
+    element('autosave-error').hidden = false;
+  } else if (value.state === 'saved') { element('autosave-error').hidden = true; safeToken = contentToken; }
 }
+function updateContent(): void {
+  const identity = [workspace.name,...workspace.artboards.flatMap(board => {
+    const doc = board.document;
+    return [board.id,board.name,doc,doc.scene,doc.rig,doc.bindings,doc.weightedBindings,doc.clips];
+  })];
+  if (contentIdentity.length === identity.length && contentIdentity.every((value,index) => value === identity[index])) return;
+  contentIdentity = identity; contentToken = crypto.randomUUID();
+}
+element('autosave-keep').addEventListener('click',() => {
+  if (!model || !prepareProjectAction()) return;
+  try { workspace.renameProject(copyName(workspace.name,new Set([workspace.name]))); }
+  catch (error) { showError(error); return; }
+  projectId = crypto.randomUUID(); autosaveIdentity = null;
+  activateArtboard(); scheduleCompletedAutosave();
+  status.textContent = 'Your version continues as “'+workspace.name+'”. The other tab keeps the original.';
+},{signal});
+window.addEventListener('beforeunload',event => {
+  if (!model || !localAutosave.failed) return;
+  updateContent();
+  if (contentToken !== safeToken) { event.preventDefault(); event.returnValue = true; }
+},{signal});
 
 function authoredIdentity(): readonly unknown[] {
   return [workspace.name,workspace.active?.id,...workspace.artboards.flatMap(board => {
     const doc = board.document,editor = doc === model ? captureEditor() : workspace.editor(board);
     return [board.id,board.name,doc,doc.scene,doc.rig,doc.bindings,doc.weightedBindings,doc.clips,
       doc.selection,doc.rigSelection,doc.mode,doc.animating,editor.rigVisible,editor.meshVisible,editor.expanded.join(','),
-      editor.camera.x,editor.camera.y,editor.camera.zoom,editor.timeline.clipId,editor.timeline.seconds,
+      editor.camera.x,editor.camera.y,editor.camera.zoom,editor.camera.fitted,editor.timeline.clipId,editor.timeline.seconds,
       editor.timeline.fps,editor.timeline.speed,editor.timeline.loop];
   })];
 }
@@ -262,7 +327,8 @@ function scheduleCompletedAutosave(): void {
     // Capture now, never from a later timer that might observe an uncommitted gesture.
     const project = captureProject();
     autosaveIdentity = identity;
-    localAutosave.schedule(project,projectId);
+    updateContent();
+    localAutosave.schedule(project,projectId,contentToken);
   } catch (error) { localAutosave.reportError(error); }
 }
 
@@ -275,7 +341,7 @@ async function recoverLocalProject(): Promise<void> {
     restoringAutosave = true;
     try {
       if (checkpoint.id) projectId = checkpoint.id;
-      publishWorkspace(next);
+      publishWorkspace(next,checkpoint.content);
       autosaveIdentity = authoredIdentity();
     } finally { restoringAutosave = false; }
     element<HTMLOutputElement>('autosave-status').value = 'Recovered local autosave';
@@ -316,14 +382,24 @@ function refreshScene(): void {
     stage.setAnimationPreview(frame);
   } else {
     stage.setAnimationPreview(null);
-    stage.setRig(model.rig,model.rigSelection,model.mode,rigVisible,model.bindings,weightControls.candidateBindings() ?? model.weightedBindings);
+    stage.setRig(model.rig,model.rigSelection,weightControls.posedPreview ? 'pose' : model.mode,rigVisible,model.bindings,weightControls.candidateBindings() ?? model.weightedBindings);
     stage.setWeightEditing(activeTool === 'weights' || weightControls.candidateBindings() !== null ? weightControls.context() : null);
   }
   stage.setWeightEnvelopes(model.animating ? [] : weightControls.envelopes());
-  const warnings = stage.deformationWarnings;
-  element('deformation-warning').textContent = warnings.join(' ');
-  element('deformation-warning').hidden = warnings.length === 0;
+  renderDeformationWarnings();
   element<HTMLButtonElement>('toggle-mesh').disabled = model.weightedBindings.size === 0;
+}
+let shownWarnings = '';
+function renderDeformationWarnings(): void {
+  const warnings = stage.deformationWarnings,panel = element('deformation-warning'),key = JSON.stringify(warnings.map(({nodeId,message}) => [nodeId,model!.nodes.get(nodeId)?.name,message]));
+  panel.hidden = warnings.length === 0;
+  if (key === shownWarnings) return;
+  shownWarnings = key;
+  panel.replaceChildren(...warnings.slice(0,3).map(({nodeId,message}) => {
+    const row = make('div'),layer = make('button','',model!.nodes.get(nodeId)?.name ?? nodeId);
+    layer.type = 'button'; layer.title = 'Select this layer'; layer.addEventListener('click',() => selectNode(nodeId));
+    row.append(layer,': '+message); return row;
+  }),...(warnings.length > 3 ? [make('div','','and '+(warnings.length-3)+' more layers')] : []));
 }
 function refreshDocument(): void {
   if (!model) return;
@@ -344,9 +420,20 @@ function refreshDocument(): void {
 function updateActions(): void {
   if (!stageGesture && !boneGesture && !weightGesture && !fieldGesture && !nudge) workspace.observe();
   saveProjectButton.disabled = !model || fileBusy; exportButton.disabled = !model || fileBusy;
-  guideButton.disabled = !model || fileBusy || model.mode !== 'setup' || model.animating || model.hasActiveGesture
+  guideButton.disabled = !model || fileBusy || weightControls.posedPreview || model.mode !== 'setup' || model.animating || model.hasActiveGesture
     || stageGesture || boneGesture || weightGesture;
-  const editable = model?.canEditSelection() ?? false;
+  if (model) {
+    element('rig-next-step').textContent = model.animating
+      ? 'Drag a bone or layer to animate it. Play to preview the clip.'
+      : weightControls.posedPreview ? 'Paint the bent mesh. Show rest position to edit bones or artwork.'
+      : model.mode === 'pose' ? 'Drag a bone or its tip to bend it. Hold Shift on the tip to stretch. Record pose to keep it in a clip.'
+      : !model.scene.root.children.length ? 'Import an SVG to fill this artboard.'
+      : !model.rig.bones.length ? 'Press B and drag across the artwork to draw a bone. Drag again to extend the chain.'
+      : !model.bindings.size && !model.weightedBindings.size ? 'Select artwork and bind it in the Inspector. Use rigid for pieces or weights for bends.'
+      : 'Switch to Pose to test your rig, or Animate to record motion.';
+    importButton.title = model.scene.root.children.length ? 'Import on a new artboard. Use Place SVG to add to this one.' : 'Fill this artboard and adopt the SVG size';
+  }
+  const editable = !weightControls.posedPreview && !!model?.canEditSelection();
   element<HTMLButtonElement>('tool-weights').disabled = !model?.weightedBindings.size || model.animating;
   const targets = topSelection();
   for (const id of ['duplicate','delete','bring-forward','send-backward']) element<HTMLButtonElement>(id).disabled = !editable;
@@ -361,7 +448,8 @@ function updateActions(): void {
   element('history-status').textContent = workspace.canUndo ? 'Last edit: '+workspace.undoLabel : 'No document edits';
   scheduleCompletedAutosave();
 }
-function runCommand(label: string,command: (document: ArtworkDocument) => boolean): boolean {
+function runCommand(label: string,command: (document: ArtworkDocument) => boolean,weightCommand = false): boolean {
+  if (!weightCommand && weightControls.posedPreview) { status.textContent = 'Return to the rest view before editing artwork or bones.'; return false; }
   if (!model || stageGesture || boneGesture || weightGesture) return false;
   timeline.pause();
   finishField(); finishNudge(); rigControls.finishGesture();
@@ -409,7 +497,9 @@ function selectBone(selection: RigSelection | null): void {
       : 'Bone selection cleared. Draw a root or select artwork.';
   } catch (error) { showError(error); }
 }
-function setMode(mode: RigMode): void {
+async function setMode(mode: RigMode): Promise<void> {
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
+  weightControls.stopPosedPreview();
   if (weightGesture) setTool('select');
   if (!model || stageGesture || boneGesture) return;
   timeline.pause();
@@ -470,6 +560,7 @@ function renderTree(): void {
       badge.title = 'Automatic weighted deformation'; row.append(badge);
     }
     if (node.id !== model!.scene.root.id) {
+      row.draggable = model!.mode === 'setup';
       const visible = layerAction((node.visible ? 'Hide ' : 'Show ')+node.name,'visibility',node.visible);
       visible.addEventListener('click',event => {
         event.stopPropagation(); runCommand(node.visible ? 'Layer hidden.' : 'Layer shown.',doc => doc.setVisible(node.id,!node.visible));
@@ -498,6 +589,43 @@ hierarchy.addEventListener('click',event => {
   const row = (event.target as Element).closest<HTMLElement>('[role="treeitem"]');
   if (row?.dataset.nodeId) selectNode(row.dataset.nodeId,event.shiftKey || event.ctrlKey || event.metaKey ? 'toggle' : 'replace',true);
 },{signal});
+// Drag a layer row to restack it among its siblings; rows inside other groups resolve to their nearest sibling group.
+let draggedLayer: string | null = null;
+const clearDrop = () => { for (const row of rows.values()) delete row.dataset.drop; };
+function dropTarget(event: DragEvent): {id:string;after:boolean} | null {
+  if (!model || draggedLayer === null || !model.nodes.has(draggedLayer)) return null;
+  const home = model.parentId(draggedLayer);
+  let id: string|null|undefined = (event.target as Element).closest<HTMLElement>('[role="treeitem"]')?.dataset.nodeId;
+  // Empty space below the list means last, for layers directly on the artboard.
+  if (!id && home === model.scene.root.id) id = model.scene.root.children.at(-1)!.id;
+  while (id && model.parentId(id) !== home) id = model.parentId(id);
+  const box = id ? rows.get(id)?.getBoundingClientRect() : undefined;
+  return id && box ? {id,after:event.clientY > box.top+box.height/2} : null;
+}
+hierarchy.addEventListener('dragstart',event => {
+  const id = (event.target as Element).closest<HTMLElement>('[role="treeitem"]')?.dataset.nodeId;
+  if (!id || !model || !event.dataTransfer) return;
+  draggedLayer = id;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain',model.nodes.get(id)!.name);
+},{signal});
+hierarchy.addEventListener('dragover',event => {
+  if (draggedLayer === null) return;
+  event.preventDefault(); clearDrop();
+  // Always accept: browsers send no drop event for a refused one, and the drop explains why nothing moved.
+  const target = dropTarget(event);
+  event.dataTransfer!.dropEffect = 'move';
+  if (target && target.id !== draggedLayer) rows.get(target.id)!.dataset.drop = target.after ? 'after' : 'before';
+},{signal});
+hierarchy.addEventListener('dragleave',event => { if (!hierarchy.contains(event.relatedTarget as Node|null)) clearDrop(); },{signal});
+hierarchy.addEventListener('drop',event => {
+  const id = draggedLayer,target = dropTarget(event);
+  if (id === null) return;
+  event.preventDefault(); clearDrop();
+  if (!target) status.textContent = 'Layers can be reordered only within their own group.';
+  else if (target.id !== id) runCommand('Layers reordered.',doc => doc.moveBeside(id,target.id,target.after));
+},{signal});
+hierarchy.addEventListener('dragend',() => { draggedLayer = null; clearDrop(); },{signal});
 hierarchy.addEventListener('keydown',event => {
   if (!model || (event.target as Element).closest('button,input')) return;
   const id = (event.target as Element).closest<HTMLElement>('[role="treeitem"]')?.dataset.nodeId;
@@ -546,19 +674,25 @@ function around(bounds: SelectionBounds,delta: Affine): Affine {
   const x = bounds.x+bounds.width/2,y = bounds.y+bounds.height/2;
   return multiply(multiply(transform(x,y),delta),transform(-x,-y));
 }
+/** What happened to the skeleton during an artwork transform, when it matters. */
+function skeletonNote(delta: Affine): string {
+  if (!model || !moveSkeleton || delta.every((value,index) => value === IDENTITY[index]) || !model.followingSkeletons().length) return '';
+  return similarityScale(delta) === null ? ' The skeleton stayed, because bones cannot be stretched, so its animation may no longer fit.' : ' Its skeleton moved with it.';
+}
 function beginField(input: HTMLInputElement,field: TransformField): void {
   if (!model || !model.canEditSelection() || stageGesture) return;
   finishField(); finishNudge();
   const bounds = stage.selectionBounds(); if (!bounds) return;
   try {
-    model.beginGesture(field === 'rotation' ? 'Rotate artwork' : field.startsWith('scale') ? 'Scale artwork' : 'Move artwork');
-    fieldGesture = {input,field,bounds,valid:true};
+    model.beginGesture(field === 'rotation' ? 'Rotate artwork' : field.startsWith('scale') ? 'Scale artwork' : 'Move artwork',moveSkeleton);
+    fieldGesture = {input,field,bounds,valid:true,delta:IDENTITY};
   } catch (error) { showError(error); }
 }
 function previewField(): void {
   if (!fieldGesture || !model) return;
   const {input,field,bounds} = fieldGesture,value = input.valueAsNumber;
-  fieldGesture.valid = input.value.trim() !== '' && Number.isFinite(value) && (!field.startsWith('scale') || value > 0);
+  // Negative percentages mirror; only zero would collapse the artwork.
+  fieldGesture.valid = input.value.trim() !== '' && Number.isFinite(value) && (!field.startsWith('scale') || value !== 0);
   input.setAttribute('aria-invalid',String(!fieldGesture.valid)); if (!fieldGesture.valid) return;
   let delta = IDENTITY;
   // A retyped displayed (rounded) coordinate is an exact no-op, not a sub-unit move that clears redo.
@@ -566,6 +700,7 @@ function previewField(): void {
   else if (field === 'y') delta = value === Number(bounds.y.toFixed(5)) ? IDENTITY : transform(0,value-bounds.y);
   else if (field === 'rotation') delta = around(bounds,transform(0,0,(value%360)*Math.PI/180));
   else delta = around(bounds,transform(0,0,0,field === 'scale-x' ? value/100 : 1,field === 'scale-y' ? value/100 : 1));
+  fieldGesture.delta = delta;
   try { model.previewTransform(delta); refreshScene(); }
   catch (error) { model.cancelGesture(); fieldGesture = null; refreshDocument(); showError(error); }
 }
@@ -573,9 +708,11 @@ function finishField(cancel = false): void {
   if (!fieldGesture || !model) return;
   const current = fieldGesture; fieldGesture = null;
   try {
+    const followed = current.valid && !cancel ? skeletonNote(current.delta) : '';
     if (cancel || !current.valid) model.cancelGesture(); else model.commitGesture();
     refreshScene(); updateActions(); syncInspectorTransforms();
-    status.textContent = cancel ? 'Transform cancelled.' : current.valid ? 'Transform applied.' : 'Invalid transform cancelled.';
+    status.textContent = cancel ? 'Transform cancelled.' : current.valid ? 'Transform applied.'+followed
+      : current.field.startsWith('scale') ? 'Scale must be a number other than 0%. Use −100 to flip. Previous size kept.' : 'Enter a number. Previous value kept.';
   } catch (error) { model.cancelGesture(); refreshDocument(); showError(error); }
 }
 function syncInspectorTransforms(): void {
@@ -610,17 +747,28 @@ function transformInput(field: TransformField,label: string,value: number|undefi
   });
   wrapper.append(input); return wrapper;
 }
+let inspectorContext = '';
 function renderInspector(): void {
+  poseControls.render();
+  const context = JSON.stringify([activeBoardId,activeTool,model?.mode,model?.animating,model?.selection,model?.rigSelection?.id]);
+  if (context !== inspectorContext) { inspector.scrollTop = 0; inspectorContext = context; }
   if (model?.animating) {
     const bone = model.rig.bones.find(candidate => candidate.id === model!.rigSelection?.id);
     const node = model.selection.length === 1 ? model.nodes.get(model.selection[0]!) : null;
     const panel = section('Animation target'),name = make('h3','',bone?.name ?? node?.name ?? 'Nothing selected');
     name.id = 'selection-name';
-    panel.append(name,make('p','selection-note','Move, rotate, or scale artwork and pose bones on the stage. Use Set key to record staged changes, or enable Auto-key. Timeline fields also edit keys. Setup/rest and manual Pose remain unchanged.'));
+    panel.append(name);
+    if (!bone && model.selection.length > 1) {
+      name.textContent = model.selection.length+' layers selected';
+      panel.append(make('p','selection-note','Keys and typed values apply to every selected layer.'));
+    }
+    panel.append(make('p','selection-note','Auto-key records what you change. A first change after frame 0 also records the start position. A single key holds its value. With Auto-key off, use Key transform to keep a preview.'));
+    if (node || bone) panel.append(make('p','selection-note','Local X and Y are translations relative to the parent, not artboard positions. Moving this in Setup moves its keys along.'));
     inspector.replaceChildren(panel);
     return;
   }
   const correction = weightControls.inspector();
+  if (correction && weightControls.posedPreview) { inspector.replaceChildren(correction); return; }
   const boneInspector = rigControls.inspector();
   if (boneInspector) {
     inspector.replaceChildren(...(correction && activeTool === 'weights' ? [correction,boneInspector] : [boneInspector,...(correction ? [correction] : [])]));
@@ -660,8 +808,12 @@ function renderInspector(): void {
     };
     rename.addEventListener('change',commit);
     rename.addEventListener('keydown',event => {
-      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commit(); document.getElementById('stage')?.focus(); }
-      else if (event.key === 'Escape') { event.stopPropagation(); rename.value = model!.nodes.get(node.id)!.name; rename.blur(); }
+      if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === 'Enter') commit(); else rename.value = model!.nodes.get(node.id)!.name;
+      // Back to the layer's row: on the stage the next arrow key would move the artwork.
+      const row = rows.get(node.id); row?.focus({preventScroll:true});
+      if (document.activeElement !== row) element('stage').focus();
     });
     label.append(rename); identity.append(label);
   }
@@ -673,16 +825,24 @@ function renderInspector(): void {
   if (artboard) placement.append(properties([['Width',format(model.scene.width)],['Height',format(model.scene.height)],['Scaling',model.scene.preserveAspectRatio]]));
   else {
     const grid = make('div','edit-grid'),disabled = !editable || bounds === null;
-    grid.append(transformInput('x','X position',bounds?.x,disabled),transformInput('y','Y position',bounds?.y,disabled),
+    grid.append(transformInput('x','Artboard X',bounds?.x,disabled),transformInput('y','Artboard Y',bounds?.y,disabled),
       transformInput('rotation','Rotate by degrees',0,disabled),transformInput('scale-x','Scale X percent',100,disabled),
       transformInput('scale-y','Scale Y percent',100,disabled));
     placement.append(grid,make('p','selection-note',bounds
       ? 'Rotation and scale use the selection center. Enter / blur applies; Escape cancels.'
       : 'Show this artwork to obtain stage bounds. Hidden artwork is not editable.'));
+    if (editable && model.followingSkeletons().length) {
+      const follow = make('label','selection-note'),toggle = make('input');
+      toggle.type = 'checkbox'; toggle.id = 'move-skeleton'; toggle.checked = moveSkeleton;
+      toggle.addEventListener('change',() => { moveSkeleton = toggle.checked; });
+      follow.title = 'Turn off to adjust the artwork against its bones';
+      follow.append(toggle,' Move its skeleton too'); placement.append(follow);
+    }
   }
   const binding = bindingControls.inspector();
-  if (!single) { inspector.replaceChildren(identity,...(correction ? [correction] : []),...(binding ? [binding] : []),placement); return; }
-  const matrix = section('Authored local matrix'),grid = make('div','matrix-grid');
+  const controls = [...(binding ? [binding] : []),...(correction && model.rig.bones.length ? [correction] : [])];
+  if (!single) { inspector.replaceChildren(identity,placement,...controls); return; }
+  const matrix = section('Local matrix'),grid = make('div','matrix-grid');
   for (const [index,label] of ['a','b','c','d','x','y'].entries()) {
     const field = make('div','matrix-value'); field.append(make('span','',label),make('span','',format(node.transform[index]!))); grid.append(field);
   }
@@ -695,11 +855,25 @@ function renderInspector(): void {
   ]));
   const source = section('Source details'); source.append(properties([['Source ID',node.sourceId || 'None'],['Scene ID',node.id],
     [node.kind === 'path' ? 'Commands' : 'Children',String(node.kind === 'path' ? node.commands.length : node.children.length)]]));
-  inspector.replaceChildren(identity,...(correction ? [correction] : []),...(binding ? [binding] : []),placement,matrix,appearance,source);
+  const advanced = make('details');
+  advanced.append(make('summary','','Advanced transform and source'),matrix,source);
+  inspector.replaceChildren(identity,placement,...controls,appearance,advanced);
+}
+function nudgeTimeline(phase: 'start'|'preview'|'commit'|'cancel',bone: RigSelection|null,delta: Affine): boolean {
+  return bone ? timeline.boneGesture(phase,bone,{kind:'delta',delta}) : timeline.artworkGesture(phase,delta);
 }
 function finishNudge(cancel = false): void {
-  if (!nudge || !model) return; nudge = null;
+  if (!nudge || !model) return;
+  const {animate,bone,x,y} = nudge; nudge = null;
+  if (animate) {
+    // The timeline refreshes the document and reports its own errors.
+    if (nudgeTimeline(cancel ? 'cancel' : 'commit',bone,transform(x,y)) && !cancel) {
+      status.textContent = (bone ? 'Bone' : 'Artwork')+(timeline.previewClip ? ' nudged in the preview. Key transform to keep it.' : ' nudged and keyed.');
+    }
+    return;
+  }
   if (cancel) model.cancelGesture(); else model.commitGesture(); refreshDocument();
+  if (!cancel) status.textContent = bone ? 'Bone nudged.' : 'Artwork nudged.';
 }
 function setTool(value: EditorTool): void {
   if (weightGesture) stage.setTool(value);
@@ -709,6 +883,13 @@ function setTool(value: EditorTool): void {
   if (value === 'weights' && !model?.weightedBindings.size) { status.textContent = 'Bind artwork with weights before correcting it.'; return; }
   finishField(); finishNudge(); rigControls.finishGesture();
   if (value === 'bone') rigVisible = true;
+  showTool(value);
+  rigControls.render();
+  if (value === 'weights') weightControls.activate();
+  refreshScene(); renderInspector(); updateActions(); renderArtboards();
+}
+function showTool(value: EditorTool): void {
+  if (value !== 'weights') weightControls.stopPosedPreview();
   activeTool = value; stage.setTool(value);
   for (const tool of ['select','pan','rotate','scale','bone','weights']) element('tool-'+tool).setAttribute('aria-pressed',String(value === tool));
   element('tool-hint').textContent = value === 'bone' ? 'Draw bones · Drag a root; a selected bone continues the chain'
@@ -716,11 +897,37 @@ function setTool(value: EditorTool): void {
     : value === 'pan' ? 'Hand · Drag to pan without editing'
     : value === 'rotate' ? 'Rotate · Drag selection or rotation handle' : value === 'scale' ? 'Scale · Drag selection or corner handle'
       : 'Select / move · Shift / Ctrl / Cmd-click adds layers';
-  if (model) stage.setRig(model.rig,model.rigSelection,model.mode,rigVisible,model.bindings,model.weightedBindings);
-  rigControls.render();
-  if (value === 'weights') weightControls.activate();
-  refreshScene(); renderInspector();
 }
+element('timeline-locate').addEventListener('click',() => {
+  timeline.pause();
+  if (!model) return;
+  const hidden = model.selection.filter(id => {
+    for (let node: string | null | undefined = id; node; node = model!.parentId(node)) if (!model!.nodes.get(node)!.visible) return true;
+    return false;
+  });
+  if (hidden.length === model.selection.length) {
+    status.textContent = '“'+model.nodes.get(hidden[0]!)!.name+'” is hidden. Show it from Layers in Setup to locate it.';
+    return;
+  }
+  status.textContent = stage.locateSelection()
+    ? 'Selection framed. Offboard artwork is ghosted until you change selection or fit the artboard (F).' : 'Selection framed. Press F to fit the artboard.';
+},{signal});
+element('timeline-channel-jump').addEventListener('click',() => {
+  element('timeline-property').closest('.timeline-side')!.scrollIntoView({block:'start'});
+  element('timeline-property').focus({preventScroll:true});
+},{signal});
+element('timeline-return').addEventListener('click',() => {
+  element('timeline-return').closest<HTMLElement>('.timeline-content')!.scrollTop = 0;
+  element('timeline-play').focus({preventScroll:true});
+},{signal});
+const collapseTimeline = element<HTMLButtonElement>('timeline-collapse');
+collapseTimeline.addEventListener('click',() => {
+  const panel = element('timeline-editor');
+  panel.hidden = !panel.hidden;
+  element('timeline-graph-toggle').hidden = panel.hidden;
+  collapseTimeline.textContent = panel.hidden ? 'Expand' : 'Collapse';
+  collapseTimeline.setAttribute('aria-expanded',String(!panel.hidden));
+},{signal});
 for (const tool of ['select','pan','rotate','scale','bone','weights'] as const) element('tool-'+tool).addEventListener('click',() => setTool(tool),{signal});
 element('zoom-fit').addEventListener('click',() => stage.fit(),{signal});
 element('toggle-mesh').addEventListener('click',() => {
@@ -733,26 +940,35 @@ element('zoom-in').addEventListener('click',() => stage.zoomBy(1.25),{signal});
 element('zoom-out').addEventListener('click',() => stage.zoomBy(0.8),{signal});
 artboardButton.addEventListener('click',() => { if (model) selectNode(model.scene.root.id); },{signal});
 for (const [id,label,command] of [
-  ['undo','Undo.',() => workspace.undo()],['redo','Redo.',() => workspace.redo()],
-  ['duplicate','Artwork duplicated.',(doc:ArtworkDocument) => doc.duplicate()],['delete','Artwork deleted.',(doc:ArtworkDocument) => doc.remove()],
   ['group','Layers grouped.',(doc:ArtworkDocument) => doc.group()],['ungroup','Layers ungrouped.',(doc:ArtworkDocument) => doc.ungroup()],
   ['bring-forward','Brought forward.',(doc:ArtworkDocument) => doc.reorder('forward')],
   ['send-backward','Sent backward.',(doc:ArtworkDocument) => doc.reorder('backward')],
-] as const) element(id).addEventListener('click',() => {
-  if (id === 'undo' || id === 'redo') historyCommand(id === 'redo');
-  else runCommand(label,command);
-},{signal});
+] as const) element(id).addEventListener('click',() => { runCommand(label,command); },{signal});
+element('undo').addEventListener('click',() => { void historyCommand(false); },{signal});
+element('redo').addEventListener('click',() => { void historyCommand(true); },{signal});
+element('duplicate').addEventListener('click',duplicateLayers,{signal});
+element('delete').addEventListener('click',() => { removeLayers('Artwork deleted.'); },{signal});
 window.addEventListener('keydown',event => {
   // Every editor <dialog> is modal: shortcuts must not edit the document behind it, and Escape must reach the dialog.
   if (event.defaultPrevented || fileBusy || document.querySelector('dialog[open]')) return;
   const target = event.target as Element;
-  if (target.closest('input,textarea,select,[contenteditable="true"]')) return;
   const key = event.key.toLowerCase(),modifier = event.ctrlKey || event.metaKey;
-  if (stageGesture || boneGesture || weightGesture) return;
+  if (modifier && !event.altKey && !event.shiftKey && key === 's') {
+    event.preventDefault();
+    if (!event.repeat && model) {
+      if (target instanceof HTMLInputElement) target.blur();
+      saveProjectButton.click();
+    }
+    return;
+  }
+  if (target.closest('input,textarea,select,[contenteditable="true"]')) return;
+  // An Animate nudge is itself a timeline gesture; held arrows and Escape must keep reaching it.
+  if ((stageGesture || boneGesture || weightGesture) && !nudge) return;
   if (modifier && !event.altKey) {
     if (key === 'z') historyCommand(event.shiftKey);
+    else if (key === 'a' && !event.shiftKey) selectAllLayers();
     else if (key === 'y') historyCommand(true);
-    else if (key === 'd') runCommand('Artwork duplicated.',doc => doc.duplicate());
+    else if (key === 'd') duplicateLayers();
     else if (key === 'g') runCommand(event.shiftKey ? 'Layers ungrouped.' : 'Layers grouped.',doc => event.shiftKey ? doc.ungroup() : doc.group());
     else if (event.code === 'BracketRight' || event.code === 'BracketLeft') runCommand('Layers reordered.',doc => doc.reorder(event.code === 'BracketRight' ? event.shiftKey ? 'front' : 'forward' : event.shiftKey ? 'back' : 'backward'));
     else return;
@@ -762,15 +978,26 @@ window.addEventListener('keydown',event => {
   // Arrows nudge only from the stage or an unfocused page, never from toolbar buttons or separators.
   if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)
     && (target === document.body || target === document.documentElement || target.closest('#stage'))) {
-    if (!model || !model.canEditSelection()) return;
+    if (!model || weightControls.posedPreview) return;
+    const bone = nudge ? nudge.bone : model.rigSelection;
+    if (!bone && (model.animating ? !model.selection.length : !model.canEditSelection())) return;
     event.preventDefault();
+    if (bone && !rigVisible) { status.textContent = 'Show the skeleton to edit bones.'; return; }
     try {
-      if (!nudge) { model.beginGesture('Nudge artwork'); nudge = {x:0,y:0,keys:new Set()}; }
+      if (!nudge) {
+        const animate = model.animating;
+        if (animate) { if (!nudgeTimeline('start',bone,transform(0,0))) return; }
+        else if (bone) { rigControls.finishGesture(); model.beginBoneGesture(bone.id,'Nudge bone'); }
+        else model.beginGesture('Nudge artwork',moveSkeleton);
+        nudge = {x:0,y:0,keys:new Set(),animate,bone};
+      }
       nudge.keys.add(event.key);
       const step = event.shiftKey ? 10 : 1;
       nudge.x += event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
       nudge.y += event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
-      model.previewTransform(transform(nudge.x,nudge.y)); refreshScene();
+      const delta = transform(nudge.x,nudge.y);
+      if (nudge.animate) { if (!nudgeTimeline('preview',nudge.bone,delta)) nudge = null; }
+      else { if (nudge.bone) model.previewBone({kind:'delta',delta}); else model.previewTransform(delta); refreshScene(); }
     } catch (error) { finishNudge(true); showError(error); }
     return;
   }
@@ -781,23 +1008,152 @@ window.addEventListener('keydown',event => {
     case 'w': setTool('weights'); break;
     case 'r': setTool('rotate'); break;
     case 's': setTool('scale'); break;
-    case 'f': if (model) stage.fit(); break;
+    case 'f': if (event.shiftKey) element('focus-canvas').click(); else if (model) stage.fit(); break;
     case 'escape': if (nudge) finishNudge(true); else { if (model?.animating) timeline.discardStagePreview(); selectNode(null); } break;
     case 'delete': case 'backspace':
       if (model?.rigSelection) {
-        if (rigVisible) runCommand('Bone subtree deleted.',doc => doc.deleteBone(doc.rigSelection!.id));
+        if (rigVisible) runCommand(boneDeletionNote(model,model.rigSelection.id),doc => doc.deleteBone(doc.rigSelection!.id));
         else status.textContent = 'Show the skeleton to edit bones.';
       }
-      else runCommand('Artwork deleted.',doc => doc.remove());
+      else removeLayers('Artwork deleted.');
       break;
     case '?': showShortcuts(); break;
     case 'f2': { const rename = document.getElementById(model?.rigSelection ? 'bone-name' : 'rename-node') as HTMLInputElement|null; rename?.focus(); rename?.select(); break; }
-    default: return;
+    default: if (!model?.animating || !timeline.stepPlayhead(event)) return;
   }
   event.preventDefault();
 },{signal});
 window.addEventListener('keyup',event => { if (nudge) { nudge.keys.delete(event.key); if (!nudge.keys.size) finishNudge(); } },{signal});
-window.addEventListener('blur',() => finishNudge(),{signal});
+window.addEventListener('blur',() => { finishNudge(); spaceTap = null; },{signal});
+// On the canvas, holding Space pans; a quick tap plays or pauses. A pointer press or a long hold is never a tap.
+let spaceTap: number | null = null;
+window.addEventListener('keydown',event => {
+  const target = event.target as Element;
+  if (event.code !== 'Space' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  // In a list the focused row is already selected, so Space is free to play; Enter still selects.
+  const row = !target.closest('button,input') && target.closest('[role="treeitem"]');
+  spaceTap = model?.animating && !fileBusy && !stageGesture && !document.querySelector('dialog[open]') &&
+    (row || target === document.body || target === document.documentElement || target.closest('#stage')) ? performance.now() : null;
+  if (row && spaceTap !== null) { event.preventDefault(); event.stopPropagation(); }
+},{signal,capture:true});
+document.addEventListener('pointerdown',() => { spaceTap = null; },{signal,capture:true});
+window.addEventListener('keyup',event => {
+  if (event.code !== 'Space' || spaceTap === null) return;
+  const quick = performance.now()-spaceTap < 400; spaceTap = null;
+  if (quick && model?.animating) timeline.playPause();
+},{signal});
+// A control clicked with the mouse gives its focus back, so Space never repeats it (a second Undo, say).
+// Keyboard users keep focus where it is, and dialogs and menus manage their own.
+let pointerInput = false;
+window.addEventListener('pointerdown',() => { pointerInput = true; },{signal,capture:true});
+window.addEventListener('keydown',() => { pointerInput = false; },{signal,capture:true});
+function releaseFocus(event: Event): void {
+  const active = document.activeElement;
+  if (!pointerInput || !(active instanceof HTMLElement) || active.closest('dialog,[popover]')) return;
+  if (!active.matches(event.type === 'change' ? 'select,input[type="range"]' : 'button,summary,input:is([type="checkbox"],[type="radio"],[type="range"])')) return;
+  const path = event.composedPath();
+  if (!path.includes(active) && !path.some(node => node instanceof HTMLLabelElement && node.control === active)) return;
+  const panel = active.closest<HTMLElement>('#timeline-panel');
+  if (panel) panel.focus({preventScroll:true}); else active.blur();
+}
+window.addEventListener('click',releaseFocus,{signal});
+window.addEventListener('change',releaseFocus,{signal});
+
+function selectAllLayers(): void {
+  if (!model || weightControls.posedPreview) return;
+  const layers = model.scene.root.children;
+  if (!layers.length) { status.textContent = 'This artboard has no layers.'; return; }
+  selectNode(null);
+  model.select(layers.map(layer => layer.id)); focused = layers.at(-1)!.id;
+  refreshDocument();
+  status.textContent = layers.length === 1 ? 'Selected '+layers[0]!.name : layers.length+' layers selected';
+}
+/** Deleting a whole character leaves its skeleton for replacement artwork; select it so another Delete clears it too. */
+function removeLayers(label: string): boolean {
+  const skeletons = model?.followingSkeletons() ?? [];
+  if (!runCommand(label,doc => doc.remove())) return false;
+  if (!skeletons.length) return true;
+  const which = skeletons.length === 1 ? ' Its skeleton is still here' : ' Its '+skeletons.length+' skeletons are still here';
+  if (rigVisible) {
+    model!.selectBone({id:skeletons[0]!,part:'bone'}); refreshDocument();
+    status.textContent = label+which+(skeletons.length === 1 ? ' and selected' : '; the first is selected')+'. Press Delete to remove it too.';
+  } else status.textContent = label+which+', hidden.';
+  return true;
+}
+function duplicateLayers(): void {
+  const bones = model?.rig.bones.length;
+  if (runCommand('Artwork duplicated.',doc => doc.duplicate()) && model!.rig.bones.length !== bones) status.textContent = 'Artwork duplicated with its own skeleton.';
+}
+const textTarget = (event: Event) => (event.target as Element).closest?.('input,textarea,select,[contenteditable="true"]')
+  || document.querySelector('dialog[open]') || fileBusy;
+function copyToClipboard(event: ClipboardEvent): void {
+  if (!model || !event.clipboardData || textTarget(event) || String(getSelection() ?? '')) return;
+  const cut = event.type === 'cut';
+  const keys = document.activeElement?.closest('#timeline-panel') ? timeline.copyKeys() : 0;
+  const layers = keys ? null : model.copySelection();
+  if (!keys && !layers) {
+    status.textContent = model.rigSelection ? 'Bones cannot be copied. Use Copy pose to reuse a pose.' : 'Select layers or keys to '+(cut ? 'cut.' : 'copy.');
+    return;
+  }
+  event.preventDefault();
+  // A refused cut (locked artwork, or outside Setup) explains itself and leaves the clipboard alone.
+  if (cut && layers && !removeLayers('Cut '+layers.name+'.')) return;
+  clipboard = {token:crypto.randomUUID(),layers};
+  const label = keys ? keys+(keys === 1 ? ' key' : ' keys') : layers!.name;
+  // Plain text survives every engine's clipboard; custom types do not.
+  event.clipboardData.setData('text/plain','Riglf: '+label+' ['+clipboard.token+']');
+  if (!cut) status.textContent = 'Copied '+label+'.';
+  // A layer cut keeps the message from removeLayers.
+  else if (keys) { timeline.cutKeys(); status.textContent = 'Cut '+label+'.'; }
+}
+document.addEventListener('copy',copyToClipboard,{signal});
+document.addEventListener('cut',copyToClipboard,{signal});
+document.addEventListener('paste',event => {
+  if (textTarget(event) || stageGesture || boneGesture || weightGesture) return;
+  const text = event.clipboardData?.getData('text/plain') ?? '';
+  // Some WebKit builds drop page-written clipboard text; an empty clipboard then still means our own last copy.
+  const token = text === '' ? clipboard?.token : /^Riglf: [\s\S]*\[([0-9a-f-]{36})\]$/.exec(text)?.[1];
+  if (!token) {
+    if (!/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/.test(text)) { status.textContent = 'Nothing to paste. Copy layers, keys or SVG markup first.'; return; }
+    event.preventDefault();
+    void importFile(new File([text],'Pasted artwork.svg',{type:'image/svg+xml'}));
+    return;
+  }
+  event.preventDefault();
+  if (!clipboard || clipboard.token !== token) { status.textContent = 'That was copied in another Riglf window. Copy it in this window to paste it.'; return; }
+  const {layers} = clipboard;
+  if (!layers) { timeline.pasteKeys(); return; }
+  let result: ReturnType<ArtworkDocument['pasteLayers']> = 'linked';
+  const bones = model?.rig.bones.length;
+  const covered = layers.document === model && layers.ids.every(id => model!.nodes.has(id));
+  if (!runCommand('Pasted '+layers.name+'.',doc => { result = doc.pasteLayers(layers); return true; })) return;
+  const pasted = 'Pasted '+layers.name+(model!.rig.bones.length !== bones ? ' with its own skeleton' : '');
+  if (result as string === 'unrigged') status.textContent = pasted+', but not every bone attachment. To bring a skeleton along, copy every layer attached to it.';
+  else status.textContent = pasted+(covered ? ' on top of the original. Drag it or use the arrow keys to move it.' : '.');
+},{signal});
+
+let dragDepth = 0;
+const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+const showDrop = (visible: boolean) => { element('stage-host').toggleAttribute('data-dropping',visible); };
+window.addEventListener('dragenter',event => {
+  if (!carriesFiles(event)) return;
+  event.preventDefault(); dragDepth++;
+  showDrop(!fileBusy && !document.querySelector('dialog[open]'));
+},{signal});
+window.addEventListener('dragover',event => { if (carriesFiles(event)) event.preventDefault(); },{signal});
+window.addEventListener('dragleave',event => { if (carriesFiles(event) && --dragDepth <= 0) { dragDepth = 0; showDrop(false); } },{signal});
+window.addEventListener('drop',async event => {
+  if (!carriesFiles(event)) return;
+  // Always claim file drops: the browser would otherwise navigate away from unsaved work.
+  event.preventDefault(); dragDepth = 0; showDrop(false);
+  if (fileBusy || document.querySelector('dialog[open]')) return;
+  const files = Array.from(event.dataTransfer!.files);
+  const project = files.find(file => /\.json$/i.test(file.name) && !/\.rig-guide\.json$/i.test(file.name));
+  const artwork = files.filter(file => /\.svg$/i.test(file.name) || file.type === 'image/svg+xml');
+  if (project) await openProjectFile(project);
+  else if (artwork.length) { for (const file of artwork) if (!await importFile(file)) break; }
+  else status.textContent = 'Drop SVG artwork or a Riglf project file. Use Import guide for a .rig-guide.json skeleton.';
+},{signal});
 document.addEventListener('change',() => queueMicrotask(scheduleCompletedAutosave),{signal});
 document.addEventListener('pointerup',() => queueMicrotask(scheduleCompletedAutosave),{signal});
 document.addEventListener('click',() => queueMicrotask(scheduleCompletedAutosave),{signal});
@@ -851,8 +1207,7 @@ function activateArtboard(): void {
   for (const id of editor.expanded) expanded.add(id);
   focused = next.selection.at(-1) ?? next.scene.root.id;
   rigVisible = editor.rigVisible;
-  activeTool = 'select'; stage.setTool('select');
-  for (const tool of ['select','pan','rotate','scale','bone','weights']) element('tool-'+tool).setAttribute('aria-pressed',String(tool === 'select'));
+  showTool('select');
   stage.setMeshVisible(editor.meshVisible);
   const meshButton = element('toggle-mesh');
   meshButton.setAttribute('aria-pressed',String(editor.meshVisible));
@@ -877,15 +1232,21 @@ function renderArtboards(): void {
   if (document.activeElement !== name) name.value = board?.name ?? '';
   name.disabled = !board || fileBusy;
   element<HTMLButtonElement>('add-artboard').disabled = fileBusy;
-  element<HTMLButtonElement>('place-svg').disabled = !board || fileBusy || !!model?.animating || model?.mode !== 'setup';
+  element<HTMLButtonElement>('place-svg').disabled = !board || fileBusy || weightControls.posedPreview || !!model?.animating || model?.mode !== 'setup';
   element<HTMLButtonElement>('duplicate-artboard').disabled = !board || fileBusy;
   element<HTMLButtonElement>('delete-artboard').disabled = workspace.artboards.length < 2 || fileBusy;
   for (const dimension of ['width','height'] as const) {
     const input = element<HTMLInputElement>('artboard-'+dimension);
-    if (document.activeElement !== input) input.value = board ? String(board.document.scene[dimension]) : '';
-    input.disabled = !board || fileBusy;
+    if (document.activeElement !== input) {
+      input.value = board ? String(board.document.scene[dimension]) : '';
+      input.removeAttribute('aria-invalid');
+    }
+    input.disabled = !board || fileBusy || weightControls.posedPreview;
   }
-  element('document-name').textContent = workspace.name; document.title = workspace.name+' · Riglf';
+  if (document.activeElement !== projectName) projectName.value = workspace.name;
+  projectName.disabled = !board || fileBusy;
+  element<HTMLButtonElement>('projects-duplicate').disabled = !board || fileBusy;
+  document.title = workspace.name+' · Riglf';
   if (!board) return;
   const scene = board.document.scene;
   element('stage-name').textContent = board.name;
@@ -895,26 +1256,48 @@ function renderArtboards(): void {
   artboardButton.replaceChildren(icon,labels); artboardButton.disabled = false;
 }
 
-function historyCommand(redo: boolean): void {
+async function historyCommand(redo: boolean): Promise<void> {
+  // The latest change is an unkeyed one: undo drops that and leaves recorded history alone.
+  if (!redo && timeline.revertValue()) { status.textContent = 'Typed value reverted.'; return; }
+  if (timeline.hasPreview) {
+    const before = model?.clips;
+    if (!await timeline.resolvePreview() || !redo || before !== model?.clips) return;
+  }
   if (!prepareProjectAction()) return;
   rememberBoard();
   try {
+    const label = redo ? workspace.redoLabel : workspace.undoLabel,board = workspace.active?.id;
+    const restoreClip = !redo && label === 'Delete clip';
     const changed = redo ? workspace.redo() : workspace.undo();
     activateArtboard();
-    status.textContent = changed ? redo ? 'Redo.' : 'Undo.' : 'No change.';
+    if (changed && restoreClip) timeline.restoreDeletedClip();
+    // An edit made elsewhere brings its artboard into view; say so rather than swapping the canvas silently.
+    const active = workspace.active;
+    status.textContent = changed ? (redo ? 'Redo: ' : 'Undo: ')+label+(active && active.id !== board ? ' · now on artboard “'+active.name+'”.' : '.') : 'No change.';
   } catch (error) { showError(error); }
 }
 
-function changeArtboards(action: () => void): void {
+async function changeArtboards(action: () => void, navigating = true): Promise<boolean> {
   stage.cancelInteractions();
   timeline.cancelInteractions();
-  if (!prepareProjectAction()) return;
+  if (navigating && timeline.hasPreview && !await timeline.resolvePreview()) { renderArtboards(); return false; }
+  if (!prepareProjectAction()) return false;
   rememberBoard(); recoveryObsolete = true; workspaceChanging = true;
-  try { action(); activateArtboard(); }
-  catch (error) { renderArtboards(); showError(error); }
+  try { action(); activateArtboard(); return true; }
+  catch (error) { renderArtboards(); showError(error); return false; }
   finally { workspaceChanging = false; updateActions(); }
 }
 
+projectName.addEventListener('change',() => {
+  const name = projectName.value.trim();
+  if (!name) status.textContent = 'Project name cannot be empty. The previous name was kept.';
+  else if (name !== workspace.name) changeArtboards(() => { workspace.renameProject(name); },false);
+  projectName.value = workspace.name;
+},{signal});
+projectName.addEventListener('keydown',event => {
+  if (event.key === 'Escape') { projectName.value = workspace.name; projectName.blur(); }
+  else if (event.key === 'Enter') projectName.blur();
+},{signal});
 element('add-artboard').addEventListener('click',() => changeArtboards(() => {
   const result = importSvg('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"></svg>');
   if (result.status !== 'ready') throw new Error('Could not create an empty artboard.');
@@ -932,7 +1315,7 @@ element('delete-artboard').addEventListener('click',async () => {
   if (!await confirmAction(`Delete artboard “${board.name}”?`,
     `Its artwork, skeleton, bindings, weights and clips are removed from this project. Undo (${undoKey}) restores it.`,'Delete artboard')) return;
   if (workspace.active?.id !== board.id) return; // the board changed while the dialog was open
-  changeArtboards(() => { workspace.remove(board.id); });
+  await changeArtboards(() => { workspace.remove(board.id); });
   if (!workspace.artboards.some(candidate => candidate.id === board.id)) status.textContent = `Deleted artboard ${board.name} · Undo (${undoKey}) restores it.`;
 },{signal});
 element<HTMLSelectElement>('artboard-list').addEventListener('change',event => {
@@ -941,7 +1324,7 @@ element<HTMLSelectElement>('artboard-list').addEventListener('change',event => {
 },{signal});
 element<HTMLInputElement>('artboard-name').addEventListener('change',event => {
   const input = event.target as HTMLInputElement;
-  changeArtboards(() => { if (workspace.active) workspace.rename(workspace.active.id,input.value); });
+  changeArtboards(() => { if (workspace.active) workspace.rename(workspace.active.id,input.value); },false);
   input.value = workspace.active?.name ?? '';
 },{signal});
 element<HTMLInputElement>('artboard-name').addEventListener('keydown',event => {
@@ -953,11 +1336,14 @@ for (const dimension of ['width','height'] as const) {
   const input = element<HTMLInputElement>('artboard-'+dimension);
   input.addEventListener('change',() => {
     const value = input.valueAsNumber;
-    if (!Number.isFinite(value) || value <= 0) {
-      input.setAttribute('aria-invalid','true'); status.textContent = 'Artboard dimensions must be finite and greater than zero.'; return;
+    if (!Number.isFinite(value) || value <= 0 || value > 1e9) {
+      input.value = model ? String(model.scene[dimension]) : '';
+      input.removeAttribute('aria-invalid');
+      status.textContent = 'Artboard dimensions must be greater than zero and at most 1,000,000,000. Previous size kept.'; return;
     }
-    runCommand('Artboard resized; artwork and skeleton unchanged.',doc =>
+    const resized = runCommand('Artboard resized; artwork and skeleton unchanged.',doc =>
       doc.resizeArtboard(dimension === 'width' ? value : doc.scene.width,dimension === 'height' ? value : doc.scene.height));
+    if (resized && stage.projectCamera.fitted) stage.fit();
     input.value = model ? String(model.scene[dimension]) : ''; input.removeAttribute('aria-invalid');
   },{signal});
   input.addEventListener('keydown',event => {
@@ -990,8 +1376,11 @@ function prepareWorkspace(project: ProjectFile): ArtworkWorkspace {
   return next;
 }
 
-function publishWorkspace(next: ArtworkWorkspace): void {
+/** `content` is the stored content identity, when this project comes from local storage. */
+function publishWorkspace(next: ArtworkWorkspace,content?: string): void {
   workspace = next; activeBoardId = null; activateArtboard();
+  updateContent();
+  contentToken = content ?? contentToken; safeToken = contentToken;
 }
 
 function projectError(error: unknown): void {
@@ -1030,42 +1419,75 @@ saveProjectButton.addEventListener('click',() => {
     const project = captureProject(),text = encodeProject(project);
     const filename = project.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_')+'.riglf.json';
     downloadText(filename,text,'application/json');
-    status.textContent = 'Project download started · '+filename+'. Keep the file to reopen your work.';
+    updateContent(); safeToken = contentToken;
+    status.textContent = 'Project download started · '+filename+(timeline.hasPreview ? '. Unrecorded preview not included. Use Key transform to keep it.' : '. Keep the file to reopen your work.');
   } catch (error) { projectError(error); }
 },{signal});
 const exportControls = new ExportControls({
+  jump:async issue => {
+    if (activeBoardId !== issue.board && !await changeArtboards(() => workspace.switchTo(issue.board))) return;
+    if (!model) return;
+    enterAnimate(model);
+    timeline.selectClip(issue.clip,issue.time);
+    selectNode(issue.node);
+    refreshDocument();
+    status.textContent = issue.message;
+  },
   source: () => {
     const project = captureProject();
-    if (!activeBoardId) throw new Error('Open an artboard before exporting.');
-    return {project,artboardId:activeBoardId};
+    if (!activeBoardId || !model) throw new Error('Open an artboard before exporting.');
+    return {project,artboardId:activeBoardId,clipId:timeline.projectState().clipId,document:model};
   },
   download: downloadText,
   announce: message => { status.textContent = message; },
   signal,
 });
-exportButton.addEventListener('click',() => {
+exportButton.addEventListener('click',async () => {
   stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
   if (!model || !prepareProjectAction()) return;
   try { exportControls.open(); }
   catch (error) { status.textContent = 'Export unavailable: '+(error instanceof Error ? error.message : String(error)); }
 },{signal});
 projectInput.addEventListener('change',async () => {
-  const file = projectInput.files?.[0]; if (!file) return;
+  const file = projectInput.files?.[0];
+  if (file) await openProjectFile(file);
+  projectInput.value = '';
+},{signal});
+/** Name the file someone actually picked instead of describing the project format to them. */
+function explainProjectFile(text: string, error: unknown): unknown {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return new Error('This file is not a Riglf project. Choose the .riglf.json file you downloaded with Save.'); }
+  const format = value !== null && typeof value === 'object' && 'format' in value ? value.format : undefined;
+  if (format === 'riglf-runtime') return new Error('This is an animation exported for the player, which cannot be edited. Open the .riglf.json project you downloaded with Save instead.');
+  if (format === 'riglf-project') return error;
+  return new Error('This JSON file is not a Riglf project. Choose the .riglf.json file you downloaded with Save.');
+}
+async function openProjectFile(file: File): Promise<void> {
+  if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') {
+    projectsDialog.close();
+    await importFile(file);
+    return;
+  }
   recoveryObsolete = true;
   stage.cancelInteractions(); timeline.cancelInteractions();
-  if (!prepareProjectAction()) { projectInput.value = ''; return; }
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
+  if (!prepareProjectAction()) return;
   setFileBusy(true); status.textContent = 'Opening '+file.name+'…';
   try {
     if (file.size > MAX_PROJECT_BYTES) throw new Error(`Project exceeds the ${MAX_PROJECT_BYTES/1024/1024} MiB file limit.`);
-    const project = decodeProject(await file.text()),next = prepareWorkspace(project);
+    const text = await file.text();
+    let project;
+    try { project = decodeProject(text); } catch (error) { throw explainProjectFile(text,error); }
+    const next = prepareWorkspace(project);
     if (!await canSwitchProject()) return;
     projectId = crypto.randomUUID();
     publishWorkspace(next); projectsDialog.close();
     lastReport = []; reportButton.hidden = true;
     status.textContent = 'Opened '+file.name+' · Project restored. History starts fresh; playback is paused.';
   } catch (error) { projectError(error); }
-  finally { projectInput.value = ''; setFileBusy(false); }
-},{signal});
+  finally { setFileBusy(false); }
+}
 
 function showReport(): void {
   element('report-title').textContent = lastReport.some(issue => issue.severity === 'error') ? 'Import blocked' : 'Import notes';
@@ -1122,6 +1544,7 @@ async function showProjects(): Promise<void> {
   list.replaceChildren(make('li','projects-empty','Loading recent projects…'));
   if (!projectsDialog.open) projectsDialog.showModal();
   let recent: Awaited<ReturnType<typeof localAutosave.listRecent>>;
+  await localAutosave.flush().catch(() => { /* Keep older projects accessible on storage failure. */ });
   try { recent = await localAutosave.listRecent(); }
   catch (error) {
     list.replaceChildren(make('li','projects-empty','Recent projects are unavailable: '+(error instanceof Error ? error.message : String(error))));
@@ -1169,6 +1592,7 @@ async function deleteRecent(id: string,name: string): Promise<void> {
 }
 async function openRecent(id: string): Promise<void> {
   stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
   if (!prepareProjectAction()) return;
   recoveryObsolete = true;
   setFileBusy(true); status.textContent = 'Opening recent project…';
@@ -1179,7 +1603,7 @@ async function openRecent(id: string): Promise<void> {
     const project = decodeProject(record.source),next = prepareWorkspace(project);
     if (!await canSwitchProject()) return;
     projectId = id;
-    publishWorkspace(next); projectsDialog.close();
+    publishWorkspace(next,record.content); projectsDialog.close();
     lastReport = []; reportButton.hidden = true;
     status.textContent = 'Opened recent project · '+project.name+'. History starts fresh; playback is paused.';
   } catch (error) { projectError(error); }
@@ -1189,6 +1613,7 @@ async function openRecent(id: string): Promise<void> {
 const EXAMPLE_PROJECT_URL = new URL('../examples/assets/characters.riglf-project.json',location.href);
 async function openExample(): Promise<void> {
   stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
   if (!prepareProjectAction()) return;
   recoveryObsolete = true;
   setFileBusy(true); status.textContent = 'Opening example characters…';
@@ -1212,6 +1637,7 @@ async function openExample(): Promise<void> {
 }
 async function newProject(): Promise<void> {
   stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
   if (!prepareProjectAction()) return;
   recoveryObsolete = true;
   setFileBusy(true);
@@ -1232,6 +1658,30 @@ async function newProject(): Promise<void> {
 element('projects-button').addEventListener('click',() => void showProjects(),{signal});
 element('close-projects').addEventListener('click',() => projectsDialog.close(),{signal});
 element('projects-new').addEventListener('click',() => void newProject(),{signal});
+element('projects-duplicate').addEventListener('click',async () => {
+  stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
+  if (!model || !prepareProjectAction()) return;
+  setFileBusy(true);
+  try {
+    const project = captureProject();
+    const recent = await localAutosave.listRecent().catch(() => []);
+    const names = new Set(recent.map(entry => entry.name));
+    names.add(project.name);
+    const copy = {...project,name:copyName(project.name,names)};
+    encodeProject(copy);
+    const next = prepareWorkspace(copy);
+    if (!await canSwitchProject()) return;
+    projectId = crypto.randomUUID();
+    publishWorkspace(next);
+    projectsDialog.close();
+    lastReport = []; reportButton.hidden = true;
+    status.textContent = 'Opened an independent copy. Rename it in the top bar.';
+  } catch (error) { projectError(error); return; }
+  finally { setFileBusy(false); }
+  projectName.focus();
+  projectName.select();
+},{signal});
 element('projects-open-file').addEventListener('click',() => openProjectButton.click(),{signal});
 element('projects-example').addEventListener('click',() => void openExample(),{signal});
 element('place-svg').addEventListener('click',() => { placeRequested = true; fileInput.click(); },{signal});
@@ -1324,7 +1774,7 @@ function playEntry(): MenuEntry {
   return delegate('timeline-play',control('timeline-play')?.textContent === 'Pause' ? 'Pause' : 'Play');
 }
 function animateEntries(): MenuEntry[] {
-  return model?.animating ? ['separator',delegate('timeline-set-key','Set key'),playEntry()] : [];
+  return model?.animating ? ['separator',delegate('timeline-set-key','Key transform'),playEntry()] : [];
 }
 /** Artwork menu for the current selection; `node` is the clicked layer for per-layer visibility/lock. */
 function artworkEntries(node: SceneNode): MenuEntry[] {
@@ -1395,7 +1845,7 @@ function canvasEntries(): MenuEntry[] {
 }
 function artboardEntries(id: string): MenuEntry[] {
   const exists = workspace.artboards.some(candidate => candidate.id === id);
-  const switchTo = (then?: () => void) => () => { changeArtboards(() => workspace.switchTo(id)); then?.(); };
+  const switchTo = (then?: () => void) => async () => { if (await changeArtboards(() => workspace.switchTo(id))) then?.(); };
   return [
     {label:'Open artboard',disabled:!exists,run:switchTo()},
     {label:'Rename artboard',disabled:!exists,run:switchTo(() => focusField('artboard-name'))},
@@ -1404,24 +1854,21 @@ function artboardEntries(id: string): MenuEntry[] {
   ];
 }
 function keyEntries(): MenuEntry[] {
-  const easing = (value: 'linear'|'stepped'|'cubic',label: string): MenuEntry => ({label,run:() => {
+  const easing = (value: string,label: string): MenuEntry => ({label,run:() => {
     const select = document.getElementById('timeline-easing');
     if (!(select instanceof HTMLSelectElement)) return;
-    select.value = value; select.dispatchEvent(new Event('change'));
-    if (value === 'cubic') for (const [field,v] of [['x1','0.42'],['y1','0'],['x2','0.58'],['y2','1']] as const) {
-      const input = document.getElementById('timeline-cubic-'+field);
-      if (input instanceof HTMLInputElement) { input.value = v; input.dispatchEvent(new Event('input')); }
-    }
-    control('timeline-apply-keys')?.click();
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
   }});
   return [
-    delegate('timeline-duplicate-keys','Duplicate keys'),
+    {label:'Duplicate keys at playhead',disabled:!control('timeline-duplicate-keys') || control('timeline-duplicate-keys')!.disabled,run:() => timeline.duplicateKeysAtPlayhead()},
     delegate('timeline-delete-keys','Delete keys','Del',true),
     'separator',
-    {label:'Easing',disabled:!control('timeline-apply-keys'),submenu:[easing('linear','Linear'),easing('stepped','Stepped'),easing('cubic','Ease in-out')]},
+    {label:'Easing',disabled:!control('timeline-apply-keys'),submenu:[easing('linear','Linear'),easing('stepped','Stepped'),
+      easing('ease-in','Ease in'),easing('ease-out','Ease out'),easing('ease-in-out','Ease in-out'),easing('overshoot','Overshoot')]},
     'separator',
-    delegate('timeline-insert-key','Insert key at playhead'),
-    delegate('timeline-set-key','Set key'),
+    delegate('timeline-insert-key','Key channel at playhead'),
+    delegate('timeline-set-key','Key transform'),
   ];
 }
 function recentEntries(row: HTMLElement): MenuEntry[] {
@@ -1453,7 +1900,7 @@ function contextEntries(target: Element): MenuEntry[] | null {
   }
   if (target.closest('#timeline-tracks') && model?.animating) {
     if (timeline.selectKeyTarget(target)) return keyEntries();
-    return [delegate('timeline-insert-key','Insert key at playhead'),delegate('timeline-set-key','Set key'),'separator',playEntry()];
+    return [delegate('timeline-insert-key','Key channel at playhead'),delegate('timeline-set-key','Key transform'),'separator',playEntry()];
   }
   if (target.closest('#empty-stage')) return canvasEntries();
   const hit = stage.contextTarget(target);
@@ -1482,29 +1929,34 @@ document.addEventListener('contextmenu',event => {
   contextMenu.open(x,y,entries,document.activeElement instanceof HTMLElement ? document.activeElement : null,target.closest<HTMLElement>('dialog[open]') ?? document.body);
 },{signal});
 fileInput.addEventListener('change',async () => {
-  const file = fileInput.files?.[0]; if (!file) return;
+  const file = fileInput.files?.[0],place = placeRequested; placeRequested = false;
+  if (file) await importFile(file,place);
+  fileInput.value = '';
+},{signal});
+/** Place adds to the open board; otherwise artwork fills an empty board or opens a new one. False when nothing was imported. */
+async function importFile(file: File,place = false): Promise<boolean> {
   recoveryObsolete = true;
   stage.cancelInteractions(); timeline.cancelInteractions();
-  if (!prepareProjectAction()) { fileInput.value = ''; return; }
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return false;
+  if (!prepareProjectAction()) return false;
   setFileBusy(true); status.textContent = 'Reading '+file.name+'…'; reportFilename = file.name;
   try {
     if (file.size > 8_000_000) throw new Error('File exceeds the 8 MB read limit; reduce it to at most 2,000,000 SVG source characters.');
     const result = importSvg(await file.text());
     lastReport = result.report; reportButton.hidden = result.report.length === 0;
     if (result.status === 'blocked') {
-      status.textContent = 'Import blocked'+(model ? ' · Previous artwork preserved.' : ' · Fix the source and retry.'); showReport(); return;
+      status.textContent = 'Import blocked'+(model ? ' · Previous artwork preserved.' : ' · Fix the source and retry.'); showReport(); return false;
     }
     const name = file.name.replace(/\.svg$/i,'') || 'Untitled artboard';
-    // Place SVG adds to the open board; Import fills an empty board, otherwise it opens a new board.
-    const place = placeRequested; placeRequested = false;
+    const source = {originalSource:result.originalSource,filename:file.name};
     if (model && workspace.active && (place || model.scene.root.children.length === 0)) {
       if (model.animating || model.mode !== 'setup') throw new Error('Return to Setup to place SVG artwork into this artboard.');
       const empty = model.scene.root.children.length === 0;
-      if (runCommand('Placed '+file.name+' into '+workspace.active.name+(lastReport.length ? ' · '+lastReport.length+' import notes' : ''),
-        doc => doc.placeScene(result.scene,name)) && empty) stage.fit();
-      return;
+      const placed = runCommand('Placed '+file.name+' into '+workspace.active.name+(lastReport.length ? ' · '+lastReport.length+' import notes' : ''),
+        () => workspace.placeScene(result.scene,name,source,!place && empty));
+      if (placed && empty && !place) stage.fit();
+      return placed;
     }
-    const source = {originalSource:result.originalSource,filename:file.name};
     const next = new ArtworkDocument(result.scene);
     rememberBoard();
     try { workspace.add(next,name,source); }
@@ -1514,24 +1966,32 @@ fileInput.addEventListener('change',async () => {
         message:'This SVG cannot be stored as an editable Riglf project: '+(error instanceof Error ? error.message : String(error)),
         suggestion:'Reduce path commands, metadata length or coordinate range, use invertible transforms, then import it again.'}];
       reportButton.hidden = false;
-      status.textContent = 'Import blocked'+(model ? ' · Previous artwork preserved.' : ' · Fix the source and retry.'); showReport(); return;
+      status.textContent = 'Import blocked'+(model ? ' · Previous artwork preserved.' : ' · Fix the source and retry.'); showReport(); return false;
     }
     activateArtboard(); stage.fit(); rememberBoard();
     status.textContent = 'Imported '+file.name+' · '+model!.nodes.size+' layers'+(lastReport.length ? ' · '+lastReport.length+' import notes' : '');
+    return true;
   } catch (error) {
     lastReport = [{severity:'error',code:'read-error',location:file.name,message:error instanceof Error ? error.message : String(error),
       suggestion:'Check the file, correct the source, then import it again.'}];
     reportButton.hidden = false; status.textContent = 'Import failed'+(model ? ' · Previous artwork preserved.' : '.'); showReport();
-  } finally { fileInput.value = ''; setFileBusy(false); }
-},{signal});
+    return false;
+  } finally { setFileBusy(false); }
+}
 rigControls.render(); updateActions(); renderArtboards();
 void recoverLocalProject();
 document.addEventListener('visibilitychange',() => {
   if (document.hidden) void localAutosave.flush().catch(() => { /* Status exposes the storage failure. */ });
 },{signal});
-window.addEventListener('pagehide',() => {
+window.addEventListener('pagehide',event => {
+  if (event.persisted) {
+    // A cached page resumes with the same DOM, event handlers and storage queue.
+    stage.cancelInteractions(); timeline.cancelInteractions();
+    void localAutosave.flush().catch(() => { /* Status exposes the storage failure. */ });
+    return;
+  }
   autosaveStopping = true;
   abort.abort(); removeNumberScrubbing(); removeResizers(); timeline.destroy(); rigControls.destroy(); stage.destroy();
   // Best effort only: unloading may terminate IndexedDB before this completes.
   void localAutosave.flush().then(() => localAutosave.dispose(),() => localAutosave.dispose());
-},{once:true});
+},{signal});

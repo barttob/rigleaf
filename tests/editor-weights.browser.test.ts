@@ -6,6 +6,33 @@ import { startEditorServer } from '../scripts/editor.ts';
 import { MAX_WEIGHT_STROKE_POINTS } from '../src/rig/weight-edit.ts';
 import type { ProjectFile } from '../src/project/types.ts';
 
+test('the brush and Fit suit tiny and huge artwork, and a chosen radius stays', {timeout:60000}, async () => {
+  const server = await startEditorServer(0),browser = await chromium.launch();
+  try {
+    for (const scale of [0.075,1,12.5]) {
+      const page = await browser.newPage({viewport:{width:1366,height:768}}); page.setDefaultTimeout(5000);
+      await page.goto(server.url);
+      const v = (value:number) => value*scale;
+      await page.locator('#svg-file').setInputFiles({name:'arm.svg',mimeType:'image/svg+xml',buffer:Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${v(320)} ${v(220)}"><rect id="Arm" x="${v(46)}" y="${v(96)}" width="${v(180)}" height="${v(28)}" rx="${v(14)}"/><rect id="Other" x="${v(20)}" y="${v(180)}" width="${v(10)}" height="${v(10)}"/></svg>`)});
+      const row = page.locator('#hierarchy').getByRole('treeitem',{name:'Arm',exact:true}); await row.waitFor();
+      const camera = () => page.locator('#stage-camera').evaluate(element => { const m = (element as SVGGraphicsElement).getScreenCTM()!; return {x:m.e,y:m.f,zoom:m.a}; });
+      const {x,y,zoom} = await camera();
+      const canvas = (await page.locator('#stage').boundingBox())!;
+      assert.ok(v(320)*zoom > canvas.width*0.7 || v(220)*zoom > canvas.height*0.7,`Fit fills the canvas at scale ${scale}`);
+      await page.locator('#new-root-bone').click(); await page.mouse.move(x+v(60)*zoom,y+v(110)*zoom); await page.mouse.down();
+      await page.mouse.move(x+v(220)*zoom,y+v(110)*zoom,{steps:4}); await page.mouse.up(); await page.locator('#tool-select').click();
+      await row.locator(':scope > .tree-row').click(); await page.locator('#bind-weighted').click(); await page.keyboard.press('w');
+      const radius = page.locator('#weight-radius'),fitted = Number(await radius.inputValue());
+      assert.ok(fitted > v(18) && fitted < v(27),`${fitted} at scale ${scale}`);
+      await radius.fill(String(v(10))); await radius.press('Tab');
+      await page.locator('#weight-operation').selectOption('add'); assert.equal(Number(await radius.inputValue()),v(10));
+      await page.locator('#zoom-in').click(); await page.locator('#save-project').waitFor();
+      await page.close();
+    }
+  } finally { await browser.close(); await server.close(); }
+});
+
 interface VertexWeight { readonly key:string; readonly weight:number }
 async function weights(page:Page):Promise<VertexWeight[]> {
   return page.locator('#mesh-overlay circle[data-weight-node]').evaluateAll(elements => elements.map(element => ({
@@ -88,7 +115,10 @@ test('real elbow correction supports numeric assignment, swept painting, smoothi
     const art = page.locator('#hierarchy').getByRole('treeitem',{name:'Continuous arm',exact:true});
     const arm = (await art.getAttribute('data-node-id'))!;
     await art.locator(':scope > .tree-row').click(); await page.locator('#bind-weighted').click();
-    await page.locator('#tool-weights').click(); await page.locator('#weight-bone').selectOption(child);
+    await page.locator('#hierarchy').getByRole('treeitem',{name:'Unbound marker',exact:true}).locator(':scope > .tree-row').click();
+    await page.keyboard.press('w');
+    assert.equal(await page.locator('#weight-artwork').inputValue(),arm,'Weights opens a bound mesh even from an unbound path');
+    await page.locator('#weight-bone').selectOption(child);
     assert.ok(await page.locator('#mesh-overlay circle[data-weight]').count() > 30);
     const first = await vertexPoint(page,20),second = await vertexPoint(page,22);
     await page.mouse.click(first.x,first.y); await page.keyboard.down('Shift'); await page.mouse.click(second.x,second.y); await page.keyboard.up('Shift');
@@ -142,6 +172,15 @@ test('real elbow correction supports numeric assignment, swept painting, smoothi
     assert.ok(correctedHeight > poor.height+30,'The corrected forearm bends with the elbow');
     await mkdir('.proof',{recursive:true}); await page.screenshot({path:'.proof/weight-correction.png'});
     const correctedWeights = await weights(page);
+    const bent = await vertexPoint(page,20);
+    await page.locator('#weight-pose-preview').click();
+    assert.deepEqual(await vertexPoint(page,20),bent);
+    await page.locator('#weight-operation').selectOption('subtract');
+    await numberField(page,'#weight-strength',5);
+    await page.mouse.click(bent.x,bent.y);
+    assert.notDeepEqual(await weights(page),correctedWeights);
+    await page.locator('#undo').click(); assert.deepEqual(await weights(page),correctedWeights);
+    await page.locator('#mode-pose').click();
     await page.locator('#reset-pose').click();
     assert.deepEqual(await weights(page),correctedWeights,'Reset pose does not reset authored corrections');
     await page.locator('#mode-setup').click();
@@ -384,9 +423,17 @@ test('bone influence range and softness are bone properties: inspector, canvas c
     assert.equal(await capsule.getAttribute('data-influence-softness'),'0.7');
     assert.notDeepEqual(await weights(page),before,'Changing the range reweights immediately');
     assert.equal(await page.locator('#undo').getAttribute('title'),'Undo Set bone influence');
+    await page.locator('#bone-influence-range').fill('');
+    await page.locator('#bone-influence-range').press('Tab');
+    assert.equal(Number(await capsule.getAttribute('data-influence-range')),automatic);
+    assert.equal(await page.locator('#bone-influence-auto').isDisabled(),true);
+    assert.deepEqual(await weights(page),before);
+    await page.locator('#undo').click();
+    assert.equal(await capsule.getAttribute('data-influence-range'),'6');
+    assert.equal(await capsule.getAttribute('data-influence-softness'),'0.7');
     // Drag the capsule edge outward to 30 units from the forearm segment.
-    const edge = await point(page,180,116),out = await point(page,180,140);
     await page.locator('#tool-select').click(); await page.locator('#weight-bone').count();
+    const edge = await point(page,180,116),out = await point(page,180,140);
     await page.mouse.move(edge.x,edge.y); await page.mouse.down(); await page.mouse.move(out.x,out.y,{steps:4}); await page.mouse.up();
     assert.ok(Math.abs(Number(await capsule.getAttribute('data-influence-range'))-30) < 0.5);
     await page.locator('#undo').click();

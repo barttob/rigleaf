@@ -9,6 +9,7 @@ export interface WeightControlsOptions {
   readonly getDocument: () => ArtworkDocument | null;
   readonly isActive: () => boolean;
   readonly onActivate: () => void;
+  readonly onPosePreview: (enabled:boolean) => void;
   readonly onSelectBone: (selection: RigSelection) => void;
   readonly onCommand: (label:string, command:(document:ArtworkDocument)=>boolean) => void;
   readonly onViewChange: (inspector:boolean) => void;
@@ -40,7 +41,10 @@ export class WeightControls {
   private topology = '';
   private selected:readonly WeightVertex[] = [];
   private operation:'select'|WeightBrush['operation'] = 'select';
-  private radius = 24;
+  /** Null until the user sets one: the brush then fits the artboard's largest weighted layer, so it never
+   * changes size when a stroke moves on to another layer. */
+  private chosenRadius:number|null = null;
+  private fitted:{bindings:WeightedBindings;radius:number}|null = null;
   private strength = 0.35;
   private autoSmooth = true;
   private preview: {
@@ -50,13 +54,44 @@ export class WeightControls {
   } | null = null;
 
   constructor(options:WeightControlsOptions) { this.options = options; }
+  private get radius():number {
+    if (this.chosenRadius !== null) return this.chosenRadius;
+    const bindings = this.options.getDocument()?.weightedBindings;
+    if (!bindings?.size) return 24;
+    if (this.fitted?.bindings === bindings) return this.fitted.radius;
+    let size = 0;
+    for (const binding of bindings.values()) {
+      let left = Infinity,top = Infinity,right = -Infinity,bottom = -Infinity;
+      for (const part of binding.parts) for (const ring of part.contours) for (const {point} of ring) {
+        left = Math.min(left,point.x); right = Math.max(right,point.x); top = Math.min(top,point.y); bottom = Math.max(bottom,point.y);
+      }
+      size = Math.max(size,right-left,bottom-top);
+    }
+    // An eighth of the artwork covers a joint without reaching the next one.
+    const radius = Math.max(MIN_WEIGHT_BRUSH_RADIUS,Math.min(MAX_WEIGHT_BRUSH_RADIUS,Number((size/8).toPrecision(2))));
+    this.fitted = {bindings,radius};
+    return radius;
+  }
+  private frozen: Pick<ArtworkDocument,'scene'|'rig'> | null = null;
+  setPosedPreview(enabled:boolean):void {
+    const model = this.options.getDocument();
+    this.preview = null;
+    this.frozen = enabled && model ? {scene:model.scene,rig:model.rig} : null;
+  }
+  stopPosedPreview():void { this.frozen = null; }
+  get posedPreview():boolean {
+    const model = this.options.getDocument();
+    if (this.frozen && (!model || model.mode !== 'setup' || !this.options.isActive() || !model.weightedBindings.size ||
+      model.scene !== this.frozen.scene || model.rig !== this.frozen.rig)) this.frozen = null;
+    return !!this.frozen;
+  }
 
   private sync():ArtworkDocument|null {
     const model = this.options.getDocument();
     if (model !== this.currentDocument) {
       this.preview = null;
       this.envelopeBone = null;
-      this.currentDocument = model; this.nodeId = null; this.lastBone = null;
+      this.currentDocument = model; this.nodeId = null; this.lastBone = null; this.chosenRadius = null;
       this.selected = []; this.artworkSelection = null; this.binding = undefined; this.topology = '';
     }
     if (!model) return null;
@@ -64,15 +99,19 @@ export class WeightControls {
       || this.preview.bones !== model.rig.bones || this.preview.bindings !== model.weightedBindings)) this.preview = null;
     if (model.rigSelection) this.lastBone = model.rigSelection.id;
     let target = this.nodeId;
+    // Outside Weights, unbound paths remain eligible for automatic binding previews.
+    const editing = this.options.isActive() && model.weightedBindings.size > 0;
     if (model.selection !== this.artworkSelection && model.selection.length) {
-      target = model.selection.find(id => model.nodes.get(id)?.kind === 'path') ?? [...model.weightedBindings.keys()].find(id => {
+      target = model.selection.find(id => editing ? model.weightedBindings.has(id) : model.nodes.get(id)?.kind === 'path') ?? [...model.weightedBindings.keys()].find(id => {
         let parent:string|null|undefined = id;
         while (parent != null) { if (model.selection.includes(parent)) return true; parent = model.parentId(parent); }
         return false;
       }) ?? target;
     }
     this.artworkSelection = model.selection;
-    if (!target || model.nodes.get(target)?.kind !== 'path') target = model.weightedBindings.keys().next().value ?? null;
+    if (!target || (editing ? !model.weightedBindings.has(target) : model.nodes.get(target)?.kind !== 'path')) {
+      target = model.weightedBindings.keys().next().value ?? null;
+    }
     if (target !== this.nodeId) { this.nodeId = target; this.selected = []; this.preview = null; }
     const binding = target ? model.weightedBindings.get(target) : undefined;
     if (binding !== this.binding) {
@@ -205,15 +244,23 @@ export class WeightControls {
     const model = this.sync();
     if (!model || !this.nodeId) return null;
     const container = make('div');
-    container.append(this.automaticInspector(model));
+    if (!this.posedPreview) container.append(this.automaticInspector(model));
     if (!model.weightedBindings.has(this.nodeId)) return container;
     const section = make('section','inspector-section weight-correction');
     section.id = 'weight-correction'; section.append(make('h3','','Weight correction'));
     container.append(section);
+    const pose = model.mode === 'pose';
+    const toggle = make('button','quiet-button',this.posedPreview ? 'Show rest position' : 'Edit weights in pose');
+    toggle.type = 'button'; toggle.id = 'weight-pose-preview'; toggle.disabled = !!this.preview;
+    toggle.setAttribute('aria-pressed',String(this.posedPreview));
+    toggle.addEventListener('click',() => this.options.onPosePreview(!this.posedPreview));
+    section.append(toggle);
+    if (this.posedPreview) section.append(make('p','selection-note','Setup · Posed preview. Paint on the bent mesh without moving bones.'));
+    else if (pose) section.append(make('p','selection-note','Edit weights in pose switches to Setup and keeps this bend visible.'));
     if (!this.options.isActive()) {
-      const enter = make('button','quiet-button','Edit weights'); enter.type = 'button'; enter.id = 'edit-weights';
+      const enter = make('button','quiet-button',pose ? 'Inspect weights' : 'Edit weights'); enter.type = 'button'; enter.id = 'edit-weights';
       enter.addEventListener('click',this.options.onActivate); section.append(enter);
-      section.append(make('p','selection-note','Select a bone to inspect its influences; use Weights to select vertices or paint.'));
+      if (!pose) section.append(make('p','selection-note','Select a bone to inspect its influences; use Weights to select vertices or paint.'));
       return container;
     }
     const binding = model.weightedBindings.get(this.nodeId)!;
@@ -300,7 +347,8 @@ export class WeightControls {
       ['weight-strength','Strength (%)',this.strength*100,0,100],
     ] as const) {
       const wrapper = make('label','edit-field',label),input = make('input'); input.type = 'number'; input.id = id;
-      input.min = String(min); input.max = String(max); input.step = '1'; input.value = String(value); input.disabled = !editable;
+      input.min = id === 'weight-radius' ? '0' : String(min); input.max = String(max); input.value = String(value); input.disabled = !editable;
+      input.step = id === 'weight-radius' ? String(10**Math.min(1,Math.floor(Math.log10(value))-1)) : '1';
       // Live on input (typing or drag-scrubbing) so the brush circle follows; report errors on commit only.
       const update = (report:boolean) => {
         const next = Number(input.value);
@@ -308,7 +356,7 @@ export class WeightControls {
           input.setAttribute('aria-invalid','true'); if (report) this.options.onError(new Error(`${label} must be between ${min} and ${max}`)); return;
         }
         input.removeAttribute('aria-invalid');
-        if (id === 'weight-radius') this.radius = next; else this.strength = next/100;
+        if (id === 'weight-radius') this.chosenRadius = next; else this.strength = next/100;
         this.options.onViewChange(false);
       };
       input.addEventListener('input',() => update(false));
@@ -319,7 +367,8 @@ export class WeightControls {
     smooth.type = 'checkbox'; smooth.id = 'weight-auto-smooth'; smooth.checked = this.autoSmooth; smooth.disabled = !editable;
     smooth.addEventListener('change',() => { this.autoSmooth = smooth.checked; this.options.onViewChange(false); });
     smoothLabel.append(smooth,' Auto-smooth painted weights');
-    section.append(grid,smoothLabel,make('p','selection-note',model.mode === 'pose' ? 'Pose inspection only. Switch to Setup to correct weights.'
+    section.append(grid,smoothLabel);
+    if (!pose) section.append(make('p','selection-note',this.preview ? 'Apply or cancel the automatic preview before correcting weights.'
       : !editable ? 'Choose a bone and show/unlock unclipped artwork before correcting weights.'
         : 'Edits save immediately (Undo reverts them); colors show the selected bone only, and outlined vertices are hand-corrected for some bone. Click a bone to switch bones (in Paint, only a drag paints). Click vertices; Shift / Ctrl / Cmd adds or removes. Paint affects the mesh under the brush within the radius, not just selected vertices. Strokes dab along their path, so going over an area again strengthens it; Escape cancels.'));
     section.append(make('p','selection-note','Other influences scale proportionally; edits retain at most four normalized weights. Smoothing averages neighboring vertices on the same contour. Removing the last influence falls back to another bone when available.'));

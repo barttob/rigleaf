@@ -10,7 +10,7 @@ import { createWeightedBinding } from '../src/rig/weighted.ts';
 import type { PathNode } from '../src/scene/types.ts';
 
 const asset = decodeRuntimeAsset(armAssetJson());
-const numbers = (text: string) => text.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+const numbers = (text: string) => text.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi)!.map(Number);
 const letters = (d: string) => d.replace(/[^A-Za-z]/g, '');
 function attribute(element: string, name: string): string {
   return new RegExp(`\\s${name}="([^"]*)"`).exec(element)![1]!;
@@ -57,6 +57,15 @@ test('rigid art stays a transform animation that recomposes to the evaluated mat
   }
   // The final sample is the play-once end pose (Bend returns to rest at 2 s).
   assert.equal(rotate.at(-1)![0], 0);
+});
+
+test('shrink-to-fit adds only sizing hints to the root element, for animations and posters', () => {
+  const hint = / style="max-width:100%;height:auto;aspect-ratio:640\/200"/;
+  for (const bake of [(o: object) => bakeAnimatedSvg(asset, { clip: 'Bend', width: 640, height: 200, ...o }), (o: object) => bakePosterSvg(asset, { width: 640, height: 200, ...o })]) {
+    const fixed = bake({}), fluid = bake({ shrinkToFit: true });
+    assert.doesNotMatch(fixed, hint); assert.match(fluid, hint);
+    assert.equal(fluid.replace(hint, ''), fixed);
+  }
 });
 
 test('documents are self-contained with prefixed internal IDs, and posters are static frames', () => {
@@ -150,6 +159,17 @@ test('adaptive sampling stays within tolerance between samples, keeps endpoints/
   assert.throws(() => bakeAnimatedSvg(asset, { clip: 'Bend', tolerance: 0 }), /Tolerance must be a positive number/);
 });
 
+test('exports follow easing that dips and overshoots, fixed-rate and adaptive', () => {
+  const project = armProject(), document = project.artboards[0]!.document, bend = document.clips.find(clip => clip.name === 'Bend')!;
+  // A symmetric curve passes exactly through the straight line's midpoint, where a careless planner would stop looking.
+  const easing = { kind: 'cubic' as const, x1: 0.3, y1: 2, x2: 0.7, y2: -1 };
+  const clip = { ...bend, tracks: [{ target: 'bone' as const, id: document.rig.bones.at(-1)!.id, property: 'rotation' as const, keys: [{ time: 0, value: 0, easing }, { time: bend.duration, value: 0.6 }] }] };
+  const swing = compileRuntimeAsset({ ...project, artboards: [{ ...project.artboards[0]!, document: { ...document, clips: document.clips.map(item => item === bend ? clip : item) } }] });
+  assert.ok(bakeFidelity(swing, { clip: 'Bend', fps: 60 }).maxDeviation < 0.1);
+  const adaptive = bakeFidelity(swing, { clip: 'Bend', fps: 60, tolerance: 0.1 });
+  assert.ok(adaptive.maxDeviation <= 0.1 && adaptive.samples > 6 && adaptive.samples < adaptive.fixedSamples, JSON.stringify(adaptive));
+});
+
 test('redundant samples of a held pose are removed and tight tolerances add samples', () => {
   const project = armProject(), board = project.artboards[0]!;
   const hold = { id: 'clip-3', name: 'Hold', duration: 2, tracks: [{ target: 'bone' as const, id: 'bone-2', property: 'rotation' as const,
@@ -174,6 +194,25 @@ function markerAsset(tracks: readonly Track[], duration = 1) {
     clips: [{ id: 'clip-1', name: 'Marker', duration, tracks }],
   } }] });
 }
+
+test('Standard quality preserves small viewport scales and animation below the coordinate rounding threshold', () => {
+  const project = armProject(), board = project.artboards[0]!, scene = board.document.scene;
+  const tracks: Track[] = [{ target: 'artwork', id: 'node-3', property: 'scaleX', keys: [
+    { time: 0, value: 0.004 }, { time: 1, value: 0.003 },
+  ] }];
+  const viewport = { ...scene, root: { ...scene.root, transform: transform(0, 0, 0, 0.004, 0.004) } };
+  const scaled = compileRuntimeAsset({ ...project, artboards: [{ ...board, document: {
+    ...board.document, scene: viewport, bindings: [], weightedBindings: [],
+    clips: [{ id: 'clip-1', name: 'Marker', duration: 1, tracks }],
+  } }] });
+  const options = { clip: 'Marker', precision: 2, fps: 1 };
+  const svg = bakeAnimatedSvg(scaled, options);
+  for (const text of [svg, bakePosterSvg(scaled, options)]) {
+    assert.match(text, /<g transform="matrix\(0\.004 0 0 0\.004 0 0\)"/);
+  }
+  const scale = /<animateTransform[^>]*type="scale"[^>]*>/.exec(svg)![0];
+  assert.deepEqual(numbers(attribute(scale, 'values')), [0.004, 1, 0.003, 1]);
+});
 
 test('both sampling modes keep off-grid keys, including a pulse entirely between fixed-rate frames', () => {
   const source = markerAsset([{ target: 'artwork', id: 'node-3', property: 'x', keys: [

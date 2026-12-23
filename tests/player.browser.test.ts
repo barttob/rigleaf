@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { encodeProject } from '../src/project/codec.ts';
 import { parsePath } from '../src/import/path.ts';
 import { IDENTITY } from '../src/math/affine.ts';
@@ -9,6 +9,7 @@ import { compileRuntimeAsset, encodeRuntimeAsset } from '../src/runtime/asset.ts
 import type { PathNode, SceneClipPath } from '../src/scene/types.ts';
 import { armProject } from '../scripts/arm-asset.ts';
 import { startPlayerServer } from '../scripts/player.ts';
+import type * as PlayerModule from '../src/player/index.ts';
 
 type Pixel = [number, number, number, number];
 // Artboard point → canvas pixel under the default centered contain fit (scene 320×240).
@@ -44,6 +45,64 @@ function compositingAsset(): string {
     ...doc, scene, clips: [], bindings: [], weightedBindings: [createWeightedBinding(weighted, IDENTITY, doc.rig, 4)],
   } }] }));
 }
+
+/** The bent arm alone, painted with a gradient of one alpha throughout. */
+function gradientAsset(opacity: number): string {
+  const project = armProject(), board = project.artboards[0]!, doc = board.document, source = doc.scene.root.children[1] as PathNode;
+  const arm: PathNode = { ...source, paint: { ...source.paint, fill: 'url(#gradient-0)' } };
+  const scene = { ...doc.scene, root: { ...doc.scene.root, children: [arm] },
+    linearGradients: [{ ...doc.scene.linearGradients![0]!, stops: [{ offset: 0, color: '#ff0000', opacity }, { offset: 1, color: '#0000ff', opacity }] }] };
+  const clips = doc.clips.map(clip => ({ ...clip, tracks: clip.tracks.filter(track => track.target === 'bone') }));
+  return encodeRuntimeAsset(compileRuntimeAsset({ ...project, artboards: [{ ...board, document: {
+    ...doc, scene, clips, bindings: [], weightedBindings: [createWeightedBinding(arm, IDENTITY, doc.rig, 4, scene)] } }] }));
+}
+
+test('bent gradients have no seams or doubled overlaps in any engine', { timeout: 60000 }, async () => {
+  const server = await startPlayerServer();
+  try {
+    for (const engine of [chromium, firefox, webkit]) {
+      const browser = await engine.launch();
+      try {
+        const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+        await page.goto(server.url);
+        for (const opacity of [1, 0.4]) {
+          const results = await page.evaluate(async source => {
+            const path = '/packages/player/dist/index.js';
+            // Import the served bundle in the browser, not in the Node test process.
+            const { AnimationPlayer } = await import(path) as typeof PlayerModule;
+            const canvas = document.createElement('canvas'); canvas.style.cssText = 'width:640px;height:480px'; document.body.prepend(canvas);
+            const measured = [];
+            for (const pixelRatio of [1, 1.5]) {
+              const player = await AnimationPlayer.load({ canvas, source, clip: 'Bend', autoplay: false, pixelRatio });
+              for (const time of [0, 1]) {
+                player.seek(time);
+                const s = canvas.width / 320, ctx = canvas.getContext('2d')!;
+                // Inside the upper arm, clear of its antialiased outline in both poses.
+                const { data, width } = ctx.getImageData(Math.round(66 * s), Math.round(100 * s), Math.round(56 * s), Math.round(20 * s));
+                let low = 255, high = 0, jump = 0;
+                for (let i = 0; i < data.length; i += 4) {
+                  low = Math.min(low, data[i + 3]!); high = Math.max(high, data[i + 3]!);
+                  if (i / 4 % width) jump = Math.max(jump, Math.abs(data[i]! - data[i - 4]!));
+                }
+                measured.push({ pixelRatio, time, low, high, jump });
+              }
+              player.destroy();
+            }
+            canvas.remove();
+            return measured;
+          }, gradientAsset(opacity));
+          for (const result of results) {
+            const label = `${engine.name()} ${JSON.stringify(result)}`, alpha = Math.round(255 * opacity);
+            // Replacing translucent pixels rounds at 8 bits, and unpremultiplying magnifies it; a seam loses tens of levels.
+            const rounding = opacity === 1 ? 1 : 5;
+            assert.ok(Math.abs(result.low - alpha) <= rounding && Math.abs(result.high - alpha) <= rounding, label);
+            assert.ok(result.jump <= (opacity === 1 ? 6 : 14), `smooth color: ${label}`);
+          }
+        }
+      } finally { await browser.close(); }
+    }
+  } finally { await server.close(); }
+});
 
 test('standalone player plays, seeks, resizes, handles errors and cleans up', { timeout: 60000 }, async () => {
   const server = await startPlayerServer();
@@ -130,7 +189,8 @@ test('standalone player plays, seeks, resizes, handles errors and cleans up', { 
     await renderPage.goto(new URL('/README.md', server.url).href);
     const rendering = await renderPage.evaluate(async source => {
       const path = '/packages/player/dist/index.js';
-      const { AnimationPlayer } = await import(path) as typeof import('../src/player/index.ts');
+      // Import the served bundle in the browser, not in the Node test process.
+      const { AnimationPlayer } = await import(path) as typeof PlayerModule;
       const canvas = document.createElement('canvas');
       canvas.style.cssText = 'display:block;width:480px;height:240px';
       document.body.prepend(canvas);
@@ -164,6 +224,50 @@ test('standalone player plays, seeks, resizes, handles errors and cleans up', { 
     assert.deepEqual(rendering.weighted, [0, 0, 255, 128], 'weighted fill and stroke composite before node opacity');
     assert.equal(rendering.insideArtboard, 255, 'hidden clip definition leaves artwork visible');
     assert.equal(rendering.letterbox, 0, 'artwork outside the artboard stays out of the letterbox');
+    const project = armProject(), board = project.artboards[0]!, doc = board.document;
+    const clips = doc.clips.map(clip => ({ ...clip, events: [{ time: 1, name: 'middle' }] }));
+    const animated = encodeRuntimeAsset(compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...doc, clips } }] }));
+    const playback = await renderPage.evaluateHandle(async source => {
+      const path = '/packages/player/dist/index.js';
+      // Import the served bundle in the browser, not in the Node test process.
+      const { AnimationPlayer } = await import(path) as typeof PlayerModule;
+      const parent = document.createElement('div'), canvas = document.createElement('canvas');
+      canvas.width = 320; canvas.height = 240;
+      parent.hidden = true;
+      parent.append(canvas);
+      document.body.prepend(parent);
+      const player = await AnimationPlayer.load({ canvas, source, autoplay: false, pixelRatio: 2 });
+      parent.hidden = false;
+      const events: string[] = [];
+      for (const type of ['clipEvent', 'loop', 'crossFadeEnd', 'animationEnd', 'error'] as const) {
+        player.on(type, event => events.push(event.type));
+      }
+      return { player, canvas, events };
+    }, animated);
+    await renderPage.waitForFunction(({ canvas }) => canvas.width === 640, playback, { timeout: 3000 });
+    assert.deepEqual(await playback.evaluate(({ canvas }) => [
+      canvas.clientWidth, canvas.clientHeight, canvas.width, canvas.height,
+      canvas.getContext('2d')!.getImageData(200, 220, 1, 1).data[3],
+    ]), [320, 240, 640, 480, 255], 'revealed canvas retains its intrinsic size and draws the paused pose at 2×');
+
+    await playback.evaluate(({ player, canvas }) => {
+      const ctx = canvas.getContext('2d')!;
+      // The first nonzero step completes both the fade and at least one clip cycle.
+      player.setSpeed(100000);
+      const fill = ctx.fill;
+      ctx.fill = (...args: unknown[]) => {
+        if (!player.crossFading) throw new Error('playback paint failure');
+        Reflect.apply(fill, ctx, args);
+      };
+    });
+    for (const loop of [false, true]) {
+      await playback.evaluate(({ player }, loop) => player.crossFade('Raise', { duration: player.duration, loop }), loop);
+      await renderPage.waitForFunction(({ player }) => !player.playing, playback, { timeout: 3000 });
+    }
+    assert.deepEqual(await playback.evaluate(({ events }) => events), ['error', 'error'],
+      'failed frames emit no markers, fade completion, end or loop');
+    await playback.evaluate(({ player }) => player.destroy());
+    await playback.dispose();
     assert.deepEqual(renderErrors, []);
   } finally {
     await browser?.close();

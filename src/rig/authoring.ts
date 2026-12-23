@@ -272,6 +272,54 @@ export function reparentRigBone(rig: RigState, id: string, parentId: string | nu
     parentScale(rig, parentId, 'pose')));
   return replaceBone(rig, id, { ...bone, parentId, restLocal }, { ...rig.pose, [id]: poseLocal });
 }
+/** Uniform scale of a rotation, move, uniform resize or horizontal/vertical flip; null for stretching or skewing. */
+export function similarityScale(delta: Affine): number | null {
+  const scale = Math.hypot(delta[0], delta[1]), near = (value: number): boolean => Math.abs(value) <= 1e-9 * scale;
+  return scale > 0 && ((near(delta[0] - delta[3]) && near(delta[1] + delta[2]))
+    || (near(delta[0] + delta[3]) && near(delta[1]) && near(delta[2]))) ? scale : null;
+}
+/** Carry a root bone and all its descendants through an artboard-space similarity, rest and pose alike. A flip
+ * mirrors every bone across its own axis, so bones keep pointing along local +x without being reflected themselves. */
+export function transformRigTree(rig: RigState, rootId: string, delta: Affine): RigState {
+  const scale = similarityScale(delta);
+  if (scale === null) throw new Error('Bones cannot be stretched or skewed with artwork');
+  if (boneFor(rig, rootId).parentId !== null) throw new Error('Only a whole skeleton can move with artwork');
+  if (sameMatrix(delta, IDENTITY)) return rig;
+  const tree = new Set([rootId, ...rigDescendants(rig, rootId)]);
+  const side = delta[0] * delta[3] - delta[1] * delta[2] < 0 ? -1 : 1;
+  const carry = (id: string, local: Affine): Affine => {
+    if (id !== rootId) return matrix([local[0], local[1] * side, local[2] * side, local[3], local[4] * scale, local[5] * scale * side]);
+    const world = multiply(delta, local);
+    return matrix([world[0] / scale, world[1] / scale, world[2] / scale * side, world[3] / scale * side, world[4], world[5]]);
+  };
+  const pose = { ...rig.pose };
+  const bones = rig.bones.map(bone => {
+    if (!tree.has(bone.id)) return bone;
+    pose[bone.id] = carry(bone.id, rigLocal(rig, bone.id, 'pose'));
+    return Object.freeze({ ...bone, length: bone.length * scale, restLocal: carry(bone.id, bone.restLocal),
+      ...(bone.influence ? { influence: Object.freeze({ ...bone.influence, range: Math.min(MAX_BONE_INFLUENCE_RANGE, bone.influence.range * scale) }) } : {}) });
+  });
+  return state(bones, pose);
+}
+/** Independent copies of whole skeletons: fresh IDs and names, same placement, pose and influence. */
+export interface RigCopy {
+  readonly ids: ReadonlyMap<string, string>;
+  readonly bones: readonly RigBone[];
+  readonly pose: RigState['pose'];
+}
+export function copyRigTrees(rig: RigState, rootIds: readonly string[], freshId: () => string, freshName: (name: string) => string): RigCopy {
+  const chosen = new Set(rootIds.flatMap(id => [id, ...rigDescendants(rig, id)]));
+  const sources = rig.bones.filter(bone => chosen.has(bone.id));
+  const ids = new Map(sources.map(bone => [bone.id, freshId()]));
+  return { ids,
+    bones: sources.map(bone => Object.freeze({ ...bone, id: ids.get(bone.id)!, name: freshName(bone.name),
+      parentId: bone.parentId === null ? null : ids.get(bone.parentId)! })),
+    pose: Object.fromEntries(sources.map(bone => [ids.get(bone.id)!, rigLocal(rig, bone.id, 'pose')])) };
+}
+export function addRigCopy(rig: RigState, copy: RigCopy): RigState {
+  return copy.bones.length ? state([...rig.bones, ...copy.bones], { ...rig.pose, ...copy.pose }) : rig;
+}
+
 export function deleteRigBone(rig: RigState, id: string): RigState {
   const removed = new Set([id, ...rigDescendants(rig, id)]);
   const pose = { ...rig.pose };
@@ -289,28 +337,29 @@ export function editRigBone(rig: RigState, id: string, mode: RigMode, edit: Bone
     return setRigLocal(rig, id, stretchLocal(rigLocal(rig, id, mode), boneFor(rig, id).length, edit.length), mode);
   }
   const bone = boneFor(rig, id);
-  // Geometry below works in the parent's world frame; fromFrame restores the stored local.
   const scale = parentScale(rig, bone.parentId, mode);
-  const local = toFrame(rigLocal(rig, id, mode), scale);
+  const local = rigLocal(rig, id, mode);
+  const frame = toFrame(local, scale);
   const parent = worldFor(rig, bone.parentId, mode);
   if (edit.kind === 'delta') {
     matrix(edit.delta);
     if (sameMatrix(edit.delta, IDENTITY)) return rig;
-    return setRigLocal(rig, id, fromFrame(multiply(multiply(multiply(inverse(parent), edit.delta), parent), local), scale), mode);
+    return setRigLocal(rig, id, fromFrame(multiply(multiply(multiply(inverse(parent), edit.delta), parent), frame), scale), mode);
   }
   point(edit.point);
-  const world = multiply(parent, local);
+  const world = multiply(parent, frame);
   const oldEndpoint = transformPoint(world, { x: bone.length, y: 0 });
   if (edit.point.x === oldEndpoint.x && edit.point.y === oldEndpoint.y) return rig;
   const endpoint = transformPoint(inverse(parent), edit.point);
-  const dx = endpoint.x - local[4], dy = endpoint.y - local[5];
+  // The joint follows parent stretch, but aim in the unscaled axes so rotation preserves width.
+  const dx = (endpoint.x - local[4]) * scale[0], dy = (endpoint.y - local[5]) * scale[1];
   const distance = Math.hypot(dx, dy);
   length(distance);
   const rotation = Math.atan2(dy, dx) - Math.atan2(local[1], local[0]);
   const rotated = multiply(transform(0, 0, rotation), [local[0], local[1], local[2], local[3], 0, 0]);
   const rotatedLocal: Affine = [rotated[0], rotated[1], rotated[2], rotated[3], local[4], local[5]];
   // Child origins remain in this bone's local frame, so connected children inherit its stretched tip.
-  if (mode === 'pose') return setRigLocal(rig, id, fromFrame(stretchLocal(rotatedLocal, bone.length, distance), scale), mode);
+  if (mode === 'pose') return setRigLocal(rig, id, stretchLocal(rotatedLocal, bone.length, distance), mode);
   const next = setRigLocal(rig, id, rotatedLocal, mode);
   return setRigLength(next, id, distance / Math.hypot(local[0], local[1]));
 }

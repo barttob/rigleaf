@@ -78,10 +78,10 @@ async function compareStageRaster(page: Page, source: string): Promise<number> {
   const comparison = await page.locator('#stage').evaluate(async (element, originalSource) => {
     const stage = element as SVGSVGElement;
     const camera = stage.querySelector('#stage-camera')!;
-    const artboard = camera.firstElementChild as SVGRectElement;
+    const artboard = camera.querySelector<SVGRectElement>(':scope > rect[data-node-id]')!;
     const width = artboard.width.baseVal.value;
     const height = artboard.height.baseVal.value;
-    const artwork = camera.querySelector('g')!;
+    const artwork = camera.querySelector(':scope > g[clip-path]')!;
     const preview = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     preview.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     preview.setAttribute('width', String(width));
@@ -407,7 +407,11 @@ test('layered tuning fork imports with native clipping, safe definitions, and cl
       <g transform="translate(40 0)" clip-path="url(#eye)">
         <rect id="pupil" width="120" height="100" fill="#121212"/>
       </g>
-      <rect id="fractional" x="200" width="80" height="100" fill="#2468ac" clip-path="url(#fraction)"/>
+      <g clip-path="url(#fraction)" visibility="hidden">
+        <rect id="fractional" x="200" width="80" height="100" fill="#2468ac" visibility="visible"/>
+        <rect x="150" width="130" height="100"/>
+        <rect width="300" height="100" display="none"/>
+      </g>
     </svg>`;
     await page.locator('#svg-file').setInputFiles({
       name: 'native-clipped-pupil.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(synthetic),

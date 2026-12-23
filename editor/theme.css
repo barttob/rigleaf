@@ -79,7 +79,7 @@
   --panel-resize-step: 16px;
   --separator-width: 5px;
 
-  --desktop-min-width: 900px;
+  --desktop-min-width: 640px;
   --desktop-min-height: 560px;
   --toolbar-height: 48px;
   --stagebar-height: 40px;
@@ -124,6 +124,8 @@
   --shortcuts-column-width: 360px;
   --context-menu-max-width: 300px;
   --export-preview-size: 220px;
+  --color-checker-light: #ffffff;
+  --color-checker-dark: #d9dce1;
   --export-option-min-width: 160px;
   --divider-height: 16px;
   --history-status-max-width: 200px;
@@ -138,7 +140,11 @@
   --border-accent-width: 2px;
   --tracking-display: -.01em;
 
-  --timeline-max-height: 460px;
+  --timeline-min-height: 160px;
+  --timeline-default-height: 460px;
+  --timeline-max-height: 680px;
+  --timeline-stage-min-height: 220px;
+  --timeline-divider-height: 10px;
   --timeline-tracks-height: 220px;
   --timeline-graph-height: 180px;
   --timeline-side-width: 300px;

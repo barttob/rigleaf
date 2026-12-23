@@ -2,7 +2,7 @@ import type { AnimationPreview } from '../animation/preview.ts';
 import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-gradient.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { pathData } from '../import/path.ts';
-import { inverse, multiply, transformPoint, type Affine, type Point } from '../math/affine.ts';
+import { IDENTITY, inverse, multiply, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import type { EvaluatedWeightedPart } from '../rig/weighted.ts';
 import type { RuntimeArtboard, RuntimeClipPath, RuntimeLinearGradient, RuntimeNode, RuntimePath, RuntimeWeightedBinding } from '../runtime/asset.ts';
 import type { PaintStyle } from '../scene/types.ts';
@@ -158,7 +158,7 @@ export class CanvasRenderer {
     }
     const points: Point[] = [];
     for (const child of node.children) {
-      if (!child.visible) continue;
+      if (!child.visible && !(child.kind === 'path' && child.keepBoundsWhenHidden)) continue;
       const b = this.bounds(child);
       if (!b) continue;
       const m = this.local(child).transform;
@@ -325,27 +325,61 @@ export class CanvasRenderer {
         ctx.restore();
         continue;
       }
-      ctx.clip(outline, 'evenodd');
-      const triangles = gradientTrianglePaths(part.contours, base, part.gradient.patches);
-      for (const [j, patch] of part.gradient.patches.entries()) {
-        const triangle = new Path2D(triangles[j]!);
-        if (patch.constant !== undefined) {
-          setTransform(ctx, world);
-          ctx.fillStyle = this.sampleStops(part.gradient.stops, patch.constant);
-          ctx.fill(triangle);
-          continue;
-        }
-        const back = tryInverse(patch.transform);
-        if (!back) continue;
-        const local = new Path2D();
-        local.addPath(triangle, matrix(back));
-        setTransform(ctx, multiply(world, patch.transform));
-        ctx.fillStyle = this.linear(ctx, 0, 0, 1, 0, part.gradient.stops, 1);
-        ctx.fill(local);
-      }
+      const mesh = this.mesh(world, outline, part.contours, base, part.gradient);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(mesh, 0, 0);
       ctx.restore();
     }
   }
+
+  /** Material patches on the scratch canvas. Antialiased triangles that merely touch leave see-through seams, so each
+   * one reaches over its edges and the smooth outline trims the finished mesh once. */
+  private mesh(world: Affine, outline: Path2D, contours: readonly (readonly Point[])[], rest: readonly (readonly Point[])[],
+    gradient: NonNullable<EvaluatedWeightedPart['gradient']>): HTMLCanvasElement {
+    const target = this.scratchContext(), toWorld = tryInverse(world);
+    if (!toWorld) return target.canvas;
+    const vertices = contours.flat().map(point => transformPoint(world, point));
+    const triangles = gradientTrianglePaths(contours, rest, gradient.patches);
+    const opaque = gradient.stops.every(stop => stop.opacity === 1 && this.rgba(stop.color)[3] === 1);
+    for (const [i, patch] of gradient.patches.entries()) {
+      // Constant patches have no usable gradient frame.
+      const back = patch.constant === undefined ? tryInverse(patch.transform) : IDENTITY;
+      if (!back) continue;
+      const shape = new Path2D();
+      shape.addPath(new Path2D(triangles[i]!), matrix(back));
+      shape.addPath(edgeStrips(patch.indices.map(vertex => vertices[vertex]!)), matrix(multiply(back, toWorld)));
+      setTransform(target, patch.constant === undefined ? multiply(world, patch.transform) : world);
+      if (!opaque) {
+        // Replace what an earlier neighbour painted here instead of compositing translucent color twice.
+        target.globalCompositeOperation = 'destination-out';
+        target.fillStyle = '#000'; target.fill(shape);
+        target.globalCompositeOperation = 'lighter';
+      }
+      const style = patch.constant === undefined ? this.linear(target, 0, 0, 1, 0, gradient.stops, 1) : this.sampleStops(gradient.stops, patch.constant);
+      target.fillStyle = style;
+      target.fill(shape);
+    }
+    setTransform(target, world);
+    target.globalCompositeOperation = 'destination-in';
+    target.fillStyle = '#000';
+    target.fill(outline, 'evenodd');
+    return target.canvas;
+  }
+}
+
+/** Device pixels a mesh triangle reaches past its edges: enough to cover any pixel an edge crosses. */
+const MESH_OVERLAP = 0.75;
+/** Strips along the outside of a device-space triangle, wound like the triangle so a nonzero fill unites them. */
+function edgeStrips(corners: readonly Point[]): Path2D {
+  const path = new Path2D(), [a, b, c] = corners as [Point, Point, Point];
+  const side = Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  if (!side) return path;
+  for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+    const length = Math.hypot(q.x - p.x, q.y - p.y);
+    const nx = side * (q.y - p.y) / length * MESH_OVERLAP, ny = -side * (q.x - p.x) / length * MESH_OVERLAP;
+    path.moveTo(q.x, q.y); path.lineTo(p.x, p.y); path.lineTo(p.x + nx, p.y + ny); path.lineTo(q.x + nx, q.y + ny); path.closePath();
+  }
+  return path;
 }
 
 function union(points: readonly Point[]): Bounds | null {

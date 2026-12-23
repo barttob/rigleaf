@@ -16,42 +16,51 @@ export interface RiglfPlayerProps extends Omit<PlayerOptions, 'canvas' | 'signal
 /** Thin wrapper: loads on mount or source change, destroys on unmount; `clip`, `loop`, `speed` and `fit` update live. */
 export function RiglfPlayer(props: RiglfPlayerProps): ReactElement {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [player, setPlayer] = useState<AnimationPlayer | null>(null);
-  const [failed, setFailed] = useState(false);
+  const player = useRef<AnimationPlayer | null>(null);
+  const [ready, setReady] = useState(false);
   const callbacks = useRef(props);
   callbacks.current = props;
   const { src, source, asset, artboard } = props;
 
   useEffect(() => {
     const controller = new AbortController();
-    let loaded: AnimationPlayer | null = null;
-    setFailed(false);
+    setReady(false);
     const { className: _c, style: _s, label: _l, poster: _p, onLoad: _o, onError: _e, ...options } = callbacks.current;
     AnimationPlayer.load({ ...options, canvas: canvas.current!, signal: controller.signal }).then(next => {
       if (controller.signal.aborted) { next.destroy(); return; }
-      loaded = next;
-      setPlayer(next);
+      player.current = next;
+      setReady(true);
       next.on('error', event => callbacks.current.onError?.(event.error));
       callbacks.current.onLoad?.(next);
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
-      setFailed(true);
       callbacks.current.onError?.(error instanceof Error ? error : new Error(String(error)));
     });
-    return () => { controller.abort(); loaded?.destroy(); setPlayer(null); };
+    return () => {
+      controller.abort();
+      player.current?.destroy();
+      player.current = null;
+    };
   }, [src, source, asset, artboard]);
 
+  // Read the ref after source cleanup; ready replays changes made while loading.
   const { clip, loop, speed, fit } = props;
   useEffect(() => {
-    if (!player || clip === undefined) return;
-    try { player.setClip(clip); }
+    if (clip === undefined) return;
+    try { player.current?.setClip(clip); }
     catch (error) { callbacks.current.onError?.(error instanceof Error ? error : new Error(String(error))); }
-  }, [player, clip]);
-  useEffect(() => { if (player && loop !== undefined && player.loop !== loop) player.setLoop(loop); }, [player, loop]);
-  useEffect(() => { if (player && speed !== undefined) player.setSpeed(speed); }, [player, speed]);
-  useEffect(() => { if (player && fit !== undefined) player.setFit(fit as Fit); }, [player, fit]);
+  }, [ready, clip]);
+  useEffect(() => {
+    const current = player.current;
+    if (current && loop !== undefined && current.loop !== loop) current.setLoop(loop);
+  }, [ready, loop]);
+  useEffect(() => { if (speed !== undefined) player.current?.setSpeed(speed); }, [ready, speed]);
+  useEffect(() => {
+    const current = player.current;
+    if (current && fit !== undefined && current.fit !== fit) current.setFit(fit as Fit);
+  }, [ready, fit]);
 
-  const showPoster = props.poster !== undefined && (player === null || failed);
+  const showPoster = props.poster !== undefined && !ready;
   return createElement('span', { className: props.className, style: { display: 'inline-block', position: 'relative', ...props.style } },
     createElement('canvas', { ref: canvas, role: 'img', 'aria-label': props.label ?? 'Animation',
       style: { display: 'block', width: '100%', height: '100%', visibility: showPoster ? 'hidden' : 'visible' } }),

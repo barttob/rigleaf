@@ -33,7 +33,7 @@ function fixture(): ProjectFile {
         bindings: [{ nodeId: 'node-2', boneId: 'bone-2', inverseBind: inverse(evaluateRig(rig, 'setup')[1]!.world), bindWorld: hand.transform }],
         weightedBindings: [createWeightedBinding(arm, IDENTITY, rig, 8)],
         clips: [{ id: 'clip-1', name: 'Bend', duration: 2, tracks: [
-          { target: 'bone', id: 'bone-2', property: 'rotation', keys: [{ time: 0, value: 0 }, { time: 1.5, value: 0.9, easing: { kind: 'cubic', x1: 0.3, y1: 0, x2: 0.6, y2: 1 } }] },
+          { target: 'bone', id: 'bone-2', property: 'rotation', keys: [{ time: 0, value: 0, easing: { kind: 'cubic', x1: 0.68, y1: -0.6, x2: 0.32, y2: 1.6 } }, { time: 1.5, value: 0.9, easing: { kind: 'cubic', x1: 0.3, y1: 0, x2: 0.6, y2: 1 } }] },
           { target: 'artwork', id: 'node-2', property: 'opacity', keys: [{ time: 0, value: 1, easing: 'stepped' }, { time: 1, value: 0.5 }] },
           { target: 'artwork', id: 'node-0', property: 'x', keys: [{ time: 0, value: 0 }, { time: 2, value: 6 }] },
         ] }],
@@ -98,6 +98,34 @@ test('runtime decoding rejects wrong formats, versions, editor fields and broken
   assert.throws(() => decodeRuntimeAsset(edit(['clips', 0, 'tracks', 1, 'id'], 'node-9')), /Unknown artwork target node-9/);
   assert.throws(() => decodeRuntimeAsset(edit(['scene', 'root', 'children', 1, 'clipPath'], 'clip-9')), /Unknown ID clip-9/);
   assert.throws(() => decodeRuntimeAsset(edit(['weightedBindings', 0, 'parts', 0, 'contours', 0, 0, 'influences'], [{ bone: 0, weight: 0.5 }])), /normalized influences/);
+});
+
+test('artwork rotation pivots survive project and runtime round trips and stay fixed between keys', () => {
+  const project = fixture(), board = project.artboards[0]!, clip = board.document.clips[0]!;
+  const track = { target: 'artwork', id: 'node-0', property: 'rotation', pivot: { x: 4, y: 2 },
+    keys: [{ time: 0, value: 0 }, { time: 2, value: Math.PI }] } as const;
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, clips: [{ ...clip, tracks: [track] }] } }] };
+  const reopened = decodeProject(encodeProject(authored));
+  assert.deepEqual(reopened.artboards[0]!.document.clips[0]!.tracks[0], track);
+  const asset = decodeRuntimeAsset(encodeRuntimeAsset(compileRuntimeAsset(reopened)));
+  assert.deepEqual(asset.artboards[0]!.clips[0]!.tracks[0], track);
+  const [a, b, c, d, x, y] = evaluateRuntimeClip(asset, board.id, clip.id, 1).artwork.get(track.id)!.world;
+  assert.ok(Math.abs(b - 1) < 1e-12 && Math.abs(c + 1) < 1e-12);
+  assert.ok(Math.abs(a * 4 + c * 2 + x - 4) < 1e-12);
+  assert.ok(Math.abs(b * 4 + d * 2 + y - 2) < 1e-12);
+});
+
+test('scale pivots survive round trips and hold their point while scaling and turning', () => {
+  const project = fixture(), board = project.artboards[0]!, clip = board.document.clips[0]!, pivot = { x: 4, y: 2 };
+  const tracks = ([['rotation', 0, Math.PI], ['scaleX', 1, 3], ['scaleY', 1, 2]] as const).map(([property, from, to]) =>
+    ({ target: 'artwork' as const, id: 'node-0', property, pivot, keys: [{ time: 0, value: from }, { time: 2, value: to }] }));
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, clips: [{ ...clip, tracks }] } }] };
+  const asset = decodeRuntimeAsset(encodeRuntimeAsset(compileRuntimeAsset(decodeProject(encodeProject(authored)))));
+  assert.deepEqual(asset.artboards[0]!.clips[0]!.tracks, tracks);
+  for (const time of [0, 0.4, 1, 1.7, 2]) {
+    const [a, b, c, d, x, y] = evaluateRuntimeClip(asset, board.id, clip.id, time).artwork.get('node-0')!.world;
+    assert.ok(Math.abs(a * 4 + c * 2 + x - 4) < 1e-12 && Math.abs(b * 4 + d * 2 + y - 2) < 1e-12);
+  }
 });
 
 test('ordered clip events survive project and runtime round trips, with strict v1 compatibility', () => {

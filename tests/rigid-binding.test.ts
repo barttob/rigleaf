@@ -366,8 +366,11 @@ test('duplicate copies subtree attachments and delete removes only subtree bindi
   assert.notEqual(copy.id, 'outer');
   assert.notEqual(leaf.id, 'leaf');
   assert.equal(doc.bindings.size, 4);
-  assert.equal(doc.bindings.get(copy.id)!.boneId, a);
-  assert.equal(doc.bindings.get(leaf.id)!.boneId, b);
+  // The whole skeleton's artwork was copied, so the copy has its own bones.
+  assert.equal(doc.bindings.get(copy.id)!.boneId, 'bone-3');
+  assert.equal(doc.bindings.get(leaf.id)!.boneId, 'bone-4');
+  assert.equal(doc.bindings.get('outer')!.boneId, a);
+  assert.equal(doc.bindings.get('leaf')!.boneId, b);
   assert.equal(doc.bindings.get(copy.id)!.inverseBind, originalBindings.get('outer')!.inverseBind);
   assert.equal(leaf.commands, (doc.nodes.get('leaf') as PathNode).commands);
   assert.equal(leaf.paint, PAINT);

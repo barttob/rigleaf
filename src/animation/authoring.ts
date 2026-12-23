@@ -2,11 +2,47 @@ import { inverse } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
 import type { RigState } from '../rig/authoring.ts';
 import type { SceneNode, SvgScene } from '../scene/types.ts';
-import type { AnimationDefaults, ArtworkValues, TransformValues } from './clips.ts';
+import { easingFor, insertSample, sameKeyTime, stepSignChanges } from './clips.ts';
+import type { AnimationClip, AnimationDefaults, ArtworkValues, Keyframe, TransformValues } from './clips.ts';
 
 export interface KeyReference {
   readonly track: number;
   readonly time: number;
+}
+
+/** Anchor the earliest key exactly at the requested time, not old + (new - old). */
+export function movedTime(time: number, first: number, destination: number, duration: number): number {
+  const moved = destination + (time - first);
+  return sameKeyTime(moved,duration) ? duration : moved;
+}
+
+export function sortMovedKeys(keys: Keyframe[]): Keyframe[] {
+  keys.sort((a,b) => a.time - b.time);
+  for (let i = 1; i < keys.length; i++) {
+    if (sameKeyTime(keys[i-1]!.time,keys[i]!.time)) throw new Error('Key times overlap. Choose a free frame.');
+  }
+  return keys;
+}
+
+/** Shared by direct insertion and a numeric override inside an atomic transform. */
+export function keyChannel(scene: SvgScene, rig: RigState, clip: AnimationClip, target: 'artwork' | 'bone',
+  id: string, property: keyof ArtworkValues, key: Keyframe): AnimationClip {
+  if (key.easing) key = { ...key, easing: easingFor(property, key.easing) };
+  const tracks = [...clip.tracks];
+  const index = tracks.findIndex(track => track.target === target && track.id === id && track.property === property);
+  const old = tracks[index];
+  if (old) tracks[index] = { ...old, keys: stepSignChanges(property, insertSample(old.keys, key)) };
+  else {
+    if (target === 'bone' && property === 'opacity') throw new Error('Bones do not have animation opacity');
+    const keys = [key];
+    if (!sameKeyTime(key.time,0)) {
+      const defaults = animationDefaults(scene,rig);
+      const rest = (target === 'bone' ? defaults.bones : defaults.artwork)[id] as ArtworkValues;
+      if (rest[property] !== key.value) keys.unshift({time:0,value:rest[property]});
+    }
+    tracks.push(property === 'opacity' ? {target:'artwork', id, property, keys} : {target,id,property,keys:stepSignChanges(property,keys)});
+  }
+  return { ...clip, tracks };
 }
 
 /** QR decomposition: local = translation * rotation * scale * residual shear. */

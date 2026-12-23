@@ -100,10 +100,11 @@ test('acceptance arm binds, bends, resets, regenerates and rebinds through real 
     await page.locator('#automatic-cancel').click();
     assert.equal(await page.locator(`#stage [data-node-id="${arm}"]`).getAttribute('d'),original,'Cancel restores unbound authored geometry');
     await page.locator('#automatic-balanced').click(); await page.locator('#automatic-apply').click();
-    assert.match(await page.locator('#weighted-status').innerText(),/1 weighted paths/);
+    assert.match(await page.locator('#weighted-status').innerText(),/1 weighted path/);
     const rest = await geometry(page,arm);
     await page.locator('#weighted-spacing').fill('32'); await page.locator('#bind-weighted').click();
-    assert.equal(await page.locator('#deformation-warning').isVisible(),true,'Poor sampling is surfaced on the stage');
+    await page.locator('#inspector-content .geometry-warning').filter({hasText:'Deformation detail'}).waitFor();
+    assert.equal(await page.locator('#deformation-warning').isVisible(),false,'A sound pose shows no banner above the canvas');
     await page.locator('#undo').click();
     sameGeometry(await geometry(page,arm),rest);
     await page.locator('#toggle-mesh').click();

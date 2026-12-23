@@ -86,6 +86,53 @@ function intersects(a: Point,b: Point,c: Point,d: Point): boolean {
   return (cross(a,b,c)*cross(a,b,d) < 0 && cross(c,d,a)*cross(c,d,b) < 0)
     || onSegment(a,b,c) || onSegment(a,b,d) || onSegment(c,d,a) || onSegment(c,d,b);
 }
+const MAX_LOOP_CUTS = 64;
+/** Cut the loops a folded ring makes where it crosses itself, and drop repeated points. `kept` lists the surviving
+ * vertices in order, `loops` the pieces cut away, and `loopArea` the largest of them: what a viewer sees as a hole or twist. */
+export function untangleRing(ring: readonly Point[]): { readonly kept: readonly number[]; readonly loops: readonly (readonly number[])[]; readonly loopArea: number } {
+  const loops: (readonly number[])[] = [];
+  let kept: number[] = [], loopArea = 0;
+  const same = (a: number, b: number) => Math.hypot(ring[a]!.x-ring[b]!.x,ring[a]!.y-ring[b]!.y) < 1e-6;
+  const distinct = (indices: readonly number[]) => {
+    const result: number[] = [];
+    for (const index of indices) if (!result.length || !same(result[result.length-1]!,index)) result.push(index);
+    while (result.length > 1 && same(result[0]!,result[result.length-1]!)) result.pop();
+    return result;
+  };
+  /** Area of a closed run of vertices joined through the crossing point. */
+  const area = (points: readonly number[],through: Point) => {
+    let sum = 0, previous = through;
+    for (const index of points) { const p = ring[index]!; sum += (previous.x-through.x)*(p.y-through.y)-(p.x-through.x)*(previous.y-through.y); previous = p; }
+    return Math.abs(sum)/2;
+  };
+  kept = distinct(ring.map((_,index) => index));
+  for (let cuts = 0;cuts < MAX_LOOP_CUTS;cuts++) {
+    const n = kept.length;
+    let next: number[] | null = null;
+    for (let i = 0;i < n-2 && !next;i++) {
+      const a = ring[kept[i]!]!, b = ring[kept[i+1]!]!;
+      const left = Math.min(a.x,b.x)-1e-8, right = Math.max(a.x,b.x)+1e-8, top = Math.min(a.y,b.y)-1e-8, bottom = Math.max(a.y,b.y)+1e-8;
+      for (let j = i+2;j < n;j++) {
+        if (i === 0 && j === n-1) continue;
+        const c = ring[kept[j]!]!, d = ring[kept[(j+1)%n]!]!;
+        if ((c.x < left && d.x < left) || (c.x > right && d.x > right) || (c.y < top && d.y < top) || (c.y > bottom && d.y > bottom)) continue;
+        if (!intersects(a,b,c,d)) continue;
+        const from = cross(c,d,a), to = cross(c,d,b), t = from === to ? 1 : Math.max(0,Math.min(1,from/(from-to)));
+        const through = {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+        const loop = kept.slice(i+1,j+1), rest = [...kept.slice(j+1),...kept.slice(0,i+1)];
+        const loopSize = area(loop,through), restSize = area(rest,through), cutLoop = loopSize <= restSize;
+        loopArea = Math.max(loopArea,Math.min(loopSize,restSize));
+        next = distinct(cutLoop ? [...kept.slice(0,i+1),...kept.slice(j+1)] : loop);
+        loops.push(distinct(cutLoop ? loop : rest));
+        break;
+      }
+    }
+    if (!next) break;
+    kept = next;
+    if (kept.length < 3) break;
+  }
+  return {kept,loops,loopArea};
+}
 export function containsPoint(contour: readonly Point[], p: Point): boolean {
   let inside = false;
   for (let i = 0,j = contour.length-1;i < contour.length;j = i++) {

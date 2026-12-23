@@ -355,6 +355,54 @@ test('a locked descendant protects selected groups and parent-plus-child selecti
   assert.equal(document.setVisible('g', true), true);
 });
 
+test('placement preserves imported artboard coordinates and adopts metadata only on an empty board', () => {
+  const imported = { ...scene([leaf('shape')], { transform: [0, 2, -2, 0, 100, 50] }),
+    title: 'Figure', description: 'A character' };
+  const document = new ArtworkDocument(scene([]));
+  document.placeScene(imported, 'Figure', true);
+  assert.equal(document.scene.title, imported.title);
+  assert.equal(document.scene.description, imported.description);
+  const first = document.scene;
+  nearMatrix(first.root.transform, imported.root.transform);
+  nearMatrix(first.root.children[0]!.transform, IDENTITY);
+  const second = scene([leaf('detail')], { transform: [3, 0, 0, 4, -10, 12] });
+  document.placeScene(second, 'Detail');
+  const placed = document.nodes.get(document.selection[0]!)!;
+  nearMatrix(multiply(document.scene.root.transform, placed.transform), second.root.transform);
+  assert.equal(document.scene.title, imported.title);
+  assert.equal(document.scene.description, imported.description);
+  document.undo();
+  assert.equal(document.scene, first);
+});
+
+test('duplicate copies subtree tracks across clips as one reversible edit', () => {
+  const document = new ArtworkDocument(scene([group('g', [group('nested', [leaf('a')])]), leaf('outside')]));
+  document.setAnimating(true);
+  document.createClip('First');
+  document.insertKey('clip-1', 'artwork', 'g', 'opacity', 0, 0.5);
+  document.insertKey('clip-1', 'artwork', 'outside', 'x', 0, 4);
+  document.createClip('Second');
+  document.insertKey('clip-2', 'artwork', 'a', 'rotation', 1, 2, 'stepped');
+  document.setMode('setup');
+  document.select(['g', 'a']);
+  const before = document.clips;
+  document.duplicate();
+  const copy = document.selection[0]!;
+  const path = childIds(document, childIds(document, copy)[0]!)[0]!;
+  const after = document.clips;
+  assert.deepEqual(after[0]!.tracks, [...before[0]!.tracks, { ...before[0]!.tracks[0], id: copy }]);
+  assert.deepEqual(after[1]!.tracks, [...before[1]!.tracks, { ...before[1]!.tracks[0], id: path }]);
+  document.undo();
+  assert.equal(document.clips, before);
+  assert.equal(document.nodes.has(path), false);
+  document.redo();
+  assert.equal(document.clips, after);
+  assert.equal(document.nodes.has(path), true);
+  document.setAnimating(true);
+  document.insertKey('clip-2', 'artwork', path, 'rotation', 1, 3);
+  assert.deepEqual(document.clips[1]!.tracks.map(track => track.keys.at(-1)!.value), [2, 3]);
+});
+
 test('duplicate clones top-level subtrees with fresh IDs and shared geometry, paints and clips', () => {
   const original = scene([
     leaf('edit-1'),
@@ -465,6 +513,32 @@ test('ungroup composes local transforms numerically and retains child and clip i
   document.undo();
   assert.equal(document.scene, original);
   assert.deepEqual(document.selection, ['g']);
+});
+
+test('ungroup protects keyed local transforms without blocking unchanged descendant frames or opacity', () => {
+  const original = scene([group('safe', [leaf('other')]), group('g', [group('nested', [leaf('a')])], { transform: MOVE })]);
+  const document = new ArtworkDocument(original);
+  document.setAnimating(true);
+  document.createClip('First');
+  document.insertKey('clip-1', 'artwork', 'a', 'x', 1, 40);
+  document.insertKey('clip-1', 'artwork', 'nested', 'opacity', 1, 0.5);
+  document.createClip('Second');
+  document.insertKey('clip-2', 'artwork', 'nested', 'x', 1, 20);
+  document.setMode('setup');
+  document.select(['safe', 'g']);
+  const before = document.clips;
+  assert.throws(() => document.ungroup(), /transform animation/);
+  assert.equal(document.scene, original);
+  assert.equal(document.clips, before);
+  assert.deepEqual(document.selection, ['safe', 'g']);
+  document.setAnimating(true);
+  document.deleteClip('clip-2');
+  document.setMode('setup');
+  const retained = document.clips;
+  assert.equal(document.ungroup(), true);
+  assert.equal(document.clips, retained);
+  nearMatrix(document.nodes.get('nested')!.transform, MOVE);
+  assert.equal(document.parentId('a'), 'nested');
 });
 
 test('ungroup rejects mixed invalid groups atomically rather than flattening compositing', () => {

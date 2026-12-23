@@ -16,6 +16,7 @@ export interface ShortcutGroup {
 export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   { title: 'General', shortcuts: [
     { keys: [['?']], action: 'Show keyboard shortcuts' },
+    { keys: [['Mod', 'S']], action: 'Download project backup' },
     { keys: [['Mod', 'Z']], action: 'Undo' },
     { keys: [['Mod', 'Shift', 'Z'], ['Mod', 'Y']], action: 'Redo' },
     { keys: [['Esc']], action: 'Deselect, cancel the current drag, or close a dialog or menu' },
@@ -29,6 +30,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     { keys: [['W']], action: 'Paint weights' },
   ] },
   { title: 'Artwork and bones', shortcuts: [
+    { keys: [['Mod', 'X']], action: 'Cut layers, or selected keys in the timeline' },
+    { keys: [['Mod', 'C'], ['Mod', 'V']], action: 'Copy / paste layers, also between artboards, or selected keys in the timeline' },
+    { keys: [['Mod', 'V']], action: 'Import copied SVG markup' },
+    { keys: [['Mod', 'A']], action: 'Select all layers, or all keys in the timeline' },
     { keys: [['Mod', 'D']], action: 'Duplicate selection' },
     { keys: [['Delete'], ['Backspace']], action: 'Delete selection, or the selected bone and its descendants' },
     { keys: [['Mod', 'G']], action: 'Group' },
@@ -41,15 +46,25 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   ] },
   { title: 'Canvas', shortcuts: [
     { keys: [['F']], action: 'Fit the artboard in view' },
+    { keys: [['Shift', 'F']], action: 'Hide or restore side panels' },
     { keys: [['←', '→', '↑', '↓']], action: 'Nudge selection 1 unit' },
     { keys: [['Shift', '←', '→', '↑', '↓']], action: 'Nudge selection 10 units' },
+    { keys: [['Shift', 'Drag']], action: 'Stretch a bone while dragging its tip in Pose or Animate' },
+    { keys: [['Alt', 'Drag']], action: 'Pull a joint off its parent bone' },
     { keys: [['Space', 'Drag'], ['Middle-drag']], action: 'Pan' },
     { keys: [['Wheel']], action: 'Zoom at the pointer' },
+    { keys: [['Two fingers']], action: 'Zoom and pan on a touchscreen' },
     { keys: [['Shift', 'Click'], ['Mod', 'Click']], action: 'Add to or remove from the selection' },
     { keys: [['Right-click'], ['Menu'], ['Shift', 'F10']], action: 'Context menu for the item under the pointer' },
   ] },
-  { title: 'Timeline', scope: 'With the timeline focused, in Animate', shortcuts: [
+  { title: 'Animate', scope: 'On the canvas or timeline', shortcuts: [
     { keys: [['Space']], action: 'Play / pause' },
+    { keys: [[','], ['.']], action: 'Previous / next frame' },
+    { keys: [['Shift', ','], ['Shift', '.']], action: 'Back / forward 10 frames' },
+    { keys: [['Home'], ['End']], action: 'Start / end of the clip' },
+  ] },
+  { title: 'Timeline', scope: 'With the timeline focused, in Animate', shortcuts: [
+    { keys: [['←'], ['→']], action: 'Previous / next frame (Shift moves 10)' },
     { keys: [['Delete'], ['Backspace']], action: 'Delete selected keys' },
     { keys: [['Shift', 'Click'], ['Mod', 'Click']], action: 'Add a key to or remove it from the selection' },
     { keys: [['Drag']], action: 'Box-select keys on empty lanes (Shift adds)' },
@@ -62,7 +77,8 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     { keys: [['Home'], ['End']], action: 'First / last item' },
     { keys: [['→']], action: 'Expand, then go to the first child' },
     { keys: [['←']], action: 'Collapse, then go to the parent' },
-    { keys: [['Enter'], ['Space']], action: 'Select the focused bone' },
+    { keys: [['Enter'], ['Space']], action: 'Select the focused item (in Animate, Space plays instead)' },
+    { keys: [['Drag']], action: 'Reorder layers within their group, in Setup' },
   ] },
   { title: 'Number fields', shortcuts: [
     { keys: [['Drag ↕']], action: 'Scrub the value' },
