@@ -8,7 +8,7 @@ import { MAX_CONTOUR_SAMPLES, samplePathGeometry } from '../src/geometry/deforma
 import { createRigBone, deleteRigBone, EMPTY_RIG, evaluateRig, renameRigBone, resetRigPose, setRigLocal } from '../src/rig/authoring.ts';
 import type { RigState } from '../src/rig/authoring.ts';
 import { automaticWeightScale, automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING,
-  normalizeWeights, rebindWeightedRest, transformWeighted } from '../src/rig/weighted.ts';
+  normalizeWeights, rebindWeightedRest, transformWeighted, withWeightedBones } from '../src/rig/weighted.ts';
 import type { EvaluatedWeightedPart, WeightedBinding } from '../src/rig/weighted.ts';
 import type { PaintStyle, PathNode } from '../src/scene/types.ts';
 
@@ -102,6 +102,60 @@ test('artwork beside one bone ignores a distant one, while limbs across the join
   }
   const limb = createWeightedBinding(path('M60 96 H220 V124 H60 Z'), IDENTITY, rig, 4);
   assert.ok(limb.parts[0]!.contours[0]!.some(sample => sample.influences.length === 2), 'the elbow still shares both bones');
+});
+
+test('artwork follows its own limb, never a neighbour that crosses or passes close by', () => {
+  // Two hanging tentacles whose tips cross, and an unrelated bone lying right across the first one.
+  let rig = createRigBone(EMPTY_RIG, 'a1', null, { x: 0, y: 0 }, { x: 0, y: 60 });
+  rig = createRigBone(rig, 'a2', 'a1', { x: 0, y: 60 }, { x: 25, y: 120 });
+  rig = createRigBone(rig, 'b1', null, { x: 30, y: 0 }, { x: 30, y: 60 });
+  rig = createRigBone(rig, 'b2', 'b1', { x: 30, y: 60 }, { x: 5, y: 120 });
+  rig = createRigBone(rig, 'across', null, { x: -40, y: 30 }, { x: 60, y: 30 });
+  const line = (d: string) => createWeightedBinding(path(d, { fill: null, stroke: '#222', strokeWidth: 16 }), IDENTITY, rig, 4);
+  const used = (binding: WeightedBinding) => [...new Set(binding.parts.flatMap(part => part.contours.flat().flatMap(sample => sample.influences.map(item => binding.boneIds[item.bone]!))))].sort();
+  const first = line('M0 0 L0 60 L25 120'), second = line('M30 0 L30 60 L5 120');
+  assert.deepEqual(used(first), ['a1', 'a2']);
+  assert.deepEqual(used(second), ['b1', 'b2']);
+  const bent = evaluateWeighted(second, setRigLocal(rig, 'a2', transform(60, 0, 1.2), 'pose'), 'pose');
+  bent.parts.flatMap(part => part.contours.flat()).forEach((point, i) => near(point, points(second)[i]!)); // Bending a neighbour moves nothing.
+  // One pair of trousers covers two separate legs, so it needs both.
+  const trousers = createWeightedBinding(path('M-10 0 H40 V60 H22 V20 H8 V60 H-10 Z'), IDENTITY, deleteRigBone(rig, 'across'), 4);
+  assert.deepEqual(used(trousers).filter(id => id.endsWith('1')), ['a1', 'b1']);
+  // Artwork no bone runs through still follows what is nearest.
+  assert.deepEqual(used(createWeightedBinding(path('M-30 40 H-20 V50 H-30 Z'), IDENTITY, deleteRigBone(rig, 'across'), 4)), ['a1']);
+});
+
+test('changing the bones that bend artwork keeps hand corrections except for a removed bone', () => {
+  const rig = createRigBone(elbow(), 'near', null, { x: 0, y: 30 }, { x: 160, y: 30 });
+  const automatic = createWeightedBinding(path('M0 -10 H160 V10 H0 Z'), IDENTITY, rig, 8), index = (id: string) => automatic.boneIds.indexOf(id);
+  assert.deepEqual(automatic.automatic!.bones.map(bone => bone.boneId), ['lower', 'upper']);
+  const painted: WeightedBinding = { ...automatic, manual: ['0:0:0', '0:0:1'], parts: [{ ...automatic.parts[0]!, contours: [automatic.parts[0]!.contours[0]!.map((sample, i) => i > 1 ? sample
+    : { ...sample, influences: i ? [{ bone: index('lower'), weight: 1 }] : [{ bone: index('upper'), weight: 0.6 }, { bone: index('lower'), weight: 0.4 }] })] }] };
+  const added = withWeightedBones(painted, rig, new Set(['upper', 'lower', 'near']));
+  assert.deepEqual(added.manual, painted.manual);
+  assert.deepEqual(added.parts[0]!.contours[0]![0]!.influences, painted.parts[0]!.contours[0]![0]!.influences);
+  const removed = withWeightedBones(painted, rig, new Set(['upper']));
+  assert.deepEqual(removed.manual, ['0:0:0'], 'a point that belonged only to the removed bone becomes automatic again');
+  for (const sample of removed.parts[0]!.contours[0]!) assert.deepEqual(sample.influences, [{ bone: index('upper'), weight: 1 }]);
+});
+
+test('an outline thinning to nothing at a point is not reported, a real fold is, once', () => {
+  const rig = oneBone(), base = createWeightedBinding(path('M0 0 H60 V60 H0 Z', { stroke: '#222', strokeWidth: 4, lineJoin: 'miter' }), IDENTITY, rig, 4);
+  // Move single points in the bone's frame by giving them a second bone that slides.
+  const sliding = createRigBone(rig, 'slide', null, { x: 0, y: 0 }, { x: 10, y: 0 }), index = [...sliding.bones].map(bone => bone.id).sort().indexOf('slide');
+  const bound = createWeightedBinding(path('M0 0 H60 V60 H0 Z', { stroke: '#222', strokeWidth: 4, lineJoin: 'miter' }), IDENTITY, sliding, 4);
+  const pulled = (vertices: number, by: number) => {
+    const binding: WeightedBinding = { ...bound, parts: bound.parts.map(part => ({ ...part, contours: part.contours.map((ring, c) => ring.map(sample => ({ ...sample,
+      influences: [{ bone: part.layer === 'stroke' && c === 1 && Math.abs(sample.point.x - 2) < 1e-6 && Math.abs(sample.point.y - 30) < vertices ? index : 1 - index, weight: 1 }] }))) })) };
+    return evaluateWeighted(binding, setRigLocal(sliding, 'slide', transform(-by, 0), 'pose'), 'pose').warnings;
+  };
+  assert.deepEqual(base.warnings, []);
+  assert.deepEqual(pulled(3, 5), [], 'a speck of outline slipping past its edge');
+  assert.match(pulled(25, 12).join(' '), /edges of this shape cross/);
+  const limb = createWeightedBinding(path('M0 -14 H160 V14 H0 Z', { stroke: '#222', strokeWidth: 4 }), IDENTITY, elbow(), 4);
+  const folded = evaluateWeighted(limb, setRigLocal(elbow(), 'lower', transform(80, 0, 3.05), 'pose'), 'pose').warnings;
+  assert.equal(folded.length, 1, folded.join(' | '));
+  assert.match(folded[0]!, /^This shape folds over itself/);
 });
 
 test('fitted spacing gets finer for thin lines and coarser for outlines beyond the sample budget', () => {
@@ -229,12 +283,12 @@ test('degenerate and folded poses warn but stay drawable', () => {
   const rig = oneBone(), binding = createWeightedBinding(path(), IDENTITY, rig, 8);
   const collapsed = setRigLocal(rig, 'bone-z', transform(12, 17, 0, 0.001, 1), 'pose');
   const pinched = evaluateWeighted(binding, collapsed, 'pose');
-  assert.match(pinched.warnings.join(' '), /pinching|degenerate/);
+  assert.match(pinched.warnings.join(' '), /squeezed almost flat/);
   assert.ok(pinched.parts[0]!.triangles.length > 0);
   assert.equal(pinched.parts[0]!.contours[0]!.length, binding.parts[0]!.contours[0]!.length);
   const inverted = setRigLocal(rig, 'bone-z', transform(12, 17, 0, -1, 1), 'pose');
   const folded = evaluateWeighted(binding, inverted, 'pose');
-  assert.match(folded.warnings.join(' '), /folds|inverted/);
+  assert.match(folded.warnings.join(' '), /turned inside out/);
   assert.ok(folded.parts[0]!.triangles.length > 0);
   assert.ok(folded.parts[0]!.contours[0]!.every(point => Number.isFinite(point.x) && Number.isFinite(point.y)));
 });
@@ -449,10 +503,10 @@ test('inside hard envelopes balanced weights follow r²/(d²+r²) using segment 
   rig = createRigBone(rig, 'short', null, { x: 20, y: -20 }, { x: 30, y: -20 });
   const spacing = 8;
   const source = createWeightedBinding(path('M0 0 H40 V40 H0 Z'), IDENTITY, rig, spacing);
-  const radius = automaticWeightScale(source, rig);
   const binding = automaticWeightedBinding(source, rig, {
     preset: 'balanced', bones: source.boneIds.map(boneId => ({ boneId, range: 1e9, softness: 0 })),
   });
+  const radius = automaticWeightScale(binding, rig);
   const bones = new Map(evaluateRig(rig, 'setup').map(bone => [bone.id, bone]));
   const segmentDistance = (point: Point, start: Point, end: Point): number => {
     const dx = end.x - start.x, dy = end.y - start.y;

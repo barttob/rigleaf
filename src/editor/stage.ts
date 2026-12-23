@@ -555,7 +555,6 @@ export class ArtworkStage {
   get deformationWarnings(): readonly { readonly nodeId: string; readonly message: string }[] {
     return [...this.weightedFrames].flatMap(([nodeId, frame]) => {
       const problems = frame.warnings.filter(isPoseWarning);
-      if (frame.parts.length === 1) problems.forEach((text, index) => { problems[index] = text.replace(/^Part 1: /, ''); });
       return problems.length ? [{ nodeId, message: problems.join(' ') }] : [];
     });
   }

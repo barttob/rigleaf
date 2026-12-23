@@ -654,7 +654,7 @@ test('gradient fill and overlapping stroke retain their bind material frames thr
     doc.setBoneLocal(bone.id, [local[0] * .001, local[1] * .001, local[2], local[3], local[4], local[5]]);
   }
   const pinched = evaluateWeighted(doc.weightedBindings.get('a')!, doc.rig, 'pose');
-  assert.ok(pinched.warnings.some(warning => /pinching/.test(warning)));
+  assert.ok(pinched.warnings.some(warning => /squeezed almost flat/.test(warning)));
   assert.ok(pinched.parts.every(part => part.contours[0]!.length > 3 && part.triangles.length > 0 && part.gradient!.patches.length > 0),
     'Damaged poses warn but keep their gradient, never vanish or turn into a flat replacement color');
 });

@@ -1,6 +1,6 @@
 import { IDENTITY, inverse, multiply, transformPoint } from '../math/affine.ts';
 import type { Affine, Point } from '../math/affine.ts';
-import { assertSimpleShape, untangleRing } from '../geometry/contours.ts';
+import { assertSimpleShape, containsPoint, untangleRing } from '../geometry/contours.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { captureMaterialGradient, gradientPatches, type GradientPatch, type MaterialGradient } from '../geometry/material-gradient.ts';
 import { assertDisjointParts, coarseSpacingWarnings, evenTriangles, minimumWidth, samplePathGeometry, triangulateContours } from '../geometry/deformation.ts';
@@ -8,6 +8,7 @@ import type { PathNode, SvgScene } from '../scene/types.ts';
 import { evaluateRig } from './authoring.ts';
 import type { EvaluatedRigBone, RigMode, RigState } from './authoring.ts';
 import { bentJoints, creaseRing } from './crease.ts';
+import { limbBones } from './limb.ts';
 import { skinPoint } from './skinning.ts';
 import type { Influence } from './skinning.ts';
 
@@ -26,6 +27,7 @@ export interface AutomaticWeightSettings {
   readonly preset: AutomaticWeightPreset;
   /** Continuous falloff from tighter (0) through recommended (0.5) to smoother (1); defaults from preset. */
   readonly blend?: number;
+  /** Only these bones bend the artwork; painting can still add others by hand. */
   readonly bones: readonly BoneWeightEnvelope[];
 }
 const AUTOMATIC_WARNING = 'Automatic weighting: ';
@@ -127,42 +129,55 @@ export function presetForBlend(blend: number): AutomaticWeightPreset {
 
 /** How far each bone must reach to cover the samples it is nearest to, plus a typical
  * half-thickness used as the inverse-distance scale (independent of sample spacing). */
-function geometryFit(binding: WeightedBinding, bones: readonly EvaluatedRigBone[]): { reach: Map<string, number>; thickness: number } {
-  const reach = new Map<string, number>(), distances: number[] = [];
+function geometryFit(binding: WeightedBinding, bones: readonly EvaluatedRigBone[]): { reach: Map<string, number>; closest: readonly number[]; thickness: number } {
+  const reach = new Map<string, number>(), distances: number[] = [], closest = bones.map(() => Infinity);
   for (const part of binding.parts) for (const ring of part.contours) for (const sample of ring) {
     const each = bones.map(bone => distanceToBone(sample.point, bone));
     const distance = Math.min(...each);
     distances.push(distance);
     // Equally near bones (a shared joint, overlapping bones) both cover the sample.
     each.forEach((value, index) => {
+      closest[index] = Math.min(closest[index]!, value);
       if (value <= distance + 1e-9 * Math.max(1, distance)) reach.set(bones[index]!.id, Math.max(reach.get(bones[index]!.id) ?? 0, distance));
     });
   }
   distances.sort((a, b) => a - b);
   const thickness = Math.max(0.5, binding.spacing / 2, distances[Math.floor(distances.length / 2)] ?? 0);
-  return { reach, thickness };
+  return { reach, closest, thickness };
 }
 
 /** Inverse-distance scale used by automatic weighting: the binding's median half-thickness. */
 export function automaticWeightScale(binding: WeightedBinding, rig: RigState): number {
-  return geometryFit(binding, bonesFor(rig, 'setup')).thickness;
+  const listed = binding.automatic && new Set(binding.automatic.bones.map(bone => bone.boneId));
+  return geometryFit(binding, bonesFor(rig, 'setup').filter(bone => !listed || listed.has(bone.id))).thickness;
+}
+
+/** The bones of the limb this artwork follows. */
+export function suggestedBones(binding: WeightedBinding, rig: RigState): ReadonlySet<string> {
+  return limbBones(binding.parts.map(part => part.contours[0]!.map(sample => sample.point)), bonesFor(rig, 'setup'));
 }
 
 /** Recommended envelopes: explicit bone influence wins; otherwise each bone reaches just past the
- * artwork it is nearest to, scaled by the blend. A bone nearest to none of it has no part in bending it and
- * reaches only artwork it practically touches. Without a binding, bone length is the fallback. */
+ * artwork it is nearest to, scaled by the blend. Without a binding, bone length is the fallback.
+ * `chosen` lists the bones to use; otherwise a binding keeps its bones, and new artwork gets those of its limb. */
 export function automaticWeightSettings(rig: RigState, spacing: number, preset: AutomaticWeightPreset = 'balanced',
-  binding?: WeightedBinding, blend?: number): AutomaticWeightSettings {
+  binding?: WeightedBinding, blend?: number, chosen?: ReadonlySet<string>): AutomaticWeightSettings {
   if (!['tight', 'balanced', 'smooth'].includes(preset)) throw new Error('Unknown automatic weighting preset');
   const amount = blendOf(blend === undefined ? { preset } : { preset, blend });
   const scale = lerp3(amount, 1.1, 1.35, 2), softness = lerp3(amount, 0.25, 0.5, 0.85);
-  const bones = bonesFor(rig, 'setup'), fit = binding ? geometryFit(binding, bones) : null;
+  const every = bonesFor(rig, 'setup');
+  let use = chosen ?? (binding && new Set(binding.automatic?.bones.map(bone => bone.boneId)));
+  if (binding && !every.some(bone => use!.has(bone.id))) use = suggestedBones(binding, rig);
+  const bones = use ? every.filter(bone => use.has(bone.id)) : every, fit = binding ? geometryFit(binding, bones) : null;
   const definitions = new Map(rig.bones.map(bone => [bone.id, bone]));
   return Object.freeze({ preset: blend === undefined ? preset : presetForBlend(amount), ...(blend === undefined ? {} : { blend: amount }),
-    bones: Object.freeze(bones.map(bone => {
+    bones: Object.freeze(bones.map((bone, index) => {
       const explicit = definitions.get(bone.id)?.influence;
       const length = Math.hypot(bone.end.x - bone.start.x, bone.end.y - bone.start.y);
-      const best = fit ? (fit.reach.get(bone.id) ?? 0) : length;
+      // A bone picked out of a larger skeleton reaches into the artwork from wherever it lies. When every bone is
+      // listed nobody picked, so those nearest to none of the artwork leave it alone.
+      const picked = fit && bones.length < every.length ? fit.closest[index]! + fit.thickness : 0;
+      const best = fit ? fit.reach.get(bone.id) ?? picked : length;
       return Object.freeze({ boneId: bone.id,
         range: explicit?.range ?? Math.min(1e9, Math.max(spacing * 2, best * scale)),
         softness: explicit?.softness ?? softness });
@@ -187,7 +202,7 @@ function nearestBoneIndex(point: Point, bones: readonly EvaluatedRigBone[]): num
 
 /** Reweight only the existing fixed samples. A finite capsule gates softened inverse-distance
  * weights; its outer softness band uses smoothstep. No diffusion or contour resampling occurs.
- * Uncovered samples use exactly the nearest segment, with lexical ID tie-breaking. */
+ * Uncovered samples use exactly the nearest listed segment, with lexical ID tie-breaking. */
 export function automaticWeightedBinding(binding: WeightedBinding, rig: RigState, settings: AutomaticWeightSettings, keepManual = true): WeightedBinding {
   const bones = bonesFor(rig, 'setup');
   if (!bones.length) throw new Error('Create at least one bone before automatic weighting');
@@ -205,8 +220,10 @@ export function automaticWeightedBinding(binding: WeightedBinding, rig: RigState
     }
     byId.set(envelope.boneId, Object.freeze({ ...envelope }));
   }
+  if (!byId.size) throw new Error('Automatic weighting needs at least one bone');
+  const listed = bones.filter(bone => byId.has(bone.id));
   const amount = blendOf(settings);
-  const radius = geometryFit(binding, bones).thickness;
+  const radius = geometryFit(binding, listed).thickness;
   const exponent = lerp3(amount, 4, 2, 1);
   const manual = keepManual ? new Set(binding.manual ?? []) : new Set<string>();
   let uncovered = 0;
@@ -222,11 +239,11 @@ export function automaticWeightedBinding(binding: WeightedBinding, rig: RigState
       }
       let nearest = 0, nearestDistance = Infinity;
       const influences: Influence[] = [];
-      for (const bone of bones) {
+      for (const bone of listed) {
         const index = palette.get(bone.id)!, distance = distanceToBone(sample.point, bone);
         if (distance < nearestDistance) { nearest = index; nearestDistance = distance; }
-        const envelope = byId.get(bone.id);
-        if (!envelope || distance > envelope.range) continue;
+        const envelope = byId.get(bone.id)!;
+        if (distance > envelope.range) continue;
         const inner = envelope.range * (1 - envelope.softness);
         const t = distance <= inner ? 0 : (distance / envelope.range - (1 - envelope.softness)) / envelope.softness;
         const gate = 1 - t * t * (3 - 2 * t);
@@ -245,6 +262,22 @@ export function automaticWeightedBinding(binding: WeightedBinding, rig: RigState
   const { manual: _discarded, ...rest } = binding;
   return Object.freeze({ ...rest, boneIds: samePalette ? binding.boneIds : boneIds, inverseBinds, parts, warnings: Object.freeze(warnings), automatic,
     ...(manual.size ? { manual: Object.freeze([...manual].sort()) } : {}) });
+}
+
+/** Change which bones bend the artwork. Hand corrections stay, minus any influence of a removed bone. */
+export function withWeightedBones(binding: WeightedBinding, rig: RigState, boneIds: ReadonlySet<string>): WeightedBinding {
+  const manual = new Set(binding.manual ?? []);
+  const parts = binding.parts.map((part, p) => ({ ...part, contours: part.contours.map((ring, c) => ring.map((sample, v) => {
+    const key = `${p}:${c}:${v}`;
+    if (!manual.has(key)) return sample;
+    const listed = new Set(binding.automatic?.bones.map(bone => bone.boneId));
+    // A bone painted in by hand was never listed, so unticking another one leaves it alone.
+    const kept = sample.influences.filter(({ bone }) => boneIds.has(binding.boneIds[bone]!) || !listed.has(binding.boneIds[bone]!));
+    if (!kept.length) { manual.delete(key); return sample; }
+    return kept.length === sample.influences.length ? sample : { point: sample.point, influences: normalizeWeights(kept, binding.boneIds.length, kept[0]!.bone) };
+  })) }));
+  const { manual: _previous, ...rest } = binding, source: WeightedBinding = { ...rest, parts, ...(manual.size ? { manual: [...manual].sort() } : {}) };
+  return automaticWeightedBinding(source, rig, automaticWeightSettings(rig, binding.spacing, binding.automatic?.preset ?? 'balanced', source, binding.automatic?.blend, boneIds));
 }
 
 function mesh(part: WeightedPart): RestMesh {
@@ -328,8 +361,33 @@ function unpaintedInfluences(binding: WeightedBinding, rig: RigState): ReadonlyM
   return result;
 }
 
-/** Loops smaller than this share of a ring's rest area are too small to notice. */
+/** Pose problems in the words people read next to the layer's name. */
+const FAULTS = {
+  folds: 'This shape folds over itself. Bend it less or adjust its weights.',
+  flat: 'This shape is squeezed almost flat. Bend or squash it less.',
+  hole: 'The edges of this shape cross. Bend it less or adjust its weights.',
+  reversed: 'This shape is turned inside out. Check for a negative bone scale.',
+  overlap: 'Separate pieces of this shape overlap. Bend it less.',
+  gradient: 'The gradient of this shape cannot be drawn in this pose. Bend it less.',
+} as const;
+/** Loops and crossings smaller than this share of a shape's rest area are too small to notice. */
 const VISIBLE_LOOP = 0.0025;
+/** Area of a hole's edge that has slipped past the outer edge, as a strip along the outside. */
+function escapedArea(outer: readonly Point[], hole: readonly Point[]): number {
+  let area = 0;
+  hole.forEach((point, index) => {
+    if (containsPoint(outer, point)) return;
+    let distance = Infinity;
+    for (let i = 0; i < outer.length; i++) {
+      const a = outer[i]!, b = outer[(i + 1) % outer.length]!, dx = b.x - a.x, dy = b.y - a.y, length2 = dx * dx + dy * dy;
+      const t = length2 ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2)) : 0;
+      distance = Math.min(distance, Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy));
+    }
+    const before = hole[(index + hole.length - 1) % hole.length]!, after = hole[(index + 1) % hole.length]!;
+    area += distance * (Math.hypot(point.x - before.x, point.y - before.y) + Math.hypot(point.x - after.x, point.y - after.y)) / 2;
+  });
+  return area;
+}
 function ringArea(ring: readonly Point[]): number {
   let sum = 0;
   for (let i = 0; i < ring.length; i++) { const a = ring[i]!, b = ring[(i + 1) % ring.length]!; sum += a.x * b.y - b.x * a.y; }
@@ -344,7 +402,7 @@ function posedMesh(id: string, fill: string, rest: RestMesh, contours: readonly 
   let fault: string | null = null, offset = 0;
   const source: number[] = [], folds: number[] = [], kept = contours.map((ring, index) => {
     const untangled = untangleRing(ring);
-    if (untangled.loopArea > VISIBLE_LOOP * ringArea(rest.contours[index]!)) fault = 'Deformation folds or intersects contours; reduce the bend or revise weights';
+    if (untangled.loopArea > VISIBLE_LOOP * ringArea(rest.contours[index]!)) fault = FAULTS.folds;
     for (const vertex of untangled.kept) source.push(offset + vertex);
     // Folded-over pieces are drawn first, under the main surface.
     if (index === 0) for (const loop of untangled.loops) if (loop.length > 2) {
@@ -353,10 +411,16 @@ function posedMesh(id: string, fill: string, rest: RestMesh, contours: readonly 
     offset += ring.length;
     return untangled.kept.map(vertex => ring[vertex]!);
   });
-  const message = (error: unknown) => error instanceof Error ? error.message : 'Invalid deformed contour';
-  if (!fault) try { assertSimpleShape({ id, fill, contours: kept }); } catch (error) { fault = message(error); }
+  if (!fault) try { assertSimpleShape({ id, fill, contours: kept }); } catch {
+    if (kept.some(ring => ring.length < 3 || ringArea(ring) < 1e-8)) fault = FAULTS.flat;
+    else {
+      // An outline thinning to nothing for a moment is not worth a warning; a hole poking out of its shape is.
+      const escaped = kept.slice(1).reduce((sum, hole) => sum + escapedArea(kept[0]!, hole), 0);
+      if (escaped > VISIBLE_LOOP * ringArea(rest.contours[0]!) || (kept.length > 2 && !escaped)) fault = FAULTS.hole;
+    }
+  }
   try { return { triangles: [...folds, ...triangulateContours(kept).map(vertex => source[vertex]!)], fault }; }
-  catch (error) { return { triangles: folds, fault: fault ?? message(error) }; }
+  catch { return { triangles: folds, fault: fault ?? FAULTS.flat }; }
 }
 
 /** Returns artboard contours, independent of any current rigid ancestor. Never resample a pose.
@@ -371,6 +435,8 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
   const warnings = [...binding.warnings];
   const creases = mode === 'pose' ? bentJoints(binding, palette, bonesFor(rig, 'setup')) : [];
   const unpainted = creases.length ? unpaintedInfluences(binding, rig) : null;
+  // Fill and outline usually share a problem, which is worth saying once.
+  const warn = (message: string) => { if (!warnings.includes(message)) warnings.push(message); };
   const parts = binding.parts.map((part, partIndex): EvaluatedWeightedPart => {
     const rest = mesh(part);
     if (mode === 'setup') return { fill: part.fill, opacity: part.opacity, ...(part.layer ? { layer: part.layer } : {}),
@@ -399,17 +465,16 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
     });
     const posed = posedMesh(binding.nodeId, part.fill, rest, contours);
     let triangles = posed.triangles;
-    if (posed.fault) warnings.push(`Part ${partIndex + 1}: ${posed.fault}`);
-    if (folding || pinching) {
-      warnings.push(`Part ${partIndex + 1}: LBS ${folding ? 'folds or local orientation inversion' : 'pinching or degenerate local transforms'}; reduce the bend or rebind with finer spacing`);
-    }
+    if (folding) warn(FAULTS.reversed);
+    else if (posed.fault) warn(posed.fault);
+    else if (pinching) warn(FAULTS.flat);
     let gradient: EvaluatedWeightedPart['gradient'];
     if (part.gradient) {
       try {
         triangles = evenTriangles(contours.flat(), triangles);
         gradient = { ...part.gradient, patches: gradientPatches(part.gradient, rest.contours, contours, triangles) };
-      } catch (error) {
-        warnings.push(`Part ${partIndex + 1}: ${error instanceof Error ? error.message : 'Invalid material gradient'}`);
+      } catch {
+        warn(FAULTS.gradient);
         triangles = NO_TRIANGLES;
         gradient = { ...part.gradient, patches: [] };
       }
@@ -420,8 +485,8 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
   if (mode === 'pose' && parts.length > 1) {
     try {
       assertDisjointParts(parts);
-    } catch (error) {
-      warnings.push(error instanceof Error ? error.message : 'Deformed filled parts overlap');
+    } catch {
+      warn(FAULTS.overlap);
     }
   }
   return { parts, warnings };

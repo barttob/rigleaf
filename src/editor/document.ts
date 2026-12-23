@@ -20,7 +20,7 @@ import { EMPTY_BINDINGS, evaluateRigid, rebindRigidRest } from '../rig/binding.t
 import type { RigidBindings, RigidBinding } from '../rig/binding.ts';
 import { readRigGuide } from '../rig/guide.ts';
 import type { RigGuideReport } from '../rig/guide.ts';
-import { automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING, rebindWeightedRest, transformWeighted } from '../rig/weighted.ts';
+import { automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING, rebindWeightedRest, suggestedBones, transformWeighted, withWeightedBones } from '../rig/weighted.ts';
 import type { AutomaticWeightSettings, WeightedBinding, WeightedBindings, WeightedEvaluation } from '../rig/weighted.ts';
 import { applyWeightStroke, setWeightedVertexWeight } from '../rig/weight-edit.ts';
 import type { WeightBrush, WeightVertex } from '../rig/weight-edit.ts';
@@ -865,6 +865,27 @@ export class ArtworkDocument {
       if (!sameTransform(transform, node.transform)) replacements.set(nodeId, [{ ...node, transform }]);
     }
     return this.replace('Apply automatic weights', replacements, this.selected, bindings, weighted);
+  }
+
+  /** Let a bone bend the selected weighted artwork, or stop it. Null picks each layer's own limb. */
+  setWeightedBone(boneId: string | null, enabled = true): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    let weighted: Map<string, WeightedBinding> | undefined;
+    for (const node of this.selectedPaths()) {
+      const binding = this.weightedBindings.get(node.id);
+      if (!binding) continue;
+      const bones = boneId === null ? new Set(suggestedBones(binding, this.rig))
+        : new Set(binding.automatic?.bones.map(bone => bone.boneId) ?? this.rig.bones.map(bone => bone.id));
+      if (boneId !== null) { if (enabled) bones.add(boneId); else bones.delete(boneId); }
+      if (!bones.size) throw new Error('At least one bone must bend this artwork. Use Detach weights to stop it bending.');
+      const next = withWeightedBones(binding, this.rig, bones);
+      if (sameWeightedBinding(binding, next)) continue;
+      weighted ??= new Map(this.weightedBindings);
+      weighted.set(node.id, next);
+    }
+    const name = this.rig.bones.find(bone => bone.id === boneId)?.name;
+    return weighted ? this.replace(boneId === null ? 'Use suggested bones' : `${enabled ? 'Add' : 'Remove'} bone ${name}`, new Map(), this.selected, this.bindings, weighted) : false;
   }
 
   unbindWeighted(): boolean {

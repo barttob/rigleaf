@@ -121,6 +121,30 @@ export class BindingControls {
     });
     weightedActions.append(auto,detachWeighted); weighted.append(weightedActions);
     weighted.append(make('p','selection-note',bound.length ? 'Resampling replaces all hand-painted weights. Use Automatic weighting to preview changes first.' : 'The shape bends as you move the bones. Dashed lines and clipped shapes cannot bend.'));
+    if (bound.length) {
+      const list = make('fieldset','bone-list'); list.id = 'weighted-bones'; list.disabled = !editable;
+      list.append(make('legend','','Bones that bend it'));
+      const usage = model.rig.bones.map(definition => ({definition,uses:bound.filter(binding => !binding.automatic || binding.automatic.bones.some(item => item.boneId === definition.id)).length}));
+      // Bones in use come first, so a long skeleton never hides them below the fold.
+      for (const {definition,uses} of [...usage.filter(item => item.uses),...usage.filter(item => !item.uses)]) {
+        const row = make('label','weight-check'),check = make('input');
+        check.type = 'checkbox'; check.value = definition.id; check.checked = uses === bound.length; check.indeterminate = uses > 0 && uses < bound.length;
+        check.addEventListener('change',() => {
+          const enabled = check.checked;
+          this.options.onCommand(enabled ? definition.name+' now bends this artwork.' : definition.name+' no longer bends this artwork.',
+            model => model.setWeightedBone(definition.id,enabled));
+          if (check.isConnected) { check.checked = !enabled; return; } // Rejected: the last bone stays.
+          // The inspector was rebuilt and the bone may have moved in the list; keep it focused and in view.
+          [...document.querySelectorAll<HTMLInputElement>('#weighted-bones input')].find(input => input.value === definition.id)?.focus();
+        });
+        row.append(check,definition.name); list.append(row);
+      }
+      weighted.append(list);
+      const suggest = make('button','quiet-button','Use suggested bones'); suggest.type = 'button'; suggest.id = 'weighted-suggest'; suggest.disabled = !editable;
+      suggest.title = 'Use only the bones of the limb each layer follows. Hand-painted weights stay.';
+      suggest.addEventListener('click',() => this.options.onCommand('Suggested bones applied.',document => document.setWeightedBone(null)));
+      weighted.append(suggest);
+    }
     for (const warning of new Set(bound.flatMap(binding => binding.warnings))) weighted.append(make('p','geometry-warning',warning));
     container.append(weighted);
     return container;

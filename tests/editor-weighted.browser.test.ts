@@ -75,6 +75,58 @@ function moved(actual: readonly number[], expected: readonly number[]): number {
   return actual.reduce((largest, value, index) => Math.max(largest, Math.abs(value - expected[index]!)), 0);
 }
 
+test('neighbouring limbs stay apart and the bone list changes which bones bend artwork', {timeout:30000}, async () => {
+  const server = await startEditorServer(0), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1600,height:1040}}); page.setDefaultTimeout(4000);
+    const errors: string[] = []; page.on('pageerror',error => errors.push(error.message));
+    await page.goto(server.url);
+    await page.locator('#svg-file').setInputFiles({name:'tentacles.svg',mimeType:'image/svg+xml',buffer:Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><path id="top" fill="none" stroke="#a6c" stroke-width="16" d="M40 60 H200"/><path id="low" fill="none" stroke="#c6a" stroke-width="16" d="M40 80 H200"/></svg>')});
+    await page.locator('#hierarchy').getByRole('treeitem',{name:'top',exact:true}).waitFor();
+    for (const y of [60,80]) {
+      await page.locator('#stage-host').click({position:{x:4,y:4}});
+      await page.locator('#new-root-bone').click(); await draw(page,40,120,y); await draw(page,120,200,y);
+    }
+    await page.locator('#tool-select').click();
+    const bones = await page.locator('#skeleton-tree [data-bone-id]').evaluateAll(items => items.map(item => item.getAttribute('data-bone-id')!));
+    assert.equal(bones.length,4);
+    const top = await select(page,'top');
+    await page.locator('#bind-weighted').click();
+    const list = page.locator('#weighted-bones'), ticked = () => list.locator('input:checked').evaluateAll(items => items.map(item => (item as HTMLInputElement).value));
+    assert.deepEqual(await ticked(),bones.slice(0,2),'only the limb itself bends it');
+    const rest = await artboardVertices(page,top);
+    await page.locator('#mode-pose').click();
+    assert.equal(await list.locator('input').first().isDisabled(),true,'bones are chosen in Setup');
+    await page.locator(`#skeleton-tree [data-bone-id="${bones[3]}"] > .tree-row`).click(); await field(page,'#bone-rotation','60');
+    close(await artboardVertices(page,top),rest,'Bending the neighbour leaves it alone');
+    // Letting the neighbour bend it, and undoing that.
+    await page.locator('#mode-setup').click(); await select(page,'top');
+    const neighbour = list.locator(`input[value="${bones[3]}"]`);
+    await neighbour.focus(); await page.keyboard.press('Space');
+    assert.deepEqual(await ticked(),[bones[0],bones[1],bones[3]]);
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLInputElement).value),bones[3],'keyboard focus stays in the list');
+    await page.locator('#mode-pose').click();
+    assert.ok(moved(await artboardVertices(page,top),rest) > 1);
+    await page.locator('#mode-setup').click(); await select(page,'top');
+    await page.locator('#weighted-suggest').click();
+    assert.deepEqual(await ticked(),bones.slice(0,2));
+    // The last bone cannot be unticked.
+    await list.locator(`input[value="${bones[1]}"]`).click(); await list.locator(`input[value="${bones[0]}"]`).click();
+    await page.locator('#status').filter({hasText:'At least one bone must bend this artwork'}).waitFor();
+    assert.deepEqual(await ticked(),[bones[0]]);
+    await page.locator('#undo').click();
+    assert.deepEqual(await ticked(),bones.slice(0,2));
+    // Points picked for correction are not marked over a pose, and are still picked back in Setup.
+    await page.locator('#tool-weights').click(); await page.locator('#weight-select-all').click();
+    const marked = page.locator('#mesh-overlay [data-weight-selected]');
+    assert.ok(await marked.count() > 10);
+    await page.locator('#mode-pose').click(); assert.equal(await marked.count(),0);
+    await page.locator('#mode-setup').click(); assert.ok(await marked.count() > 10);
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); await server.close(); }
+});
+
 test('acceptance arm binds, bends, resets, regenerates and rebinds through real controls', {timeout:30000}, async () => {
   const server = await startEditorServer(0), browser = await chromium.launch();
   try {
@@ -182,9 +234,8 @@ test('a weighted path inside a posed rigid group deforms only from its own bones
     await page.locator('#binding-bone').selectOption(separate); await page.locator('#bind-rigid').click();
     const arm = await select(page,'Continuous arm');
     await page.locator('#bind-weighted').click();
-    // Automatic weights reach every bone; remove the distant bone so only the arm chain drives the path.
+    // Automatic weights use only the arm's own chain, never the separate bone.
     await page.locator('#tool-weights').click(); await page.locator('#weight-bone').selectOption(separate);
-    await page.locator('#weight-select-all').click(); await page.locator('#weight-remove').click();
     assert.ok((await page.locator('#mesh-overlay circle[data-weight]').evaluateAll(elements =>
       elements.map(element => Number(element.getAttribute('data-weight'))))).every(weight => weight === 0));
     await page.locator('#tool-select').click();

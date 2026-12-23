@@ -40,6 +40,8 @@ export class WeightControls {
   private binding:WeightedBinding|undefined;
   private topology = '';
   private selected:readonly WeightVertex[] = [];
+  /** Vertices picked in Setup are not marked over a pose, where they cannot be edited. */
+  private selectedIn:'setup'|'pose' = 'setup';
   private operation:'select'|WeightBrush['operation'] = 'select';
   /** Null until the user sets one: the brush then fits the artboard's largest weighted layer, so it never
    * changes size when a stroke moves on to another layer. */
@@ -220,7 +222,7 @@ export class WeightControls {
       ? this.preview.settings.bones.find(envelope => envelope.boneId === (this.envelopeBone ?? this.lastBone))?.boneId ?? this.preview.settings.bones[0]?.boneId
       : model.rigSelection?.id;
     if (!boneId) return null;
-    return {nodeId:this.nodeId,boneId,vertices:this.selected,
+    return {nodeId:this.nodeId,boneId,vertices:this.selectedIn === model.mode ? this.selected : [],
       brush:this.preview || this.operation === 'select' ? null : {operation:this.operation,radius:this.radius,strength:this.strength,autoSmooth:this.autoSmooth}};
   }
 
@@ -232,7 +234,7 @@ export class WeightControls {
   }
 
   selectVertex(vertex:WeightVertex|null,additive:boolean):void {
-    this.sync();
+    this.selectedIn = this.sync()?.mode ?? 'setup';
     if (!vertex) { if (!additive) this.selected = []; }
     else if (additive) this.selected = this.selected.some(ref => sameVertex(ref,vertex))
       ? this.selected.filter(ref => !sameVertex(ref,vertex)) : [...this.selected,vertex];
@@ -291,7 +293,7 @@ export class WeightControls {
     const allVertices = binding.parts.flatMap((part,p) => part.contours.flatMap((ring,c) => ring.map((_,v) => ({part:p,contour:c,vertex:v}))));
     for (const [label,id,refs] of [['Select all','weight-select-all',allVertices],['Clear','weight-clear-selection',[]]] as const) {
       const button = make('button','quiet-button',label); button.type = 'button'; button.id = id;
-      button.addEventListener('click',() => { this.selected = refs; this.options.onViewChange(true); }); selection.append(button);
+      button.addEventListener('click',() => { this.selected = refs; this.selectedIn = model.mode; this.options.onViewChange(true); }); selection.append(button);
     }
     section.append(selection);
     const selectedWeights = this.selected.map(ref => binding.parts[ref.part]!.contours[ref.contour]![ref.vertex]!.influences);
