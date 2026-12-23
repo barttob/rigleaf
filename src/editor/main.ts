@@ -1086,9 +1086,16 @@ function removeLayers(label: string): boolean {
   } else status.textContent = label+which+', hidden.';
   return true;
 }
+/** Placed artwork lands where the user is looking. Art drawn on a canvas of the artboard's own size already lines up. */
+function centeredInView(scene: SvgScene): SvgScene {
+  if (!model || (scene.width === model.scene.width && scene.height === model.scene.height)) return scene;
+  const {x,y} = stage.viewCenter;
+  return {...scene,root:{...scene.root,transform:multiply([1,0,0,1,Math.round(x-scene.width/2),Math.round(y-scene.height/2)],scene.root.transform)}};
+}
+const ownSkeleton = (layers: number): string => layers === 1 ? ' with its own skeleton' : ' with their own skeleton';
 function duplicateLayers(): void {
   const bones = model?.rig.bones.length;
-  if (runCommand('Artwork duplicated.',doc => doc.duplicate()) && model!.rig.bones.length !== bones) status.textContent = 'Artwork duplicated with its own skeleton.';
+  if (runCommand('Artwork duplicated.',doc => doc.duplicate()) && model!.rig.bones.length !== bones) status.textContent = 'Artwork duplicated'+ownSkeleton(topSelection().length)+'.';
 }
 const textTarget = (event: Event) => (event.target as Element).closest?.('input:not([type="range"],[type="checkbox"],[type="radio"]),textarea,select,[contenteditable="true"]')
   || document.querySelector('dialog[open]') || fileBusy;
@@ -1139,7 +1146,7 @@ document.addEventListener('paste',event => {
   const bones = model?.rig.bones.length;
   const covered = layers.document === model && layers.ids.every(id => model!.nodes.has(id));
   if (!runCommand('Pasted '+layers.name+'.',doc => { result = doc.pasteLayers(layers); return true; })) return;
-  const pasted = 'Pasted '+layers.name+(model!.rig.bones.length !== bones ? ' with its own skeleton' : '');
+  const pasted = 'Pasted '+layers.name+(model!.rig.bones.length !== bones ? ownSkeleton(layers.ids.length) : '');
   if (result as string === 'unrigged') status.textContent = pasted+', but not every bone attachment. To bring a skeleton along, copy every layer attached to it.';
   else status.textContent = pasted+(covered ? ' on top of the original. Drag it or use the arrow keys to move it.' : '.');
 },{signal});
@@ -1338,8 +1345,10 @@ element<HTMLSelectElement>('artboard-list').addEventListener('change',event => {
   changeArtboards(() => workspace.switchTo(id));
 },{signal});
 element<HTMLInputElement>('artboard-name').addEventListener('change',event => {
-  const input = event.target as HTMLInputElement;
-  changeArtboards(() => { if (workspace.active) workspace.rename(workspace.active.id,input.value); },false);
+  const input = event.target as HTMLInputElement, before = workspace.active?.name;
+  void changeArtboards(() => { if (workspace.active) workspace.rename(workspace.active.id,input.value); },false).then(() => {
+    if (workspace.active && workspace.active.name !== before) status.textContent = 'Artboard renamed to “'+workspace.active.name+'”.';
+  });
   input.value = workspace.active?.name ?? '';
 },{signal});
 element<HTMLInputElement>('artboard-name').addEventListener('keydown',event => {
@@ -1970,7 +1979,7 @@ async function importFile(file: File,place = false): Promise<boolean> {
       if (model.animating || model.mode !== 'setup') throw new Error('Return to Setup to place SVG artwork into this artboard.');
       const empty = model.scene.root.children.length === 0;
       const placed = runCommand('Placed '+file.name+' into '+workspace.active.name+(lastReport.length ? ' · '+lastReport.length+' import notes' : ''),
-        () => workspace.placeScene(result.scene,name,source,!place && empty));
+        () => workspace.placeScene(!place && empty ? result.scene : centeredInView(result.scene),name,source,!place && empty));
       if (placed && empty && !place) stage.fit();
       return placed;
     }

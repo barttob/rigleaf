@@ -27,6 +27,7 @@ export interface TimelineControlsOptions {
   readonly onSelectTarget?: (target: { readonly target: 'bone' | 'artwork'; readonly id: string }) => void;
 }
 
+const MAX_LANE_WIDTH = 15_000_000;
 /** Named curves in the Easing list, as cubic X1, Y1, X2, Y2. */
 const EASING_PRESETS: Readonly<Record<string, readonly [number, number, number, number]>> = {
   'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1], overshoot: [0.34, 1.56, 0.64, 1],
@@ -121,7 +122,10 @@ export class TimelineControls {
   private readonly zoom = element<HTMLInputElement>('timeline-zoom');
   private readonly ruler = element('timeline-time-ruler');
   private readonly curve = document.getElementById('timeline-curve') as unknown as SVGSVGElement;
-  private pixelsPerSecond = 120;
+  private zoomLevel = 120;
+  private tickPage = '';
+  /** Zoom as shown. Very long clips stay narrower than the widest element every browser can lay out. */
+  private get pixelsPerSecond(): number { return Math.min(this.zoomLevel, MAX_LANE_WIDTH / (this.clip()?.duration ?? 2)); }
   private readonly collapsed = new Set<string>();
   private graphVisible = false;
   private readonly graphToggle = element<HTMLButtonElement>('timeline-graph-toggle');
@@ -343,7 +347,7 @@ export class TimelineControls {
     }, { signal });
     on('timeline-set-key', () => this.setStageKeys());
     change(this.zoom, () => {
-      this.pixelsPerSecond = this.setting(this.zoom, this.pixelsPerSecond);
+      this.zoomLevel = this.setting(this.zoom, this.zoomLevel);
       this.trackContext = '';
       this.renderTracks(this.clip());
       this.renderTransport();
@@ -392,10 +396,15 @@ export class TimelineControls {
       if (!ticks) return;
       const at = (event.clientX - ticks.getBoundingClientRect().left) / this.pixelsPerSecond;
       const next = Math.max(Number(this.zoom.min), Math.min(Number(this.zoom.max), Math.round(this.pixelsPerSecond * Math.exp(-event.deltaY * 0.002))));
-      scroller.scrollLeft += at * (next - this.pixelsPerSecond);
-      this.pixelsPerSecond = next; this.zoom.value = String(Math.round(next));
+      const before = this.pixelsPerSecond;
+      this.zoomLevel = next; this.zoom.value = String(Math.round(next));
       this.render();
+      scroller.scrollLeft += at * (this.pixelsPerSecond - before);
     }, { signal, passive: false });
+    this.tracks.parentElement!.addEventListener('scroll', () => this.renderTicks(), { signal, passive: true });
+    const resized = new ResizeObserver(() => this.renderTicks());
+    resized.observe(this.tracks.parentElement!);
+    signal.addEventListener('abort', () => resized.disconnect(), { once: true });
     this.ruler.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !this.clip() || (event.target as Element).closest('[data-event-index]')) return;
       this.scrubbing = event.pointerId;
@@ -1030,6 +1039,23 @@ export class TimelineControls {
       line.setAttribute('x1', String(this.playhead * this.pixelsPerSecond)); line.setAttribute('x2', String(this.playhead * this.pixelsPerSecond));
     }
   }
+  /** Ruler marks for the visible stretch and one more screen on each side; a long clip has far too many to draw them all. */
+  private renderTicks(): void {
+    const holder = this.ruler.querySelector<HTMLElement>('.timeline-ruler-marks');
+    if (!holder) return;
+    const scroller = this.tracks.parentElement!, scale = this.pixelsPerSecond, screen = scroller.clientWidth || 2000;
+    const page = Math.floor(scroller.scrollLeft / screen), key = JSON.stringify([page, screen, scale, this.fps, this.clip()?.duration]);
+    if (key === this.tickPage && holder.childElementCount) return;
+    this.tickPage = key;
+    const step = Math.max(1, Math.ceil(this.fps * 60 / scale)), count = Math.floor((this.clip()?.duration ?? 2) * this.fps);
+    const frameAt = (pixels: number): number => pixels / scale * this.fps;
+    const last = Math.min(count, frameAt((page + 2) * screen)), marks: HTMLElement[] = [];
+    for (let frame = Math.max(0, Math.floor(frameAt((page - 1) * screen) / step)) * step; frame <= last; frame += step) {
+      const tick = document.createElement('span'); tick.className = 'timeline-tick'; tick.style.left = `${frame / this.fps * scale}px`;
+      tick.textContent = `${number(frame / this.fps)}s · ${frame}`; marks.push(tick);
+    }
+    holder.replaceChildren(...marks);
+  }
   private renderTracks(clip: AnimationClip | null): void {
     const names = this.options.getDocument();
     const context = JSON.stringify([clip, !!this.staged, this.targetContext, this.fps, this.pixelsPerSecond, [...this.selected], [...this.collapsed], this.graphVisible, this.property.value,
@@ -1042,12 +1068,7 @@ export class TimelineControls {
     this.ruler.style.width = `calc(var(--timeline-track-label-width) + ${width}px)`;
     const rulerLabel = document.createElement('span'); rulerLabel.className = 'timeline-track-name'; rulerLabel.textContent = 'Seconds / frames';
     const ticks = document.createElement('div'); ticks.className = 'timeline-ruler-ticks'; ticks.style.width = `${width}px`;
-    const step = Math.max(1, Math.ceil(this.fps * 60 / this.pixelsPerSecond));
-    const count = Math.floor((clip?.duration ?? 2) * this.fps);
-    for (let frame = 0; frame <= count; frame += step) {
-      const tick = document.createElement('span'); tick.className = 'timeline-tick'; tick.style.left = `${frame / this.fps * this.pixelsPerSecond}px`;
-      tick.textContent = `${number(frame / this.fps)}s · ${frame}`; ticks.append(tick);
-    }
+    const marks = document.createElement('div'); marks.className = 'timeline-ruler-marks'; ticks.append(marks);
     clip?.events?.forEach((event, index) => {
       const flag = document.createElement('button'); flag.type = 'button'; flag.className = 'timeline-event'; flag.dataset.eventIndex = String(index);
       flag.style.left = `${event.time * this.pixelsPerSecond}px`;
@@ -1056,6 +1077,7 @@ export class TimelineControls {
     });
     const marker = document.createElement('span'); marker.className = 'timeline-playhead'; marker.style.left = `${this.playhead * this.pixelsPerSecond}px`; ticks.append(marker);
     this.ruler.replaceChildren(rulerLabel, ticks);
+    this.renderTicks();
     const doc = this.options.getDocument();
     const label = (target: Track['target'], id: string): string => (target === 'bone'
       ? doc?.rig.bones.find(bone => bone.id === id)?.name : doc?.nodes.get(id)?.name) ?? id;
@@ -1163,10 +1185,20 @@ export class TimelineControls {
     const include = (value: number): void => { min = Math.min(min, value); max = Math.max(max, value); };
     const curves = shown.map(({ track }) => {
       const points: [number, number][] = [];
-      for (let px = 0; px <= width; px += 2) {
-        const value = displayValue(track.property, sampleTrack(track.keys, Math.min(clip.duration, px / this.pixelsPerSecond)));
-        include(value); points.push([px, value]);
-      }
+      const add = (time: number, value: number): void => { const shown = displayValue(track.property, value); include(shown); points.push([time * this.pixelsPerSecond, shown]); };
+      add(0, track.keys[0]!.value);
+      track.keys.forEach((key, index) => {
+        const next = track.keys[index + 1];
+        add(key.time, key.value);
+        if (!next) return;
+        if (key.easing === 'stepped') add(next.time, key.value);
+        else if (typeof key.easing === 'object') {
+          // Enough samples to look smooth, however wide the zoom makes the segment.
+          const count = Math.max(8, Math.min(128, Math.ceil((next.time - key.time) * this.pixelsPerSecond / 2)));
+          for (let k = 1; k < count; k++) { const time = key.time + (next.time - key.time) * k / count; add(time, sampleTrack(track.keys, time)); }
+        }
+      });
+      add(clip.duration, track.keys.at(-1)!.value);
       track.keys.forEach((key, index) => {
         const value = displayValue(track.property, key.value), next = track.keys[index + 1]; include(value);
         if (next && typeof key.easing === 'object' && this.selected.has(identity(track, key.time))) {
@@ -1203,7 +1235,7 @@ export class TimelineControls {
       item.textContent = `${owners.size > 1 ? `${owner} · ` : ''}${channel[track.property] ?? track.property}`; return item;
     }));
     shown.forEach(({ index, track }, order) => {
-      const d = curves[order]!.map(([px, value]) => `${px ? 'L' : 'M'}${px} ${y(value)}`).join('');
+      const d = curves[order]!.map(([px, value], point) => `${point ? 'L' : 'M'}${px} ${y(value)}`).join('');
       svg.append(make('path', { d, class: `timeline-graph-curve timeline-graph-key-${order % 5}` }));
       track.keys.forEach((key, keyIndex) => {
         const id = identity(track, key.time), next = track.keys[keyIndex + 1];

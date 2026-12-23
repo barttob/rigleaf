@@ -566,6 +566,71 @@ test('Rotate corners turn, export follows Loop, deletion mentions keys, and size
   } finally { await browser.close(); await server.close(); }
 });
 
+test('a very long clip stays usable at any zoom, keeps its ruler and graph, and reopens',{timeout:60000},async () => {
+  const server = await startEditorServer(0), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:768}}); page.setDefaultTimeout(5000);
+    const el = (id:string) => page.locator('#'+id), marks = page.locator('.timeline-tick');
+    await page.goto(server.url);
+    await el('svg-file').setInputFiles({name:'set.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220"><circle id="a" cx="50" cy="50" r="20"/></svg>')});
+    await el('status').filter({hasText:'Imported'}).waitFor();
+    await el('hierarchy').getByRole('treeitem',{name:'a',exact:true}).locator(':scope > .tree-row').click();
+    await el('mode-animate').click(); await el('timeline-create').click();
+    await field(page,'timeline-frame','24'); await el('timeline-key-value').fill('90'); await el('timeline-key-value').press('Enter');
+    await page.locator('#timeline-settings > summary').click(); await el('timeline-graph-toggle').click();
+    const scroll = (to:number) => page.locator('.timeline-scroll').evaluate((e,x) => { e.scrollLeft = x === Infinity ? e.scrollWidth : x; },to);
+    const texts = async () => (await marks.allTextContents()).map(text => parseFloat(text));
+    for (const [zoom,length] of [[120,3600],[2000,36000],[2000,1e9]] as const) {
+      await field(page,'timeline-zoom',String(zoom)); await field(page,'timeline-duration',String(length));
+      assert.equal(await el('status').textContent(),`Clip length set to ${length} s.`);
+      await scroll(0); await page.waitForFunction(() => document.querySelector('.timeline-tick')?.textContent?.startsWith('0s'));
+      assert.ok(await marks.count() < 200,'Only marks near the view exist');
+      await scroll(Infinity); await page.waitForFunction(end => parseFloat([...document.querySelectorAll('.timeline-tick')].at(-1)?.textContent ?? '0') > end*0.9,length);
+      const shown = await texts(); assert.ok(shown.length > 5 && shown.length < 200 && shown.every((value,index) => !index || value > shown[index-1]!));
+    }
+    assert.ok((await page.locator('.timeline-graph-curve').getAttribute('d'))!.length < 5000);
+    await page.locator('#autosave-status').filter({hasText:'Autosaved'}).waitFor();
+    await page.reload(); await el('status').filter({hasText:'Recovered'}).waitFor();
+    assert.equal(await el('timeline-duration').inputValue(),'1000000000');
+    // Curves keep their steps and bends: a stepped segment is flat, then vertical.
+    await page.locator('#timeline-settings > summary').click(); await field(page,'timeline-duration','2'); await page.locator('.timeline-key').first().click(); await el('timeline-easing').selectOption('stepped');
+    if (await el('timeline-graph-toggle').getAttribute('aria-pressed') === 'false') await el('timeline-graph-toggle').click();
+    const points = (await page.locator('.timeline-graph-curve').getAttribute('d'))!.split(/[ML]/).filter(Boolean).map(pair => pair.split(' ').map(Number));
+    const jump = points.findIndex((point,index) => index > 0 && point[0] === points[index-1]![0] && Math.abs(point[1]!-points[index-1]![1]!) > 20);
+    assert.ok(jump > 1 && points[jump-1]![1] === points[jump-2]![1]);
+  } finally { await browser.close(); await server.close(); }
+});
+
+test('bones, artboards and placed artwork explain themselves and land in view',{timeout:60000},async () => {
+  const server = await startEditorServer(0), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:768}});
+    const el = (id:string) => page.locator('#'+id), key = (value:string) => page.keyboard.press(value), status = () => el('status').textContent();
+    const svg = (name:string,width:number,height:number) => ({name,mimeType:'image/svg+xml',buffer:Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}"/></svg>`)});
+    const bone = (index:number) => page.locator('#skeleton-tree .tree-row').nth(index).click();
+    await page.goto(server.url); await el('svg-file').setInputFiles(svg('board.svg',400,300)); await el('status').filter({hasText:'Imported'}).waitFor();
+    await field(page,'artboard-name','  '); assert.equal(await status(),'An artboard needs a name. The previous name was kept.'); assert.equal(await el('artboard-name').inputValue(),'board');
+    await field(page,'artboard-name','Stage'); await el('status').filter({hasText:'Artboard renamed to “Stage”.'}).waitFor();
+    const place = async (file:ReturnType<typeof svg>) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser'),el('place-svg').click()]); await chooser.setFiles(file); await el('status').filter({hasText:'Placed '+file.name}).waitFor();
+      return [Number(await el('edit-x').inputValue()),Number(await el('edit-y').inputValue())]; };
+    assert.deepEqual(await place(svg('small.svg',40,20)),[180,140],'The middle of a board that is fully visible');
+    assert.deepEqual(await place(svg('sheet.svg',400,300)),[0,0],'Art on the same canvas size keeps its registration');
+    // Zoomed into a corner, the middle of what is visible.
+    await el('stage').hover({position:{x:5,y:5}}); await key('Escape');
+    const corner = await page.locator('#stage-camera').evaluate(e => { const m = (e as unknown as SVGGraphicsElement).getScreenCTM()!; return [m.e,m.f]; });
+    await page.mouse.move(corner[0]!+4,corner[1]!+4); await page.keyboard.down('Control'); for (let i = 0;i < 6;i++) await page.mouse.wheel(0,-200); await page.keyboard.up('Control');
+    const [x,y] = await place(svg('near.svg',4,4)); assert.ok(x! < 150 && y! < 120,`Placed at ${x}, ${y}`);
+    await el('new-root-bone').focus(); await key('Enter'); await bone(0); await el('add-child-bone').click(); await bone(1);
+    await field(page,'bone-name','arm'); assert.equal(await status(),'Bone renamed to “arm”.');
+    for (const value of ['0','-3']) { await bone(1); const before = await el('bone-length').inputValue(); await field(page,'bone-length',value);
+      assert.equal(await status(),'Bone length must be greater than zero. Previous length kept.'); assert.equal(await el('bone-length').inputValue(),before); }
+    await bone(1); await field(page,'bone-length','100000000000000'); assert.match((await status())!,/a number is too large/); assert.doesNotMatch((await status())!,/\$/);
+    await bone(1); const root = await page.locator('#bone-parent option').nth(1).textContent();
+    await el('bone-parent').selectOption(''); assert.equal(await status(),'“arm” is now a root bone.');
+    await el('bone-parent').selectOption({label:root!}); assert.equal(await status(),`“arm” now follows “${root}”.`);
+  } finally { await browser.close(); await server.close(); }
+});
+
 test('Enter keys values, undo drops only a typed value, flips work and problems show while typing', async () => {
   const server = await startEditorServer(), browser = await chromium.launch();
   try {

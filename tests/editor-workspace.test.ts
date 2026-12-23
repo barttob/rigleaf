@@ -93,7 +93,7 @@ test('all-board serialization validation rejects an otherwise valid document edi
   // An invalid workspace header must reject an edit even on an inactive artboard.
   workspace.name = ' ';
   const before = first.document.scene;
-  assert.throws(() => first.document.rename('shape','Rejected'),/could no longer be saved/);
+  assert.throws(() => first.document.rename('shape','Rejected'),(error: Error) => /could no longer be saved/.test(error.message) && !error.message.includes('$'),'Never the path inside the file');
   assert.equal(first.document.scene,before); assert.equal(first.document.nodes.get('shape')!.name,'Shape');
   workspace.name = 'Recovered'; assert.doesNotThrow(() => encodeProject(workspace.capture()));
 });

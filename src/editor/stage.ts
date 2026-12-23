@@ -1141,6 +1141,17 @@ export class ArtworkStage {
     if (this.scene) this.fitBounds(0, 0, this.scene.width, this.scene.height);
   }
 
+  /** Middle of the visible part of the artboard, or of the whole artboard while none of it shows. */
+  get viewCenter(): Point {
+    const scene = this.scene;
+    if (!scene) return { x: 0, y: 0 };
+    const middle = (offset: number, size: number, extent: number): number => {
+      const from = Math.max(0, -offset / this.camera.zoom), to = Math.min(extent, (size - offset) / this.camera.zoom);
+      return from < to ? (from + to) / 2 : extent / 2;
+    };
+    return { x: middle(this.camera.x, this.width, scene.width), y: middle(this.camera.y, this.height, scene.height) };
+  }
+
   /** Frames the selection. Returns true when offboard artwork is shown as a ghost. */
   locateSelection(): boolean {
     const bounds = this.selectionBounds();

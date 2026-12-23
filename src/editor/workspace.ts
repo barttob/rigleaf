@@ -14,6 +14,11 @@ export interface WorkspaceArtboard {
 interface Structure { readonly boards: readonly WorkspaceArtboard[]; readonly active: string }
 interface Entry { readonly label: string; readonly undo: () => void; readonly redo: () => void }
 const LIMIT = 100;
+/** Save checks name the offending field by its path in the file, which means nothing to the person editing. */
+function saveProblem(error: unknown): string {
+  const reason = (error instanceof Error ? error.message : String(error)).replace(/^\$\S*: /,'');
+  return /^(?:Must be within|Expected a finite number)/.test(reason) ? 'a number is too large or too small.' : reason;
+}
 export function defaultEditor(): ProjectEditor {
   return {mode:'setup',selection:[],boneSelection:null,rigVisible:true,meshVisible:false,expanded:[],
     camera:{x:0,y:0,zoom:1},timeline:{clipId:null,seconds:0,fps:24,speed:1,loop:true}};
@@ -47,7 +52,7 @@ export class ArtworkWorkspace {
     this.observed.set(board.document,identity(board.document));
     board.document.setCommitValidator(state => {
       try { encodeProject(this.capture(board.document,state,true)); }
-      catch (error) { throw new Error('This edit was not applied because the project could no longer be saved: '+(error instanceof Error ? error.message : String(error))); }
+      catch (error) { throw new Error('This edit was not applied because the project could no longer be saved: '+saveProblem(error)); }
     });
   }
   /** Called only after gestures finish, never for a preview or a selection/view change. */
@@ -89,7 +94,7 @@ export class ArtworkWorkspace {
     this.observe();
     const before = this.name;
     if (name === before) return false;
-    encodeProject({...this.capture(),name});
+    try { encodeProject({...this.capture(),name}); } catch (error) { throw new Error('Rename project was not applied: '+saveProblem(error)); }
     this.name = name;
     this.record({label:'Rename project',undo:() => { this.name = before; },redo:() => { this.name = name; }});
     return true;
@@ -100,7 +105,7 @@ export class ArtworkWorkspace {
   private change(label: string,next: Structure): void {
     const before = this.structure;
     this.structure = next;
-    try { encodeProject(this.capture()); } catch (error) { this.structure = before; throw error; }
+    try { encodeProject(this.capture()); } catch (error) { this.structure = before; throw new Error(`${label} was not applied: ${saveProblem(error)}`); }
     this.record({label,undo:() => { this.structure = before; },redo:() => { this.structure = next; }});
   }
   add(document: ArtworkDocument,name: string,source: ProjectArtboard['source'],editor: ProjectEditor = {
@@ -123,6 +128,7 @@ export class ArtworkWorkspace {
     this.observe();
     const board = this.artboards.find(board => board.id === id);
     if (!board || board.name === name) return false;
+    if (!name.trim()) throw new Error('An artboard needs a name. The previous name was kept.');
     this.change('Rename artboard',{...this.structure,boards:this.artboards.map(board => board.id === id ? {...board,name} : board)});
     return true;
   }

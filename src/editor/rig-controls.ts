@@ -100,7 +100,7 @@ export class RigControls {
       const doc = this.options.getDocument();
       if (!doc || doc.mode !== 'pose' || !doc.rig.bones.length) return;
       this.finishGesture();
-      this.options.onCommand('Reset pose', current => current.resetPose());
+      this.options.onCommand('Every bone is back in its rest pose.', current => current.resetPose());
     }, { signal });
     this.visibility.addEventListener('click', () => {
       if (!this.options.getDocument()) return;
@@ -198,7 +198,7 @@ export class RigControls {
     nameInput.setAttribute('aria-label', 'Bone name'); nameLabel.append(nameInput); identity.append(nameLabel);
     const rename = () => {
       if (!this.structural() || nameInput.value === doc.rig.bones.find(candidate => candidate.id === bone.id)?.name) return;
-      this.options.onCommand('Rename bone', current => current.renameBone(bone.id, nameInput.value));
+      this.options.onCommand(`Bone renamed to “${nameInput.value.trim()}”.`, current => current.renameBone(bone.id, nameInput.value));
       nameInput.value = doc.rig.bones.find(candidate => candidate.id === bone.id)?.name ?? bone.name;
     };
     const { signal } = this.inspectorAbort;
@@ -226,7 +226,9 @@ export class RigControls {
     }
     parent.value = bone.parentId ?? '';
     parent.addEventListener('change', () => {
-      if (this.structural()) this.options.onCommand('Reparent bone', current => current.reparentBone(bone.id, parent.value || null));
+      const owner = doc.rig.bones.find(candidate => candidate.id === parent.value);
+      if (this.structural()) this.options.onCommand(owner ? `“${bone.name}” now follows “${owner.name}”.` : `“${bone.name}” is now a root bone.`,
+        current => current.reparentBone(bone.id, parent.value || null));
     }, { signal });
     parentLabel.append(parent); structure.append(parentLabel, make('p', 'selection-note', 'A parent cannot be this bone or any of its descendants. Disabled choices would create a cycle.'));
     const child = make('button', 'quiet-button', 'Add child bone');
@@ -319,6 +321,8 @@ export class RigControls {
       if (cancel || !gesture.valid) gesture.document.cancelGesture(); else gesture.document.commitGesture();
       this.syncFields();
       this.options.onCommit(true);
+      if (!cancel && !gesture.valid) this.options.onError(new Error(gesture.field === 'length'
+        ? 'Bone length must be greater than zero. Previous length kept.' : 'Enter a number. Previous value kept.'));
     } catch (error) {
       gesture.document.cancelGesture(); this.syncFields(); this.options.onCommit(true); this.options.onError(error);
     }
