@@ -1336,6 +1336,14 @@ export class ArtworkDocument {
       copy.ids.map(id => selection.get(id)!), bindings, weighted, clips, base, rig);
   }
 
+  /** Whether deleting the selected artwork also deletes animation keys. */
+  get selectionHasKeys(): boolean {
+    const ids = new Set<string>();
+    const visit = (node: SceneNode): void => { ids.add(node.id); if (node.kind === 'group') node.children.forEach(visit); };
+    this.selectedRoots().forEach(visit);
+    return this.clips.some(clip => clip.tracks.some(track => track.target === 'artwork' && ids.has(track.id)));
+  }
+
   remove(): boolean {
     this.requireIdle();
     this.requireSetup();

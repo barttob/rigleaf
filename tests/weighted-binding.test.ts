@@ -9,7 +9,7 @@ import { spreadLimbs } from '../src/rig/limb.ts';
 import { createRigBone, deleteRigBone, EMPTY_RIG, evaluateRig, renameRigBone, resetRigPose, setRigLocal } from '../src/rig/authoring.ts';
 import type { RigState } from '../src/rig/authoring.ts';
 import { automaticWeightScale, automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING,
-  normalizeWeights, rebindWeightedRest, transformWeighted, withWeightedBones } from '../src/rig/weighted.ts';
+  normalizeWeights, rebindWeightedRest, transformWeighted, transformWeightedEvaluation, withWeightedBones } from '../src/rig/weighted.ts';
 import type { EvaluatedWeightedPart, WeightedBinding } from '../src/rig/weighted.ts';
 import type { PaintStyle, PathNode } from '../src/scene/types.ts';
 
@@ -539,6 +539,26 @@ test('inner corners follow the bend smoothly and respect weights painted against
   binding.parts[0]!.contours[0]!.forEach((sample, index) => {
     if (sample.point.x < 80) near(turned[index]!, transformPoint(transform(80, 0, 1), { x: sample.point.x - 80, y: sample.point.y }));
   });
+});
+
+test('artwork is evaluated again only when a bone it follows moves', () => {
+  let rig = elbow();
+  rig = createRigBone(rig, 'far', null, { x: 0, y: 900 }, { x: 80, y: 900 });
+  const make = () => createWeightedBinding(path('M0 -14 H160 V14 H0 Z'), IDENTITY, rig, 4), binding = make();
+  const pose = (id: string, x: number, y: number, angle: number, from = rig) => setRigLocal(from, id, transform(x, y, angle), 'pose');
+  const bent = pose('lower', 80, 0, 1), first = evaluateWeighted(binding, bent, 'pose');
+  assert.equal(evaluateWeighted(binding, pose('far', 0, 900, 0.5, bent), 'pose'), first, 'An unrelated bone changes nothing');
+  assert.equal(transformWeightedEvaluation(first, [1, 0, 0, 1, 5, 0]), transformWeightedEvaluation(first, [1, 0, 0, 1, 5, 0]));
+  // Every other change gives what a binding that was never evaluated gives, including on the way back.
+  for (const posed of [pose('lower', 80, 0, 1.2), pose('upper', 3, 4, 0.2, bent), bent, rig]) {
+    assert.deepEqual(evaluateWeighted(binding, posed, 'pose'), evaluateWeighted(make(), posed, 'pose'));
+  }
+  assert.notEqual(evaluateWeighted(binding, bent, 'setup'), evaluateWeighted(binding, bent, 'pose'));
+  // A detail on one bone keeps its rest triangles, and still reports being flattened or mirrored.
+  const dot = createWeightedBinding(path('M20 -3 H26 V3 H20 Z'), IDENTITY, rig, 4), still = evaluateWeighted(dot, rig, 'setup').parts[0]!.triangles;
+  assert.deepEqual(evaluateWeighted(dot, pose('upper', 0, 0, 2), 'pose').parts[0]!.triangles, still);
+  assert.match(evaluateWeighted(dot, setRigLocal(rig, 'upper', [1, 0, 0, -1, 0, 0], 'pose'), 'pose').warnings.join(), /inside out/);
+  assert.match(evaluateWeighted(dot, setRigLocal(rig, 'upper', [1, 0, 0, 0.01, 0, 0], 'pose'), 'pose').warnings.join(), /flat/);
 });
 
 test('no limb ever snaps to another shape while it turns, whatever its outline or drawn bend', () => {

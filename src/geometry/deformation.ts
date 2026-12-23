@@ -2,7 +2,7 @@ import earcut from 'earcut';
 import type { PathCommand } from '../import/path.ts';
 import type { Point } from '../math/affine.ts';
 import type { PathNode } from '../scene/types.ts';
-import { assertSimpleShape, capsuleOutline, containsPoint, samplePolygon } from './contours.ts';
+import { assertSimpleShape, capsuleOutline, containsPoint, crossesRing, samplePolygon } from './contours.ts';
 import { strokeOutlines } from './strokes.ts';
 import type { StrokeSubpath } from './strokes.ts';
 
@@ -420,10 +420,8 @@ export function assertDisjointParts(parts: readonly SampledPart[]): void {
     if ((parts[first]!.layer ?? 'fill') !== (parts[second]!.layer ?? 'fill')) continue;
     const a = parts[first]!.contours, b = parts[second]!.contours;
     for (const ring of a) for (const other of b) {
-      for (let i = 0; i < ring.length; i++) for (let j = 0; j < other.length; j++) {
-        if (intersects(ring[i]!, ring[(i + 1) % ring.length]!, other[j]!, other[(j + 1) % other.length]!)) {
-          throw new Error('Deformation folds or overlaps formerly disjoint filled parts; reduce the bend');
-        }
+      for (let i = 0; i < ring.length; i++) if (crossesRing(ring[i]!, ring[(i + 1) % ring.length]!, other)) {
+        throw new Error('Deformation folds or overlaps formerly disjoint filled parts; reduce the bend');
       }
     }
     const pointA = a[0]![0]!, pointB = b[0]![0]!;

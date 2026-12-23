@@ -37,6 +37,8 @@ function commandsPath(owner: { readonly commands: RuntimePath['commands'] }): Pa
   if (!path) { path = new Path2D(pathData(owner.commands)); paths.set(owner, path); }
   return path;
 }
+/** Artwork that did not move keeps its evaluated parts, so its outline is built once. */
+const outlines = new WeakMap<EvaluatedWeightedPart, Path2D>();
 function matrix(m: Affine): DOMMatrix2DInit { return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; }
 function setTransform(ctx: Context, m: Affine): void { ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]); }
 function tryInverse(m: Affine): Affine | null {
@@ -315,7 +317,9 @@ export class CanvasRenderer {
   private weighted(ctx: Context, node: RuntimePath, world: Affine, alpha: number, parts: readonly EvaluatedWeightedPart[]): void {
     const rest = index(this.board!).rest.get(node.id)!;
     for (const [i, part] of parts.entries()) {
-      const base = rest[i]!, outline = new Path2D(smoothPath(part.contours, base));
+      const base = rest[i]!;
+      let outline = outlines.get(part);
+      if (!outline) outlines.set(part, outline = new Path2D(smoothPath(part.contours, base)));
       ctx.save();
       ctx.globalAlpha = alpha * part.opacity;
       setTransform(ctx, world);

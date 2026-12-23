@@ -74,6 +74,10 @@ export function importSvg(source: string): SvgImportResult {
     issue('resource-limit','/','SVG exceeds the 2,000,000-character import limit.','Reduce the source size before importing.');
     return blocked();
   }
+  if (!source.trim()) {
+    issue('empty-file','/','This file is empty.','Export the artwork from your drawing app again, then import the new file.');
+    return blocked();
+  }
   // Refuse DTD/entity declarations before XML parsing, including external entity resolution attempts.
   const markup = source.replace(STANDARD_DOCTYPE,'');
   if (/<!DOCTYPE|<!ENTITY/i.test(markup)) {

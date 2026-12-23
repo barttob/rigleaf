@@ -4,7 +4,9 @@ import { compileRuntimeAsset, encodeRuntimeAsset, type RuntimeArtboard, type Run
 import type { DeformationIssue, SvgExportRequest, SvgExportResponse, SvgExportResult } from './export-worker.ts';
 
 /** A completed-edit snapshot; exporting reads it and never writes the document. */
-export interface ExportSource { readonly project: ProjectFile; readonly artboardId: string; readonly clipId?: string | null; readonly document: object }
+export interface ExportSource { readonly project: ProjectFile; readonly artboardId: string; readonly clipId?: string | null; readonly document: object;
+  /** The timeline's Loop setting, the starting point for Playback. */
+  readonly loop: boolean }
 export interface ExportControlsOptions {
   /** Throws an actionable Error when nothing can be exported. */
   readonly source: () => ExportSource;
@@ -73,6 +75,7 @@ export class ExportControls {
   private runtimeSource = '';
   private board: RuntimeArtboard | null = null;
   private name = 'animation';
+  private loop = true;
   private readonly filenames = new Map<string,string>();
   private output: Output | null = null;
   private poster: Output | null = null;
@@ -150,7 +153,8 @@ export class ExportControls {
 
   /** Compiles a snapshot of the current project; later edits need the window reopened. */
   open(): void {
-    const { project, artboardId, clipId, document } = this.options.source();
+    const { project, artboardId, clipId, document, loop } = this.options.source();
+    this.loop = loop;
     this.session = this.sessions.get(document) ?? { settings: new Map(), editorClip: null, lastExport: null };
     this.sessions.set(document,this.session);
     this.asset = compileRuntimeAsset(project);
@@ -194,6 +198,7 @@ export class ExportControls {
     const clip = this.board!.clips.find(c => c.id === this.clip.value);
     const { width, height } = this.board!.scene;
     this.fields.forEach((field, i) => { field.value = this.defaults[i]!; });
+    this.playback.value = this.loop ? 'loop' : 'once';
     this.width.value = String(width); this.height.value = String(height);
     this.viewBox.value = `0 0 ${width} ${height}`;
     this.start.value = '0'; this.posterTime.value = '0';

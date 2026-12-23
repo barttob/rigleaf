@@ -27,6 +27,21 @@ export function serializePath(contours: readonly (readonly Point[])[]): string {
 
 /** Rest turn angles above this stay sharp corners instead of being rounded. */
 const SMOOTH_CORNER_ANGLE = Math.PI / 5;
+const restCorners = new WeakMap<readonly Point[], readonly boolean[]>();
+/** Which samples of a rest ring are corners. Rest rings never change, so every pose shares one answer. */
+function cornersOf(ring: readonly Point[]): readonly boolean[] {
+  let corners = restCorners.get(ring);
+  if (!corners) {
+    const n = ring.length;
+    corners = ring.map((point, index) => {
+      const a = ring[(index - 1 + n) % n]!, b = ring[(index + 1) % n]!;
+      const turn = Math.atan2(b.y - point.y, b.x - point.x) - Math.atan2(point.y - a.y, point.x - a.x);
+      return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > SMOOTH_CORNER_ANGLE;
+    });
+    restCorners.set(ring, corners);
+  }
+  return corners;
+}
 
 /** Smooth closed contours with uniform Catmull-Rom cubics through every sample.
  * Fixed command topology: one M, one C per sample, then Z. Corners come from `rest`
@@ -39,11 +54,7 @@ export function smoothPath(contours: readonly (readonly Point[])[], rest: readon
     if (n < 3) throw new Error('A contour requires at least 3 points');
     if (base.length !== n) throw new Error('Rest contours must match evaluated contours');
     const at = (points: readonly Point[], index: number): Point => points[(index + n) % n]!;
-    const corner = base.map((point, index) => {
-      const a = at(base, index - 1), b = at(base, index + 1);
-      const turn = Math.atan2(b.y - point.y, b.x - point.x) - Math.atan2(point.y - a.y, point.x - a.x);
-      return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > SMOOTH_CORNER_ANGLE;
-    });
+    const corner = cornersOf(base);
     const tangent = (index: number): Point => {
       if (corner[(index + n) % n]) return { x: 0, y: 0 };
       const a = at(ring, index - 1), b = at(ring, index + 1);

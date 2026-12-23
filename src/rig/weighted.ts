@@ -436,8 +436,24 @@ function posedMesh(id: string, fill: string, rest: RestMesh, contours: readonly 
   catch { return { triangles: folds, fault: fault ?? FAULTS.flat }; }
 }
 
+const followed = new WeakMap<WeightedBinding, readonly number[]>();
+/** Palette indices that actually move this artwork; the palette itself can list the whole skeleton. */
+function followedBones(binding: WeightedBinding): readonly number[] {
+  let used = followed.get(binding);
+  if (!used) {
+    const found = new Set<number>();
+    for (const part of binding.parts) for (const ring of part.contours) for (const sample of ring) for (const { bone } of sample.influences) found.add(bone);
+    followed.set(binding, used = [...found]);
+  }
+  return used;
+}
+const sameMatrix = (a: Affine, b: Affine): boolean => a === b || a.every((value, index) => value === b[index]);
+interface LastPose { readonly rest: RigState['bones']; readonly palette: readonly Affine[]; readonly result: WeightedEvaluation }
+const lastPoses = new WeakMap<WeightedBinding, LastPose>();
+
 /** Returns artboard contours, independent of any current rigid ancestor. Never resample a pose.
- * Folded poses warn but keep a mesh, so gradient artwork never disappears. */
+ * Folded poses warn but keep a mesh, so gradient artwork never disappears.
+ * While the bones an artwork follows stay put, every call returns the same object, so callers can skip redrawing it. */
 export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: RigMode): WeightedEvaluation {
   const worlds = new Map(bonesFor(rig, mode).map(bone => [bone.id, bone.world]));
   const palette = binding.boneIds.map((id, index) => {
@@ -445,6 +461,8 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
     if (!world || !inverseBind) throw new Error(`Weighted binding references missing bone ${id}; rebind after rest edits`);
     return multiply(world, inverseBind);
   });
+  const used = followedBones(binding), last = mode === 'pose' ? lastPoses.get(binding) : undefined;
+  if (last && last.rest === rig.bones && used.every(bone => sameMatrix(last.palette[bone]!, palette[bone]!))) return last.result;
   const warnings = [...binding.warnings];
   const creases = mode === 'pose' ? bentJoints(binding, palette, bonesFor(rig, 'setup')) : [];
   const unpainted = creases.length ? unpaintedInfluences(binding, rig) : null;
@@ -476,7 +494,8 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
      });
      return creases.length ? creaseRing(ring, palette, creases, blended, unpainted ? vertex => unpainted.get(`${partIndex}:${contourIndex}:${vertex}`) : undefined) : blended;
     });
-    const posed = posedMesh(binding.nodeId, part.fill, rest, contours);
+    // Artwork on a single bone moves as one piece, so its rest triangles stay valid.
+    const posed = used.length === 1 && !folding && !pinching ? { triangles: rest.triangles, fault: null } : posedMesh(binding.nodeId, part.fill, rest, contours);
     let triangles = posed.triangles;
     if (folding) warn(FAULTS.reversed);
     else if (posed.fault) warn(posed.fault);
@@ -502,7 +521,9 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
       warn(FAULTS.overlap);
     }
   }
-  return { parts, warnings };
+  const result: WeightedEvaluation = { parts, warnings };
+  if (mode === 'pose') lastPoses.set(binding, { rest: rig.bones, palette, result });
+  return result;
 }
 
 /** Refresh rest inverses without moving Setup samples. Stable IDs remap surviving influences;
@@ -559,13 +580,19 @@ export function transformWeighted(binding: WeightedBinding, delta: Affine): Weig
   return Object.freeze({ ...binding, parts });
 }
 
+const transported = new WeakMap<WeightedEvaluation, readonly { readonly matrix: Affine; readonly result: WeightedEvaluation }[]>();
 /** Transport evaluated geometry and material frames together, for DOM-local and
- * artwork-animation coordinates. Rig evaluation remains shared with Setup/Pose. */
+ * artwork-animation coordinates. Rig evaluation remains shared with Setup/Pose.
+ * A frame remembers its last two results: a preview needs both the artboard and the DOM-local one. */
 export function transformWeightedEvaluation(frame: WeightedEvaluation, matrix: Affine): WeightedEvaluation {
   if (matrix === IDENTITY) return frame;
-  return { warnings: frame.warnings, parts: frame.parts.map(part => ({ ...part,
+  const known = transported.get(frame) ?? [], hit = known.find(entry => sameMatrix(entry.matrix, matrix));
+  if (hit) return hit.result;
+  const result: WeightedEvaluation = { warnings: frame.warnings, parts: frame.parts.map(part => ({ ...part,
     contours: part.contours.map(ring => ring.map(point => transformPoint(matrix, point))),
     ...(part.gradient ? { gradient: { ...part.gradient, transform: multiply(matrix, part.gradient.transform),
       patches: part.gradient.patches.map(patch => ({ ...patch, transform: multiply(matrix, patch.transform) })) } } : {}),
   })) };
+  transported.set(frame, [...known.slice(-1), { matrix, result }]);
+  return result;
 }

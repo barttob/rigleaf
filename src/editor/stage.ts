@@ -5,7 +5,7 @@ import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-
 import { IDENTITY, inverse, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import { EMPTY_RIG, evaluateRig, rigDescendants, type BoneEdit, type BoneInfluence, type EvaluatedRigBone, type RigMode, type RigSelection, type RigState } from '../rig/authoring.ts';
 import { EMPTY_BINDINGS, evaluateRigid, type RigidBindings } from '../rig/binding.ts';
-import { EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, transformWeightedEvaluation, type WeightedBinding, type WeightedBindings, type WeightedEvaluation, isPoseWarning } from '../rig/weighted.ts';
+import { EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, transformWeightedEvaluation, type WeightedBinding, type WeightedBindings, type WeightedEvaluation, type WeightedPart, isPoseWarning } from '../rig/weighted.ts';
 import { MAX_WEIGHT_STROKE_POINTS, type WeightBrush, type WeightVertex } from '../rig/weight-edit.ts';
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM } from '../project/types.ts';
 import type { PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
@@ -111,6 +111,13 @@ function gradientElement(document: Document, definition: SceneLinearGradient, id
 }
 
 const previewImages = new WeakMap<SvgScene, Map<string, string>>();
+const drawnFrames = new WeakMap<SVGGElement, WeightedEvaluation>();
+const restPoints = new WeakMap<WeightedPart, readonly (readonly Point[])[]>();
+function restRings(part: WeightedPart): readonly (readonly Point[])[] {
+  let rings = restPoints.get(part);
+  if (!rings) restPoints.set(part, rings = part.contours.map(ring => ring.map(sample => sample.point)));
+  return rings;
+}
 /** Normalized scene → isolated SVG image document (own clip ID space, no scripts, no source metadata). */
 function sceneImage(scene: SvgScene, background: string): string {
   let cached = previewImages.get(scene);
@@ -342,7 +349,6 @@ export class ArtworkStage {
     this.scaleHandles = Array.from({ length: 4 }, (_, index) => {
       const handle = svgElement(document, 'rect');
       handle.dataset.transformHandle = 'scale';
-      handle.style.cursor = index === 1 || index === 2 ? 'nesw-resize' : 'nwse-resize';
       return handle;
     });
     for (const handle of [this.rotationHandle, ...this.scaleHandles]) {
@@ -710,19 +716,18 @@ export class ArtworkStage {
     this.finishDrag(true);
   }
 
-  /** Smooth outlines; corners come from the binding's rest samples so they stay put across poses. */
-  private contourData(contours: readonly (readonly Point[])[], binding: WeightedBinding, part: number): string {
-    return smoothPath(contours, binding.parts[part]!.contours.map(ring => ring.map(sample => sample.point)));
-  }
-
   /** Definitions live inside their owning override, so unbind, replacement, scene
    * reset and disposal remove every patch/clip ID without a second resource registry. */
   private renderWeightedParts(group: SVGGElement, frame: WeightedEvaluation, binding: WeightedBinding): void {
+    // Artwork that did not move comes back as the same frame.
+    if (drawnFrames.get(group) === frame) return;
+    drawnFrames.delete(group);
     const document = this.svg.ownerDocument;
     const elements: SVGElement[] = [];
     let colorParser: CanvasRenderingContext2D | null = null;
     for (const [index, part] of frame.parts.entries()) {
-      const data = this.contourData(part.contours, binding, index);
+      // Corners come from the binding's rest samples so they stay put across poses.
+      const rest = restRings(binding.parts[index]!), data = smoothPath(part.contours, rest);
       if (!part.gradient) {
         const path = svgElement(document, 'path');
         path.setAttribute('d', data);
@@ -749,7 +754,6 @@ export class ArtworkStage {
       clipped.setAttribute('clip-path', `url(#${clip.id})`);
       const patches = svgElement(document, 'g');
       clipped.append(patches);
-      const rest = binding.parts[index]!.contours.map(ring => ring.map(sample => sample.point));
       const paths = gradientTrianglePaths(part.contours, rest, part.gradient.patches);
       // Crisp rasterization can cover a shared mesh junction more than once.
       // Opaque color patches are last-wins there. Alpha is painted just once:
@@ -907,6 +911,7 @@ export class ArtworkStage {
       elements.push(layer);
     }
     group.replaceChildren(...elements);
+    drawnFrames.set(group, frame);
   }
 
 
@@ -1396,6 +1401,7 @@ export class ArtworkStage {
     const corners = [[left, top], [right, top], [left, bottom], [right, bottom]] as const;
     this.scaleHandles.forEach((handle, index) => {
       const [x, y] = corners[index]!;
+      handle.style.cursor = this.tool === 'rotate' ? 'crosshair' : index === 1 || index === 2 ? 'nesw-resize' : 'nwse-resize';
       handle.setAttribute('x', String(x - size / 2));
       handle.setAttribute('y', String(y - size / 2));
       handle.setAttribute('width', String(size));
@@ -1610,7 +1616,8 @@ export class ArtworkStage {
     const handle = target.closest('[data-transform-handle]');
     if (!handle || !this.handles.contains(handle)) return null;
     const mode = handle.getAttribute('data-transform-handle');
-    return mode === 'rotate' || mode === 'scale' ? mode : null;
+    // With the Rotate tool, the corners turn the selection too instead of resizing it.
+    return mode === 'rotate' || mode === 'scale' ? (this.tool === 'rotate' ? 'rotate' : mode) : null;
   }
 
   private artboardPoint(clientX: number, clientY: number): Point {

@@ -529,6 +529,43 @@ test('keys paste right after choosing a frame; messages and fields never show so
   } finally { await browser.close(); await server.close(); }
 });
 
+test('Rotate corners turn, export follows Loop, deletion mentions keys, and sizes and empty files read plainly',{timeout:60000},async () => {
+  const server = await startEditorServer(0), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:768}});
+    const el = (id:string) => page.locator('#'+id), key = (value:string) => page.keyboard.press(value), status = () => el('status').textContent();
+    const row = () => el('hierarchy').getByRole('treeitem',{name:'a',exact:true}).locator(':scope > .tree-row');
+    const svg = (name:string,text:string) => ({name,mimeType:'image/svg+xml',buffer:Buffer.from(text)});
+    await page.goto(server.url);
+    await el('svg-file').setInputFiles(svg('empty.svg',' \n')); await el('import-report').waitFor();
+    assert.match((await el('import-report').textContent())!,/This file is empty/); await el('close-report').click();
+    await el('svg-file').setInputFiles(svg('set.svg','<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50"><rect id="a" x="20" y="20" width="10" height="10"/></svg>'));
+    await el('status').filter({hasText:'Imported'}).waitFor();
+    assert.equal(await el('artboard-width').inputValue(),'188.976');
+    // The same corner drag turns with Rotate and resizes with Select.
+    const size = () => page.locator('#stage [data-node-id]').last().evaluate(e => { const m = (e as SVGGraphicsElement).getScreenCTM()!; return [Math.hypot(m.a,m.b),Math.atan2(m.b,m.a)]; });
+    const corner = async () => {
+      const box = (await page.locator('[data-transform-handle="scale"]').nth(1).boundingBox())!, x = box.x+box.width/2, y = box.y+box.height/2;
+      await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+20,y+30,{steps:3}); await page.mouse.move(x+30,y+60,{steps:3}); await page.mouse.up();
+    };
+    await row().click(); const before = await size();
+    await key('r'); await corner(); const turned = await size();
+    assert.ok(Math.abs(turned[0]!-before[0]!) < 1e-6*before[0]! && turned[1]! > 0.1,'Rotate turns without resizing'); await key('Control+z');
+    await row().click(); await key('v'); await corner(); const scaled = await size();
+    assert.ok(Math.abs(scaled[0]!-before[0]!) > 0.01 && Math.abs(scaled[1]!) < 1e-6,'Select resizes'); await key('Control+z');
+    // Export starts from the timeline's Loop setting; a choice made there wins.
+    await row().click(); await el('mode-animate').click(); await el('timeline-create').click(); await field(page,'timeline-frame','12');
+    await el('timeline-key-value').fill('9'); await el('timeline-key-value').press('Enter');
+    const playback = async (choose?:string) => { await el('export-open').click(); await page.locator('[name="export-format"][value="svg"]').check(); if (choose) await el('export-playback').selectOption(choose);
+      const value = await el('export-playback').inputValue(); await el('close-export').click(); return value; };
+    assert.equal(await playback(),'loop'); await el('timeline-loop').uncheck(); assert.equal(await playback(),'once');
+    await playback('loop'); assert.equal(await playback(),'loop');
+    await el('mode-setup').click(); await row().click(); await key('Delete'); assert.equal(await status(),'Artwork deleted with its keys.');
+    await key('Control+z'); await row().click(); await el('mode-animate').click(); await el('timeline-settings').locator('summary').click(); await el('timeline-delete-clip').click();
+    await el('mode-setup').click(); await row().click(); await key('Delete'); assert.equal(await status(),'Artwork deleted.');
+  } finally { await browser.close(); await server.close(); }
+});
+
 test('Enter keys values, undo drops only a typed value, flips work and problems show while typing', async () => {
   const server = await startEditorServer(), browser = await chromium.launch();
   try {

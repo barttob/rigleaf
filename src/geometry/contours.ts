@@ -86,6 +86,18 @@ function intersects(a: Point,b: Point,c: Point,d: Point): boolean {
   return (cross(a,b,c)*cross(a,b,d) < 0 && cross(c,d,a)*cross(c,d,b) < 0)
     || onSegment(a,b,c) || onSegment(a,b,d) || onSegment(c,d,a) || onSegment(c,d,b);
 }
+/** Whether segment a–b meets a ring. As edge `own` of that same ring it skips itself, its neighbours and every pair an
+ * earlier edge already checked; -1 checks the whole ring. */
+export function crossesRing(a: Point,b: Point,ring: readonly Point[],own = -1): boolean {
+  const n = ring.length, left = Math.min(a.x,b.x)-1e-8, right = Math.max(a.x,b.x)+1e-8, top = Math.min(a.y,b.y)-1e-8, bottom = Math.max(a.y,b.y)+1e-8;
+  const last = own === 0 ? n-1 : n;
+  for (let j = own < 0 ? 0 : own+2;j < last;j++) {
+    const c = ring[j]!, d = ring[j+1 === n ? 0 : j+1]!;
+    if ((c.x < left && d.x < left) || (c.x > right && d.x > right) || (c.y < top && d.y < top) || (c.y > bottom && d.y > bottom)) continue;
+    if (intersects(a,b,c,d)) return true;
+  }
+  return false;
+}
 const MAX_LOOP_CUTS = 64;
 /** Cut the loops a folded ring makes where it crosses itself, and drop repeated points. `kept` lists the surviving
  * vertices in order, `loops` the pieces cut away, and `loopArea` their total: what a viewer sees as holes or twists. */
@@ -184,11 +196,7 @@ export function assertSimpleShape(shape: EvaluatedShape): void {
       area += a.x*b.y-b.x*a.y;
       if (Math.hypot(a.x-b.x,a.y-b.y) < 1e-8) throw new Error('Contour has a zero-length edge');
       for (let s = r;s < shape.contours.length;s++) {
-        const other = shape.contours[s]!;
-        for (let j = s === r ? i+1 : 0;j < other.length;j++) {
-          if (s === r && (j === i+1 || (i === 0 && j === ring.length-1))) continue;
-          if (intersects(a,b,other[j]!,other[(j+1)%other.length]!)) throw new Error('Deformation folds or intersects contours; reduce the bend or revise weights');
-        }
+        if (crossesRing(a,b,shape.contours[s]!,s === r ? i : -1)) throw new Error('Deformation folds or intersects contours; reduce the bend or revise weights');
       }
     }
     if (Math.abs(area) < 1e-8) throw new Error('Contour has zero area');

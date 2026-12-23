@@ -950,7 +950,7 @@ for (const [id,label,command] of [
 element('undo').addEventListener('click',() => { void historyCommand(false); },{signal});
 element('redo').addEventListener('click',() => { void historyCommand(true); },{signal});
 element('duplicate').addEventListener('click',duplicateLayers,{signal});
-element('delete').addEventListener('click',() => { removeLayers('Artwork deleted.'); },{signal});
+element('delete').addEventListener('click',deleteLayers,{signal});
 window.addEventListener('keydown',event => {
   // Every editor <dialog> is modal: shortcuts must not edit the document behind it, and Escape must reach the dialog.
   if (event.defaultPrevented || fileBusy || document.querySelector('dialog[open]')) return;
@@ -1018,7 +1018,7 @@ window.addEventListener('keydown',event => {
         if (rigVisible) runCommand(boneDeletionNote(model,model.rigSelection.id),doc => doc.deleteBone(doc.rigSelection!.id));
         else status.textContent = 'Show the skeleton to edit bones.';
       }
-      else removeLayers('Artwork deleted.');
+      else deleteLayers();
       break;
     case '?': showShortcuts(); break;
     case 'f2': { const rename = document.getElementById(model?.rigSelection ? 'bone-name' : 'rename-node') as HTMLInputElement|null; rename?.focus(); rename?.select(); break; }
@@ -1072,6 +1072,9 @@ function selectAllLayers(): void {
   status.textContent = layers.length === 1 ? 'Selected '+layers[0]!.name : layers.length+' layers selected';
 }
 /** Deleting a whole character leaves its skeleton for replacement artwork; select it so another Delete clears it too. */
+function deleteLayers(): void { removeLayers(model?.selectionHasKeys ? 'Artwork deleted with its keys.' : 'Artwork deleted.'); }
+/** Artboard sizes converted from millimetres and other units have endless decimals; the exact size stays in the scene. */
+const sizeText = (value: number): string => String(Number(value.toFixed(3)) || value);
 function removeLayers(label: string): boolean {
   const skeletons = model?.followingSkeletons() ?? [];
   if (!runCommand(label,doc => doc.remove())) return false;
@@ -1247,7 +1250,7 @@ function renderArtboards(): void {
   for (const dimension of ['width','height'] as const) {
     const input = element<HTMLInputElement>('artboard-'+dimension);
     if (document.activeElement !== input) {
-      input.value = board ? String(board.document.scene[dimension]) : '';
+      input.value = board ? sizeText(board.document.scene[dimension]) : '';
       input.removeAttribute('aria-invalid');
     }
     input.disabled = !board || fileBusy || weightControls.posedPreview;
@@ -1349,17 +1352,17 @@ for (const dimension of ['width','height'] as const) {
   input.addEventListener('change',() => {
     const value = input.valueAsNumber;
     if (!Number.isFinite(value) || value <= 0 || value > 1e9) {
-      input.value = model ? String(model.scene[dimension]) : '';
+      input.value = model ? sizeText(model.scene[dimension]) : '';
       input.removeAttribute('aria-invalid');
       status.textContent = 'Artboard dimensions must be greater than zero and at most 1,000,000,000. Previous size kept.'; return;
     }
     const resized = runCommand('Artboard resized; artwork and skeleton unchanged.',doc =>
       doc.resizeArtboard(dimension === 'width' ? value : doc.scene.width,dimension === 'height' ? value : doc.scene.height));
     if (resized && stage.projectCamera.fitted) stage.fit();
-    input.value = model ? String(model.scene[dimension]) : ''; input.removeAttribute('aria-invalid');
+    input.value = model ? sizeText(model.scene[dimension]) : ''; input.removeAttribute('aria-invalid');
   },{signal});
   input.addEventListener('keydown',event => {
-    if (event.key === 'Escape') { input.value = model ? String(model.scene[dimension]) : ''; input.removeAttribute('aria-invalid'); input.blur(); }
+    if (event.key === 'Escape') { input.value = model ? sizeText(model.scene[dimension]) : ''; input.removeAttribute('aria-invalid'); input.blur(); }
     else if (event.key === 'Enter') input.blur();
   },{signal});
 }
@@ -1448,7 +1451,8 @@ const exportControls = new ExportControls({
   source: () => {
     const project = captureProject();
     if (!activeBoardId || !model) throw new Error('Open an artboard before exporting.');
-    return {project,artboardId:activeBoardId,clipId:timeline.projectState().clipId,document:model};
+    const {clipId,loop} = timeline.projectState();
+    return {project,artboardId:activeBoardId,clipId,loop,document:model};
   },
   download: downloadText,
   announce: message => { status.textContent = message; },
