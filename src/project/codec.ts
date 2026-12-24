@@ -1,5 +1,5 @@
 import { animationDefaults } from '../animation/authoring.ts';
-import { compileAnimation, isPivotProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y } from '../animation/clips.ts';
+import { compileAnimation, isPivotProperty, isUnitProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
@@ -345,9 +345,10 @@ class Reader {
       }
       let ik: RigBone['ik'];
       if (Object.hasOwn(b, 'ik')) {
-        const loc = `${at}.ik`, settings = fields(b.ik, loc, ['targetId','bend']);
+        const loc = `${at}.ik`, settings = fields(b.ik, loc, ['targetId','bend'], ['mix']);
         if (settings.bend !== 1 && settings.bend !== -1) fail(`${loc}.bend`, 'Expected 1 or -1');
-        ik = { targetId: id(settings.targetId, `${loc}.targetId`), bend: settings.bend };
+        ik = { targetId: id(settings.targetId, `${loc}.targetId`), bend: settings.bend,
+          ...(Object.hasOwn(settings, 'mix') ? { mix: num(settings.mix, `${loc}.mix`, 0, 1) } : {}) };
       }
       return { id: unique(id(b.id, `${at}.id`), this.bones, `${at}.id`), name: nonempty(b.name, `${at}.name`), parentId: nullableId(b.parentId, `${at}.parentId`), length: positive(b.length, `${at}.length`, PROJECT_LIMITS.coordinate), restLocal: matrix(b.restLocal, `${at}.restLocal`), ...(influence === undefined ? {} : { influence }), ...(ik === undefined ? {} : { ik }) };
     });
@@ -509,13 +510,13 @@ class Reader {
         const target = choice(t.target, `${loc}.target`, ['bone','artwork']), targetId = id(t.id, `${loc}.id`);
         if (target === 'bone') reference(targetId, this.bones, `${loc}.id`);
         else if (!this.nodes.has(targetId)) fail(`${loc}.id`, `Unknown artwork target ${targetId}`);
-        const property = choice(t.property, `${loc}.property`, target === 'bone' ? ['x','y','rotation','scaleX','scaleY'] as const : ['x','y','rotation','scaleX','scaleY','opacity'] as const);
+        const property = choice(t.property, `${loc}.property`, target === 'bone' ? ['x','y','rotation','scaleX','scaleY','ikMix'] as const : ['x','y','rotation','scaleX','scaleY','opacity'] as const);
         unique(`${target}:${targetId}:${property}`, used, loc);
         let previous = -1;
         const keys = array(t.keys, `${loc}.keys`, PROJECT_LIMITS.keys).map((value, k): Keyframe => {
           const keyAt = `${loc}.keys[${k}]`, key = fields(value, keyAt, ['time','value'], ['easing']);
           this.budget.add('keys', 1, keyAt, 'animation key');
-          const time = num(key.time, `${keyAt}.time`, 0, duration), v = num(key.value, `${keyAt}.value`, property === 'opacity' ? 0 : -Infinity, property === 'opacity' ? 1 : Infinity);
+          const time = num(key.time, `${keyAt}.time`, 0, duration), v = num(key.value, `${keyAt}.value`, isUnitProperty(property) ? 0 : -Infinity, isUnitProperty(property) ? 1 : Infinity);
           if (time <= previous) fail(`${keyAt}.time`, 'Key times must increase strictly');
           previous = time;
           if (!Object.hasOwn(key, 'easing')) return { time, value: v };
@@ -524,7 +525,7 @@ class Reader {
           else {
             const e = fields(key.easing, `${keyAt}.easing`, ['kind','x1','y1','x2','y2']);
             easing = { kind: choice(e.kind, `${keyAt}.easing.kind`, ['cubic']), x1: num(e.x1, `${keyAt}.easing.x1`, 0, 1), y1: num(e.y1, `${keyAt}.easing.y1`, MIN_EASING_Y, MAX_EASING_Y), x2: num(e.x2, `${keyAt}.easing.x2`, 0, 1), y2: num(e.y2, `${keyAt}.easing.y2`, MIN_EASING_Y, MAX_EASING_Y) };
-            if (property === 'opacity' && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, 'Opacity easing cannot overshoot');
+            if (isUnitProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, `${property === 'ikMix' ? 'IK blend' : 'Opacity'} easing cannot overshoot`);
           }
           return { time, value: v, easing };
         });
@@ -539,6 +540,7 @@ class Reader {
           if (property === 'opacity') fail(`${loc}.property`, 'Bones do not have opacity');
           return { target, id: targetId, property, keys };
         }
+        if (property === 'ikMix') fail(`${loc}.property`, 'Only bones have an IK blend');
         return { target, id: targetId, property, keys };
       });
       let previousEvent = -1;

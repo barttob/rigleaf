@@ -187,7 +187,24 @@ test('IK follows the dragged tip, bends either way, keys its target and survives
     await el('timeline-frame').fill('0'); await el('timeline-frame').press('Tab'); near(await point(page,child,'tip'),{x:110,y:120});
     await el('timeline-frame').fill('12'); await el('timeline-frame').press('Tab'); near(await point(page,child,'tip'),{x:100,y:125});
 
+    // Keying the blend hands the limb back to its own rotations, which can then be dragged directly.
+    const channel = el('timeline-property'),blendOption = channel.locator('option[value="ikMix"]');
+    assert.equal(await blendOption.isDisabled(),true,'The target itself has no blend');
+    await page.locator('#skeleton-tree [data-bone-id="'+child+'"] > .tree-row').click();
+    await channel.selectOption('ikMix'); assert.equal(await el('timeline-key-value').inputValue(),'1');
+    await el('timeline-insert-key').click();
+    await el('timeline-frame').fill('24'); await el('timeline-frame').press('Tab');
+    await el('timeline-key-value').fill('0'); await el('timeline-insert-key').click();
+    near(await point(page,child,'tip'),{x:150,y:80});
+    await draw(page,{x:150,y:80},{x:100,y:130});
+    near(await point(page,child,'tip'),{x:100,y:130});
+    await el('timeline-frame').fill('12'); await el('timeline-frame').press('Tab'); near(await point(page,child,'tip'),{x:100,y:125});
+
     await el('mode-setup').click(); await choose(page,child);
+    await el('ik-mix').fill('40'); await el('ik-mix').press('Tab');
+    assert.equal(await el('ik-mix').inputValue(),'40');
+    await el('mode-pose').click(); await choose(page,child); assert.equal(await el('bone-rotation').isDisabled(),false);
+    await el('mode-setup').click();
     await el('ik-remove').click(); assert.equal(await el('ik-add').count(),1);
     await el('undo').click(); assert.equal(await el('ik-remove').count(),1);
   });

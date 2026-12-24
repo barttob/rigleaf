@@ -10,9 +10,18 @@ export interface TransformValues {
   readonly scaleY: number;
 }
 export interface ArtworkValues extends TransformValues { readonly opacity: number }
+export interface BoneValues extends TransformValues {
+  /** Only on the lower bone of an IK limb: 0 shows the bones' rotations, 1 is fully IK. */
+  readonly ikMix?: number;
+}
+export type ChannelProperty = keyof ArtworkValues | keyof BoneValues;
+/** Channels confined to 0–1, including while easing. */
+export function isUnitProperty(property: string): property is 'opacity' | 'ikMix' {
+  return property === 'opacity' || property === 'ikMix';
+}
 /** Baselines are explicit, not the editor's transient Pose state. */
 export interface AnimationDefaults {
-  readonly bones: Readonly<Record<string, TransformValues>>;
+  readonly bones: Readonly<Record<string, BoneValues>>;
   readonly artwork: Readonly<Record<string, ArtworkValues>>;
 }
 export type Easing = 'linear' | 'stepped' | {
@@ -57,7 +66,7 @@ export function pivotOffset(pivots: Pivots, rest: TransformValues, values: Trans
 
 export type Track = {
   readonly target: 'bone'; readonly id: string;
-  readonly property: keyof TransformValues; readonly keys: readonly Keyframe[];
+  readonly property: keyof BoneValues; readonly keys: readonly Keyframe[];
 } | {
   readonly target: 'artwork'; readonly id: string;
   readonly property: keyof ArtworkValues; readonly keys: readonly Keyframe[];
@@ -88,7 +97,7 @@ export interface EvaluatedClip {
 /** Sampled absolute local values for every target, before matrices are built. */
 export interface ClipValues {
   readonly time: number;
-  readonly bones: Readonly<Record<string, TransformValues>>;
+  readonly bones: Readonly<Record<string, BoneValues>>;
   readonly artwork: Readonly<Record<string, ArtworkValues>>;
 }
 export interface ClipEvaluator {
@@ -104,7 +113,7 @@ function finite(value: number): void {
 }
 function validValue(property: string, value: number): void {
   finite(value);
-  if (property === 'opacity' && (value < 0 || value > 1)) throw new Error('Animation opacity must be within 0–1');
+  if (isUnitProperty(property) && (value < 0 || value > 1)) throw new Error(`${property === 'ikMix' ? 'IK blend' : 'Animation opacity'} must be within 0–1`);
 }
 function copyValues<T extends TransformValues>(values: T): T {
   for (const property of properties) finite(values[property as keyof TransformValues]);
@@ -113,9 +122,9 @@ function copyValues<T extends TransformValues>(values: T): T {
 /** Curve heights below 0 dip before moving and above 1 overshoot; elapsed time always stays within 0–1. */
 export const MIN_EASING_Y = -1;
 export const MAX_EASING_Y = 2;
-/** Opacity cannot leave 0–100%, so its curves settle at the key instead of overshooting. */
-export function easingFor(property: keyof ArtworkValues, easing: Easing): Easing {
-  if (property !== 'opacity' || typeof easing === 'string') return easing;
+/** Opacity and IK blend cannot leave 0–100%, so their curves settle at the key instead of overshooting. */
+export function easingFor(property: ChannelProperty, easing: Easing): Easing {
+  if (!isUnitProperty(property) || typeof easing === 'string') return easing;
   const unit = (value: number): number => Math.max(0, Math.min(1, value));
   return { ...easing, y1: unit(easing.y1), y2: unit(easing.y2) };
 }
@@ -129,8 +138,8 @@ function copyEasing(easing: Easing | undefined, property: string): Easing {
     throw new Error(`Cubic easing control Y must be within ${MIN_EASING_Y}–${MAX_EASING_Y}`);
   }
   // Unit ordinates keep interpolation within the key range.
-  if (property === 'opacity' && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) {
-    throw new Error('Opacity easing cannot overshoot; control Y must be within 0–1');
+  if (isUnitProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) {
+    throw new Error(`${property === 'ikMix' ? 'IK blend' : 'Opacity'} easing cannot overshoot; control Y must be within 0–1`);
   }
   return Object.freeze({ ...easing });
 }
@@ -190,7 +199,7 @@ export function sameKeyTime(a: number, b: number): boolean {
 }
 
 /** A mirrored scale has no continuous path through zero, so it switches at its key. */
-export function stepSignChanges(property: keyof ArtworkValues, keys: readonly Keyframe[]): Keyframe[] {
+export function stepSignChanges(property: ChannelProperty, keys: readonly Keyframe[]): Keyframe[] {
   if (property !== 'scaleX' && property !== 'scaleY') return [...keys];
   return keys.map((key, i) => {
     const next = keys[i + 1];
@@ -276,7 +285,10 @@ export function sampleTrack(keys: readonly Keyframe[], time: number, beforeKey =
 /** Validate/copy once; seeking never mutates authored keys, defaults or prior results. */
 export function compileAnimation(animation: ArtboardAnimation): readonly ClipEvaluator[] {
   if (!animation.artboardId.trim()) throw new Error('Animation needs an artboard ID');
-  const bones = new Map(Object.entries(animation.defaults.bones).map(([id, value]) => [id, copyValues(value)]));
+  const bones = new Map(Object.entries(animation.defaults.bones).map(([id, value]) => {
+    if (value.ikMix !== undefined) validValue('ikMix', value.ikMix);
+    return [id, copyValues(value)] as const;
+  }));
   const artwork = new Map(Object.entries(animation.defaults.artwork).map(([id, value]) => {
     validValue('opacity', value.opacity);
     return [id, copyValues(value)] as const;
@@ -307,7 +319,9 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
     const tracks = clip.tracks.map(track => {
       const targets = track.target === 'bone' ? bones : artwork;
       if (!targets.has(track.id)) throw new Error(`Unknown ${track.target} animation target: ${track.id}`);
-      if (!properties.includes(track.property) && !(track.target === 'artwork' && track.property === 'opacity')) {
+      if (track.target === 'bone' && track.property === 'ikMix') {
+        if (bones.get(track.id)!.ikMix === undefined) throw new Error(`Bone ${track.id} has no IK to blend`);
+      } else if (!properties.includes(track.property) && !(track.target === 'artwork' && track.property === 'opacity')) {
         throw new Error('Unsupported animation property');
       }
       if ('pivot' in track) {
@@ -349,7 +363,7 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
       const remainder = seconds % duration;
       const time = loop ? (remainder < 0 ? remainder + duration : remainder === 0 ? 0 : remainder)
         : Math.max(0, Math.min(duration, seconds));
-      const boneValues: Record<string, { -readonly [K in keyof TransformValues]: number }> = Object.create(null);
+      const boneValues: Record<string, { -readonly [K in keyof BoneValues]: BoneValues[K] }> = Object.create(null);
       const artValues: Record<string, { -readonly [K in keyof ArtworkValues]: number }> = Object.create(null);
       for (const [id, value] of bones) boneValues[id] = { ...value };
       for (const [id, value] of artwork) artValues[id] = { ...value };
@@ -394,9 +408,12 @@ export function blendClipValues(from: ClipValues, to: ClipValues, weight: number
     if (!value) throw new Error(`Cannot blend clips with different targets: ${id}`);
     return value;
   };
-  const bones: Record<string, TransformValues> = Object.create(null);
+  const bones: Record<string, BoneValues> = Object.create(null);
   const artwork: Record<string, ArtworkValues> = Object.create(null);
-  for (const [id, b] of Object.entries(to.bones)) bones[id] = trs(source(from.bones, id), b);
+  for (const [id, b] of Object.entries(to.bones)) {
+    const a = source(from.bones, id);
+    bones[id] = { ...trs(a, b), ...(b.ikMix === undefined ? {} : { ikMix: lerp(a.ikMix ?? b.ikMix, b.ikMix) }) };
+  }
   for (const [id, b] of Object.entries(to.artwork)) {
     const a = source(from.artwork, id);
     artwork[id] = { ...trs(a, b), opacity: lerp(a.opacity, b.opacity) };

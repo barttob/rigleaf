@@ -104,8 +104,13 @@ export function evaluateAnimationValues(
     return [node.id, { transform: matrixOf(v, node.id), opacity: v!.opacity }];
   })) };
   const pose: Record<string, Affine> = Object.create(null);
-  for (const [id, rest] of cache.bones) pose[id] = animatedMatrix(matrixOf(values.bones[id], id), rest);
-  const evaluatedRig: RigState = Object.freeze({ bones: rig.bones, pose: Object.freeze(pose) });
+  const ikMix: Record<string, number> = Object.create(null);
+  for (const [id, rest] of cache.bones) {
+    const bone = values.bones[id];
+    pose[id] = animatedMatrix(matrixOf(bone, id), rest);
+    if (bone!.ikMix !== undefined) ikMix[id] = bone!.ikMix;
+  }
+  const evaluatedRig: RigState = Object.freeze({ bones: rig.bones, pose: Object.freeze(pose), ikMix: Object.freeze(ikMix) });
   const base = evaluateRigid(scene, evaluatedRig, bindings, 'pose');
   const artwork = new Map<string, PreviewArtwork>();
   const warps = new Map<string, Affine>();

@@ -1,7 +1,8 @@
 import type { Affine } from '../math/affine.ts';
 import type { RigState } from '../rig/authoring.ts';
 import { decomposeTransform } from './authoring.ts';
-import type { AnimationClip, ArtworkValues, Track } from './clips.ts';
+import { isUnitProperty } from './clips.ts';
+import type { AnimationClip, ChannelProperty, Track } from './clips.ts';
 
 /** A target whose rest transform was edited. `scale` resizes authored translation along with the target. `mirror`
  * reverses authored turns and gives the sign of authored X and Y movement after a flip. */
@@ -14,12 +15,12 @@ export interface RestChange {
  * the motion relative to rest stays what the user authored. Clips without affected tracks are returned as they are. */
 export function shiftWithRest(clips: readonly AnimationClip[], target: Track['target'], changes: ReadonlyMap<string, RestChange>): readonly AnimationClip[] {
   if (!changes.size || !clips.some(clip => clip.tracks.some(track => track.target === target && changes.has(track.id)))) return clips;
-  const shifts = new Map<string, (property: keyof ArtworkValues, value: number) => number>();
+  const shifts = new Map<string, (property: ChannelProperty, value: number) => number>();
   for (const [id, { before, after, scale = 1, mirror }] of changes) {
     const from = decomposeTransform(before).values, to = decomposeTransform(after).values;
     // The same orientation by the short way; every key moves by one amount, so authored turns survive.
     const turn = Math.atan2(Math.sin(to.rotation - from.rotation), Math.cos(to.rotation - from.rotation));
-    shifts.set(id, (property, value) => property === 'opacity' ? value
+    shifts.set(id, (property, value) => isUnitProperty(property) ? value
       : property === 'rotation' ? (mirror ? to.rotation - (value - from.rotation) : value + turn)
         : property === 'x' || property === 'y' ? (to[property] === from[property] && scale === 1 && !mirror ? value
           : to[property] + (value - from[property]) * scale * (mirror?.[property] ?? 1))

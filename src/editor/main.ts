@@ -781,8 +781,10 @@ function renderInspector(): void {
     const limb = bone && ikLimbOf(model.rig,bone.id);
     if (limb) {
       const target = model.rig.bones.find(candidate => candidate.id === limb.ik!.targetId)!;
-      panel.append(make('p','selection-note',target.id === bone.id ? 'This IK target moves its limb. Key its X and Y.'
-        : 'IK sets this bone’s rotation. Animate X and Y of “'+target.name+'” instead.'));
+      panel.append(make('p','selection-note',(target.id === bone.id ? 'This IK target moves its limb. Key its X and Y.'
+        : 'IK moves this bone. Animate X and Y of “'+target.name+'” instead of its rotation.')
+        +(limb.id === bone.id ? ' Key the IK blend channel to switch between IK (1) and rotation keys (0).'
+          : ' To switch to rotation keys, key IK blend on “'+limb.name+'”.')));
     }
     if (node || bone) panel.append(make('p','selection-note','Local X and Y are translations relative to the parent, not artboard positions. Moving this in Setup moves its keys along.'));
     inspector.replaceChildren(panel);

@@ -1,5 +1,5 @@
 import type { Affine } from '../math/affine.ts';
-import { evaluatedLocal, evaluateRig, ikLimbOf, rigDescendants, rigLocal } from '../rig/authoring.ts';
+import { evaluatedLocal, evaluateRig, ikLimbOf, ikMixOf, rigDescendants, rigLocal } from '../rig/authoring.ts';
 import type { RigBone, RigMode, RigSelection, RigState } from '../rig/authoring.ts';
 import type { ArtworkDocument } from './document.ts';
 
@@ -58,14 +58,14 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
 
 function number(value: number): string { return String(Number(value.toFixed(5))); }
 function rotation(local: Affine): number { return Math.atan2(local[1], local[0]) * 180 / Math.PI; }
-/** Whether IK, not the stored pose, decides this bone's rotation. */
-function driven(rig: RigState, id: string): boolean {
+/** How much IK, rather than the stored pose, decides this bone's rotation. */
+function ikShare(rig: RigState, id: string): number {
   const limb = ikLimbOf(rig, id);
-  return !!limb && (limb.id === id || limb.parentId === id);
+  return limb && (limb.id === id || limb.parentId === id) ? ikMixOf(rig, limb) : 0;
 }
-/** The rotation on screen: IK-moved bones show the solved one. */
+/** Bones moved entirely by IK show the solved rotation; blended ones the authored rotation being edited. */
 function shownRotation(doc: ArtworkDocument, id: string): number {
-  return rotation(doc.mode === 'pose' && driven(doc.rig, id) ? evaluatedLocal(doc.rig, id) : rigLocal(doc.rig, id, doc.mode));
+  return rotation(doc.mode === 'pose' && ikShare(doc.rig, id) === 1 ? evaluatedLocal(doc.rig, id) : rigLocal(doc.rig, id, doc.mode));
 }
 
 /** Skeleton UI using the document's shared command and gesture history. */
@@ -262,9 +262,10 @@ export class RigControls {
     placement.append(make('h3', '', doc.mode === 'setup' ? 'Local rest transform' : 'Local pose transform'));
     const grid = make('div', 'edit-grid');
     grid.append(this.field(bone.id, 'x', 'Local X', local[4], hidden), this.field(bone.id, 'y', 'Local Y', local[5], hidden));
-    const solved = doc.mode === 'pose' && driven(doc.rig, bone.id);
-    placement.append(grid, this.field(bone.id, 'rotation', 'Local rotation (degrees)', shownRotation(doc, bone.id), hidden || solved));
-    if (solved) placement.append(make('p', 'selection-note', 'IK sets this rotation. Move the target instead.'));
+    const share = doc.mode === 'pose' ? ikShare(doc.rig, bone.id) : 0;
+    placement.append(grid, this.field(bone.id, 'rotation', 'Local rotation (degrees)', shownRotation(doc, bone.id), hidden || share === 1));
+    if (share > 0) placement.append(make('p', 'selection-note', share === 1 ? 'IK sets this rotation. Move the target instead.'
+      : 'This is the rotation before IK is blended in.'));
     placement.append(make('p', 'selection-note', hidden ? 'Show the skeleton to edit its bones.'
       : 'Coordinates are relative to the parent bone. Enter / blur applies; Escape cancels.'));
     if (doc.mode === 'pose') placement.append(make('p', 'selection-note', 'Pose leaves the rest skeleton unchanged. Rigidly attached artwork follows its bone without bending.'));
@@ -293,7 +294,7 @@ export class RigControls {
         const keyed = doc.clips.some(clip => clip.tracks.some(track => track.target === 'bone' && track.property === 'rotation'
           && (track.id === bone.id || track.id === upper.id)));
         this.options.onCommand('IK target added. Switch to Pose and drag the tip.'
-          + (keyed ? ' Rotation keys on these two bones no longer move them.' : ''), current => current.addIkTarget(bone.id));
+          + (keyed ? ' Lower IK blend to let the existing rotation keys show through.' : ''), current => current.addIkTarget(bone.id));
       });
       return section;
     }
@@ -309,6 +310,19 @@ export class RigControls {
     };
     choose('ik-bend', 'Bend direction', [['1', 'Clockwise'], ['-1', 'Counterclockwise']], String(bend), this.options.isVisible() && !doc.animating,
       value => this.options.onCommand('Bend direction changed.', current => current.setIkBend(lower.id, value === '1' ? 1 : -1)));
+    const blendLabel = make('label', 'edit-field', 'IK blend (%)'), blend = make('input');
+    blend.type = 'number'; blend.id = 'ik-mix'; blend.min = '0'; blend.max = '100'; blend.step = 'any'; blend.dataset.scrubStep = '1';
+    blend.value = String(Number(((lower.ik!.mix ?? 1) * 100).toFixed(2))); blend.disabled = !this.options.isVisible() || doc.animating;
+    blend.title = '0% follows the bones’ own rotations, 100% follows the target';
+    blend.addEventListener('change', () => {
+      const value = blend.valueAsNumber;
+      if (!(value >= 0 && value <= 100)) { this.options.onError(new Error('IK blend must be between 0 and 100%')); blend.value = String((lower.ik!.mix ?? 1) * 100); return; }
+      this.options.onCommand('IK blend changed.', current => current.setIkMix(lower.id, value / 100));
+    }, { signal });
+    blendLabel.append(blend); section.append(blendLabel);
+    if (doc.clips.some(clip => clip.tracks.some(track => track.property === 'ikMix' && track.id === lower.id))) {
+      section.append(make('p', 'selection-note', 'Clips with IK blend keys use those instead.'));
+    }
     const limb = rigDescendants(doc.rig, upper.id);
     choose('ik-target', 'Target', doc.rig.bones.filter(item => item.id !== upper.id && !limb.has(item.id)).map(item => [item.id, item.name] as const),
       targetId, structural, value => {

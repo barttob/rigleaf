@@ -1,6 +1,6 @@
 import { IDENTITY, inverse, multiply, transform, transformPoint } from '../math/affine.ts';
 import type { Affine, Point } from '../math/affine.ts';
-import { ikBendOf, solveTwoBoneIk } from './ik.ts';
+import { blendTwoBoneIk, ikBendOf, solveTwoBoneIk } from './ik.ts';
 import type { IkBend } from './ik.ts';
 import { createSkeleton } from './skeleton.ts';
 import type { Skeleton } from './skeleton.ts';
@@ -20,6 +20,8 @@ export interface RigBone {
 export interface BoneIk {
   readonly targetId: string;
   readonly bend: IkBend;
+  /** 0 = the bones' own rotations, 1 (when absent) = fully IK. Clips can key it. */
+  readonly mix?: number;
 }
 export interface BoneInfluence {
   readonly range: number;
@@ -29,6 +31,8 @@ export const MAX_BONE_INFLUENCE_RANGE = 1e9;
 export interface RigState {
   readonly bones: readonly RigBone[];
   readonly pose: Readonly<Record<string, Affine>>;
+  /** Animated IK blend by lower bone, replacing its authored mix. Only evaluated frames carry this. */
+  readonly ikMix?: Readonly<Record<string, number>>;
 }
 export interface RigSelection {
   readonly id: string;
@@ -53,6 +57,7 @@ interface CompiledLimb {
   readonly lower: number;
   readonly target: number;
   readonly bend: IkBend;
+  readonly mix: number;
 }
 interface CompiledRig {
   readonly byId: ReadonlyMap<string, RigBone>;
@@ -111,6 +116,7 @@ function compile(bones: readonly RigBone[]): CompiledRig {
     if (bone.parentId === null) throw new Error(`“${bone.name}” needs a parent bone for IK`);
     if (!byId.has(bone.ik.targetId)) throw new Error(`Unknown IK target: ${bone.ik.targetId}`);
     if (bone.ik.bend !== 1 && bone.ik.bend !== -1) throw new Error('IK bend must be 1 or -1');
+    if (bone.ik.mix !== undefined && !(bone.ik.mix >= 0 && bone.ik.mix <= 1)) throw new Error('IK blend must be within 0–1');
     const upper = byId.get(bone.parentId)!;
     if (upper.ik || drivers.has(upper.id)) throw new Error(`“${upper.name}” is already moved by another IK target`);
     drivers.set(upper.id, bone);
@@ -144,7 +150,7 @@ function compile(bones: readonly RigBone[]): CompiledRig {
     ...bone, parent: bone.parentId === null ? null : indices.get(bone.parentId)!,
   })));
   const limbs = new Map([...drivers].map(([upper, lower]) => [indices.get(upper)!,
-    { lower: indices.get(lower.id)!, target: indices.get(lower.ik!.targetId)!, bend: lower.ik!.bend }]));
+    { lower: indices.get(lower.id)!, target: indices.get(lower.ik!.targetId)!, bend: lower.ik!.bend, mix: lower.ik!.mix ?? 1 }]));
   const compiled = { skeleton, indices, children, byId, limbs };
   compiledRigs.set(bones, compiled);
   return compiled;
@@ -197,9 +203,9 @@ export function evaluateRig(rig: RigState, mode: RigMode): readonly EvaluatedRig
       posed[index] ??= place(index);
       const limb = limbs.get(index);
       if (!limb) continue;
-      const target = posed[limb.target]!;
-      [posed[index], posed[limb.lower]] = solveTwoBoneIk(posed[index]!, place(limb.lower),
-        skeleton.bones[limb.lower]!.length, { x: target[4], y: target[5] }, limb.bend);
+      const target = posed[limb.target]!, upper = posed[index]!, lower = place(limb.lower), bone = skeleton.bones[limb.lower]!;
+      [posed[index], posed[limb.lower]] = blendTwoBoneIk(upper, lower,
+        solveTwoBoneIk(upper, lower, bone.length, { x: target[4], y: target[5] }, limb.bend), limb.bend, rig.ikMix?.[bone.id] ?? limb.mix);
     }
     world = posed;
   }
@@ -272,6 +278,10 @@ export function ikLimbOf(rig: RigState, id: string): RigBone | undefined {
   return rig.bones.find(bone => bone.ik && (bone.id === id || bone.parentId === id))
     ?? rig.bones.find(bone => bone.ik?.targetId === id);
 }
+/** How strongly IK moves the limb of this lower bone in the given pose or frame. */
+export function ikMixOf(rig: RigState, lower: RigBone): number {
+  return rig.ikMix?.[lower.id] ?? lower.ik?.mix ?? 1;
+}
 /** Free-standing IK targets only steer a limb, so automatic weights must not attach artwork to them. */
 export function ikHandles(bones: readonly RigBone[]): ReadonlySet<string> {
   const parents = new Set(bones.map(bone => bone.parentId));
@@ -301,9 +311,9 @@ export function createRigIk(rig: RigState, lowerId: string, targetId: string): R
 /** Change or remove (null) the IK of a limb's lower bone. */
 export function setRigIk(rig: RigState, id: string, ik: BoneIk | null): RigState {
   const bone = boneFor(rig, id);
-  if (ik ? bone.ik?.targetId === ik.targetId && bone.ik.bend === ik.bend : !bone.ik) return rig;
+  if (ik ? bone.ik?.targetId === ik.targetId && bone.ik.bend === ik.bend && (bone.ik.mix ?? 1) === (ik.mix ?? 1) : !bone.ik) return rig;
   const { ik: _previous, ...rest } = bone;
-  return replaceBone(rig, id, ik ? { ...rest, ik: Object.freeze({ targetId: ik.targetId, bend: ik.bend }) } : rest);
+  return replaceBone(rig, id, ik ? { ...rest, ik: Object.freeze({ targetId: ik.targetId, bend: ik.bend, ...((ik.mix ?? 1) === 1 ? {} : { mix: ik.mix! }) }) } : rest);
 }
 /** Set or clear (null) a bone's explicit influence envelope. */
 export function setRigInfluence(rig: RigState, id: string, influence: BoneInfluence | null): RigState {

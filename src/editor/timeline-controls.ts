@@ -1,8 +1,8 @@
 import { decomposeTransform, keyChannel, movedTime, sortMovedKeys } from '../animation/authoring.ts';
 import { numberedName } from './names.ts';
 import type { KeyReference } from '../animation/authoring.ts';
-import { insertSample, isPivotProperty, MAX_EASING_Y, MIN_EASING_Y, sameKeyTime, sampleTrack, stepSignChanges } from '../animation/clips.ts';
-import type { AnimationClip, ArtworkValues, Easing, Keyframe, Track } from '../animation/clips.ts';
+import { insertSample, isPivotProperty, isUnitProperty, MAX_EASING_Y, MIN_EASING_Y, sameKeyTime, sampleTrack, stepSignChanges } from '../animation/clips.ts';
+import type { AnimationClip, ChannelProperty, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { captureTransformKeys, localPivot, setPivot, stageArtworkKeys, stageBoneKeys } from '../animation/stage-authoring.ts';
 import type { Affine, Point } from '../math/affine.ts';
 import type { BoneEdit, RigSelection } from '../rig/authoring.ts';
@@ -36,7 +36,7 @@ const EASING_PRESETS: Readonly<Record<string, readonly [number, number, number, 
 };
 
 type Target = { readonly target: 'bone' | 'artwork'; readonly id: string };
-type Property = keyof ArtworkValues;
+type Property = ChannelProperty;
 interface SelectedKey { readonly track: Track; readonly key: Keyframe; readonly ref: KeyReference }
 /** What the channel field edits. `value: null` records each target's own sampled value. */
 interface ChannelEdit {
@@ -315,8 +315,8 @@ export class TimelineControls {
       const property = keys[0]!.track.property;
       const change = this.pending && keys.every(entry => entry.track.property === property)
         ? { value: authoredValue(property, this.readNumber(this.value)), easing } : { easing };
-      const held = typeof easing === 'object' && [easing.y1, easing.y2].some(y => y < 0 || y > 1) && keys.some(entry => entry.track.property === 'opacity');
-      this.command(held ? 'Keys updated. Opacity cannot overshoot, so it settles at its key.' : 'Keys updated.',
+      const held = typeof easing === 'object' && [easing.y1, easing.y2].some(y => y < 0 || y > 1) && keys.some(entry => isUnitProperty(entry.track.property));
+      this.command(held ? 'Keys updated. Opacity and IK blend cannot overshoot, so they settle at their keys.' : 'Keys updated.',
         doc => doc.updateKeys(id, keys.map(entry => entry.ref), change), () => this.resetValue(), !this.staged);
     };
     on('timeline-apply-keys', applyKeys);
@@ -838,7 +838,9 @@ export class TimelineControls {
       ? doc.rig.bones.find(bone => bone.id === target.id)?.name : doc.nodes.get(target.id)?.name) ?? target.id}` : 'Select a bone or artwork';
     const opacity = this.property.querySelector<HTMLOptionElement>('option[value="opacity"]')!;
     opacity.disabled = target?.target !== 'artwork';
-    if (opacity.disabled && this.property.value === 'opacity') this.property.value = 'x';
+    const blend = this.property.querySelector<HTMLOptionElement>('option[value="ikMix"]')!;
+    blend.disabled = target?.target !== 'bone' || !doc.rig.bones.find(bone => bone.id === target.id)?.ik;
+    if (this.property.selectedOptions[0]?.disabled) this.property.value = 'x';
     this.property.disabled = !target;
     element('timeline-locate').hidden = target?.target !== 'artwork';
     const property = this.property.value as Property;
@@ -860,7 +862,7 @@ export class TimelineControls {
     const owners = new Set(keys.map(({track}) => `${track.target}|${track.id}`));
     const first = keys[0];
     element('timeline-selected-count').textContent = !first ? 'No keys selected' : keys.length === 1
-      ? `1 key selected · ${first.track.property} at ${number(first.key.time)} s`
+      ? `1 key selected · ${first.track.property === 'ikMix' ? 'IK blend' : first.track.property} at ${number(first.key.time)} s`
       : `${keys.length} keys selected${owners.size > 1 ? ` across ${owners.size} objects` : ''}`;
     for (const id of ['timeline-move-keys', 'timeline-duplicate-keys', 'timeline-delete-keys', 'timeline-apply-keys']) {
       element<HTMLButtonElement>(id).disabled = !keys.length;
@@ -883,7 +885,7 @@ export class TimelineControls {
     if (!keys.length && !this.pending) this.displayChannel();
     this.renderOverride();
     const scrubbed = keys[0]?.track.property ?? this.property.value;
-    this.value.dataset.scrubStep = scrubbed === 'scaleX' || scrubbed === 'scaleY' || scrubbed === 'opacity' ? '0.01' : '1';
+    this.value.dataset.scrubStep = scrubbed === 'scaleX' || scrubbed === 'scaleY' || isUnitProperty(scrubbed) ? '0.01' : '1';
     this.value.disabled = (!target && !keys.length) || keys.some(entry => entry.track.property !== keys[0]?.track.property);
     this.renderEasing();
   }
@@ -917,6 +919,7 @@ export class TimelineControls {
   private restValue(target: Target, property: Property): number {
     const doc = this.options.getDocument()!, node = target.target === 'artwork' ? doc.nodes.get(target.id) : null;
     if (property === 'opacity') return node?.opacity ?? 1;
+    if (property === 'ikMix') return doc.rig.bones.find(bone => bone.id === target.id)?.ik?.mix ?? 1;
     const local = node?.transform ?? doc.rig.bones.find(bone => bone.id === target.id)?.restLocal;
     return local ? decomposeTransform(local).values[property] : 0;
   }
@@ -1092,7 +1095,7 @@ export class TimelineControls {
     const doc = this.options.getDocument();
     const label = (target: Track['target'], id: string): string => (target === 'bone'
       ? doc?.rig.bones.find(bone => bone.id === id)?.name : doc?.nodes.get(id)?.name) ?? id;
-    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rotation °', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity' };
+    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rotation °', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend' };
     const groups = new Map<string, { target: Track['target']; id: string; tracks: { track: Track; index: number }[] }>();
     clip?.tracks.forEach((track, index) => {
       const key = `${track.target}|${track.id}`;
@@ -1238,7 +1241,7 @@ export class TimelineControls {
       const text = make('text', { x: '2', y: String(y(value) - 2), class: 'timeline-graph-value' }); text.textContent = number(Number(value.toFixed(2))); svg.append(text);
     }
     svg.append(make('line', { x1: String(x(this.playhead)), x2: String(x(this.playhead)), y1: '0', y2: String(height), class: 'timeline-graph-playhead' }));
-    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rot°', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity' };
+    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rot°', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend' };
     const doc = this.options.getDocument(), owners = new Set(shown.map(({ track }) => `${track.target}|${track.id}`));
     legend.replaceChildren(...shown.map(({ track }, order) => {
       const item = document.createElement('span'); item.className = `timeline-graph-key-${order % 5}`;
@@ -1312,7 +1315,7 @@ export class TimelineControls {
       const anchorY = edit.handle === 1 ? key.easing.y1 : key.easing.y2;
       const startValue = v0 + anchorY * dv - (event.clientY - edit.y) * edit.scale;
       const hx = Math.max(0, Math.min(1, (time - key.time) / dt));
-      const [low, high] = track.property === 'opacity' ? [0, 1] : [MIN_EASING_Y, MAX_EASING_Y];
+      const [low, high] = isUnitProperty(track.property) ? [0, 1] : [MIN_EASING_Y, MAX_EASING_Y];
       const hy = Math.abs(dv) < 1e-12 ? anchorY : Math.max(low!, Math.min(high!, (startValue - v0) / dv));
       const easing = edit.handle === 1 ? { ...key.easing, x1: hx, y1: hy } : { ...key.easing, x2: hx, y2: hy };
       keys = track.keys.map((candidate, index) => index === keyIndex ? { ...candidate, easing } : candidate);

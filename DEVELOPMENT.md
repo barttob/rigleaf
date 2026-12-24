@@ -209,11 +209,12 @@ In Setup, select the lower bone of a limb (forearm or shin) and choose **Add IK 
 
 - **Bend direction** picks the side the joint bends to: the way the lower bone turns from the upper one, clockwise or counterclockwise on screen. New IK takes it from the limb's drawn shape, or clockwise when the limb is straight. It can also be changed in Pose. Mirroring a parent bone or flipping the artwork mirrors the bend.
 - Bones keep their length. A target out of reach straightens the limb toward it, and one too close folds it; a dashed line shows the gap. A fully straight limb snaps into its bend, so draw limbs slightly bent for softer motion.
-- To animate, key the target's X and Y. IK overrides rotation on both limb bones, including existing rotation keys and player rotation overrides. Bend direction cannot be keyed, and IK cannot be blended with rotation keys.
+- To animate, key the target's X and Y. At full strength IK overrides rotation on both limb bones, including existing rotation keys and player rotation overrides. Bend direction cannot be keyed.
+- **IK blend** mixes IK (100%) with the bones' own rotations (0%). Set it in the inspector for the whole rig, or key the **IK blend** channel on the lower bone (0–1) to hand a limb over mid-clip. The joint opens or closes through straight, and bones keep their length. Below 50%, dragging a limb bone turns it instead of moving the target. Blend curves cannot overshoot, and removing the IK removes its blend keys.
 - If you edit the limb in Setup, use **Move target to tip** so its rest pose keeps the drawn shape. **Remove IK** keeps the target as an ordinary bone. Deleting the target removes the IK.
 - A bone can belong to only one IK limb, and a target cannot be part of the limb it moves. Automatic weights ignore free-standing targets. Targets move, flip and copy with the character they steer.
 
-`src/rig/ik.ts` holds the solver. Settings live on the lower bone (`RigBone.ik = { targetId, bend }`), and `evaluateRig` applies them in Pose only, so the editor, player and SVG baker share the result. Stored poses and clip values stay unsolved.
+`src/rig/ik.ts` holds the solver. Settings live on the lower bone (`RigBone.ik = { targetId, bend, mix? }`), a clip's `ikMix` track replaces `mix` for its frames (`RigState.ikMix`), and `evaluateRig` applies them in Pose only, so the editor, player and SVG baker share the result. Stored poses and clip values stay unsolved.
 
 Focused acceptance: `node --test tests/ik.test.ts tests/bake.test.ts tests/editor-rig.browser.test.ts`.
 
@@ -349,10 +350,10 @@ Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the low
     scene: { width, height, viewBox{minX,minY,width,height}, preserveAspectRatio,
              root: Node, clipPaths: [{id, units, display, transform, shapes:[{transform, commands, clipRule, visible}]}],
              linearGradients: [{id, units, transform, x1, y1, x2, y2, stops:[{offset, color, opacity}]}] },
-    rig: { bones: [{id, name, parentId, length, restLocal, ik?: {targetId, bend: 1|-1}}] },
+    rig: { bones: [{id, name, parentId, length, restLocal, ik?: {targetId, bend: 1|-1, mix?: 0–1}}] },
     bindings: [{nodeId, boneId, inverseBind, bindWorld}],
     weightedBindings: [{nodeId, boneIds, inverseBinds, parts:[{fill, opacity, layer?, gradient?, contours:[[{point{x,y}, influences:[{bone, weight}]}]]}]}],
-    clips: [{id, name, duration, tracks:[{target: "bone"|"artwork", id, property, keys:[{time, value, easing?}]}],
+    clips: [{id, name, duration, tracks:[{target: "bone"|"artwork", id, property, keys:[{time, value, easing?}]}], // property "ikMix" (0–1) needs a bone with ik
              events?: [{time, name}]}] } ] }
 Node = { id, name, kind: "group"|"path", transform, opacity, visible, paint, clipPath, children | commands }
 ```

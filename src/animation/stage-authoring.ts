@@ -1,5 +1,5 @@
 import { animationDefaults, decomposeTransform } from './authoring.ts';
-import { compileAnimation, insertSample, isPivotProperty, pivotOffset, sameKeyTime, trackPivots, type AnimationClip, type PivotProperty, type Pivots, type TransformValues } from './clips.ts';
+import { compileAnimation, insertSample, isPivotProperty, pivotOffset, sameKeyTime, trackPivots, type AnimationClip, type BoneValues, type PivotProperty, type Pivots, type TransformValues } from './clips.ts';
 import { evaluateAnimationPreview } from './preview.ts';
 import { IDENTITY, inverse, multiply, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import { editRigBone, evaluateRig, type BoneEdit, type RigState } from '../rig/authoring.ts';
@@ -153,14 +153,14 @@ export function stageBoneKeys(scene: SvgScene, rig: RigState, bindings: RigidBin
  * `centers` (from localPivot) anchor rotation and scale tracks created by this capture. */
 /** Record a whole-skeleton pose with only the keys it needs. Animated channels are always keyed, so they hold the pose;
  * other channels join only when the pose moves them off rest, keeping rest at the neighbouring poses. */
-export function keyPose(rig: RigState, clip: AnimationClip, time: number, pose: Readonly<Record<string, TransformValues>>): AnimationClip {
+export function keyPose(rig: RigState, clip: AnimationClip, time: number, pose: Readonly<Record<string, BoneValues>>): AnimationClip {
   const tracks = [...clip.tracks];
   const times = clip.tracks.flatMap(track => track.target === 'bone' ? track.keys.map(key => key.time) : []);
   const before = times.filter(other => other < time && !sameKeyTime(other, time)), after = times.filter(other => other > time && !sameKeyTime(other, time));
   const previous = before.length ? Math.max(...before) : time > 0 && !sameKeyTime(time, 0) ? 0 : null;
   const next = after.length ? Math.min(...after) : null;
   let keyed = false;
-  const add = (id: string, property: typeof channels[number], value: number, rest: number): void => {
+  const add = (id: string, property: keyof BoneValues, value: number, rest: number): void => {
     keyed = true;
     tracks.push({ target: 'bone', id, property, keys: [
       ...(previous === null ? [] : [{ time: previous, value: rest, easing: 'linear' as const }]),
@@ -169,15 +169,18 @@ export function keyPose(rig: RigState, clip: AnimationClip, time: number, pose: 
     ] });
   };
   for (const bone of rig.bones) {
-    const rest = decomposeTransform(bone.restLocal).values, values = pose[bone.id]!;
-    for (const property of channels) {
+    const rest: BoneValues = decomposeTransform(bone.restLocal).values, values = pose[bone.id]!, blend = bone.ik?.mix ?? 1;
+    // Poses made outside a clip carry no blend of their own; they were shown with the limb's setting.
+    const recorded: (readonly [keyof BoneValues, number, number])[] = channels.map(property => [property, values[property], rest[property]]);
+    if (bone.ik) recorded.push(['ikMix', values.ikMix ?? blend, blend]);
+    for (const [property, value, still] of recorded) {
       const index = tracks.findIndex(track => track.target === 'bone' && track.id === bone.id && track.property === property);
-      const old = tracks[index], value = values[property];
+      const old = tracks[index];
       if (old) {
         const easing = old.keys.find(key => sameKeyTime(key.time, time))?.easing ?? 'linear';
         tracks[index] = { ...old, keys: insertSample(old.keys, { time, value, easing }) };
         keyed = true;
-      } else if (Math.abs(value - rest[property]) > 1e-9 * Math.max(1, Math.abs(rest[property]))) add(bone.id, property, value, rest[property]);
+      } else if (Math.abs(value - still) > 1e-9 * Math.max(1, Math.abs(still))) add(bone.id, property, value, still);
     }
   }
   // A rest pose still needs a key, or later poses would blend straight through this moment.

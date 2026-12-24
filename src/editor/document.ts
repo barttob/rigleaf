@@ -6,7 +6,7 @@ import type { KeyReference } from '../animation/authoring.ts';
 import { boneRestChanges, shiftWithRest } from '../animation/rest-shift.ts';
 import type { RestChange } from '../animation/rest-shift.ts';
 import { compileAnimation, easingFor, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
-import type { AnimationClip, ArtworkValues, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
+import type { AnimationClip, ChannelProperty, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { IDENTITY, inverse, multiply } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
 import type { Point } from '../math/affine.ts';
@@ -520,7 +520,7 @@ export class ArtworkDocument {
   }
 
   insertKey(
-    clipId: string, target: 'bone' | 'artwork', id: string, property: keyof ArtworkValues,
+    clipId: string, target: 'bone' | 'artwork', id: string, property: ChannelProperty,
     time: number, value: number, easing: Easing = 'linear',
   ): boolean {
     this.requireIdle();
@@ -703,17 +703,24 @@ export class ArtworkDocument {
   setIkTarget(id: string, targetId: string): boolean {
     this.requireIdle();
     this.requireSetup();
-    return this.replaceRig('Change IK target', setRigIk(this.rig, id, { targetId, bend: this.boneIk(id).bend }));
+    return this.replaceRig('Change IK target', setRigIk(this.rig, id, { ...this.boneIk(id), targetId }));
   }
 
   /** Leaves the rest skeleton alone, so it is also available in Pose, where its effect shows. */
   setIkBend(id: string, bend: IkBend): boolean {
     this.requireIdle();
     this.requireNotAnimating();
-    return this.replaceRig('Change bend direction', setRigIk(this.rig, id, { targetId: this.boneIk(id).targetId, bend }));
+    return this.replaceRig('Change bend direction', setRigIk(this.rig, id, { ...this.boneIk(id), bend }));
   }
 
-  /** The target bone stays; without IK it is an ordinary bone. */
+  /** The limb's blend wherever no clip keys it; like the bend, it shows in Pose. */
+  setIkMix(id: string, mix: number): boolean {
+    this.requireIdle();
+    this.requireNotAnimating();
+    return this.replaceRig('Change IK blend', setRigIk(this.rig, id, { ...this.boneIk(id), mix }));
+  }
+
+  /** The target bone stays; without IK it is an ordinary bone. Blend keys go with the IK. */
   removeIk(id: string): boolean {
     this.requireIdle();
     this.requireSetup();
@@ -1256,7 +1263,7 @@ export class ArtworkDocument {
       this.currentRig = carried.rig;
       this.currentBindings = bindings;
       this.currentWeightedBindings = weighted;
-      this.currentClips = this.carryClips(copy, nodes, carried.bones);
+      this.currentClips = this.carryClips(copy, nodes, carried.bones, carried.rig);
     });
     return carried.complete ? 'placed' : 'unrigged';
   }
@@ -1308,7 +1315,8 @@ export class ArtworkDocument {
 
   /** Add the copied layers' and bones' keys to the clips they came from. Another artboard uses its clip of the same
    * name and length, or receives a new one. */
-  private carryClips(copy: ArtworkCopy, nodes: ReadonlyMap<string, string>, bones: ReadonlyMap<string, string>): readonly AnimationClip[] {
+  private carryClips(copy: ArtworkCopy, nodes: ReadonlyMap<string, string>, bones: ReadonlyMap<string, string>, rig: RigState): readonly AnimationClip[] {
+    const limbs = new Set(rig.bones.flatMap(bone => bone.ik ? [bone.id] : []));
     const own = copy.document === this, clips = [...this.clips];
     for (const source of copy.clips) {
       const index = clips.findIndex(clip => own ? clip.id === source.id : clip.name === source.name && clip.duration === source.duration);
@@ -1316,7 +1324,8 @@ export class ArtworkDocument {
       const duration = clips[index]?.duration ?? source.duration;
       const tracks = source.tracks.flatMap((track): Track[] => {
         const id = (track.target === 'artwork' ? nodes : bones).get(track.id);
-        const keys = id ? track.keys.filter(key => key.time <= duration) : [];
+        // A limb copied without its target has no IK left to blend.
+        const keys = id && (track.property !== 'ikMix' || limbs.has(id)) ? track.keys.filter(key => key.time <= duration) : [];
         return id && keys.length ? [Object.freeze({ ...track, id, keys: keys.length === track.keys.length ? track.keys : Object.freeze(keys) }) as Track] : [];
       });
       if (!tracks.length) continue;
@@ -1385,7 +1394,7 @@ export class ArtworkDocument {
       children.splice(at, 0, result);
       selection.set(id, result.id);
     }
-    const clips = this.carryClips(copy, copiedIds, bones);
+    const clips = this.carryClips(copy, copiedIds, bones, rig);
     // Undoing the placement that introduced a definition removes it; a paste brings it back.
     const used = usedDefinitions(copy.scene, roots.map(id => nodes.get(id)!));
     const clipPaths = used.clipPaths.filter(clip => !this.scene.clipPaths.some(other => other.id === clip.id));
@@ -1611,10 +1620,11 @@ export class ArtworkDocument {
     return clip;
   }
 
-  requireKeyTarget(target: 'bone' | 'artwork', id: string, property: keyof ArtworkValues): void {
+  requireKeyTarget(target: 'bone' | 'artwork', id: string, property: ChannelProperty): void {
     if (target === 'bone') {
       rigLocal(this.rig, id, 'setup');
       if (property === 'opacity') throw new Error('Bones do not have animation opacity');
+      if (property === 'ikMix') this.boneIk(id);
       return;
     }
     if (target !== 'artwork') throw new Error('Unknown animation target type');
@@ -1656,10 +1666,10 @@ export class ArtworkDocument {
 
   private pruneClips(): void {
     if (!this.clips.length) return;
-    const bones = new Set(this.rig.bones.map(bone => bone.id));
+    const bones = new Set(this.rig.bones.map(bone => bone.id)), limbs = new Set(this.rig.bones.flatMap(bone => bone.ik ? [bone.id] : []));
     let changed = false;
     const clips = this.clips.map(clip => {
-      const tracks = clip.tracks.filter(track => track.target === 'bone' ? bones.has(track.id) : this.nodeIndex.has(track.id));
+      const tracks = clip.tracks.filter(track => track.target === 'bone' ? (track.property === 'ikMix' ? limbs : bones).has(track.id) : this.nodeIndex.has(track.id));
       if (tracks.length === clip.tracks.length) return clip;
       changed = true;
       return Object.freeze({ ...clip, tracks: Object.freeze(tracks) });

@@ -1,5 +1,5 @@
 import { decomposeTransform } from '../animation/authoring.ts';
-import type { AnimationClip, TransformValues } from '../animation/clips.ts';
+import type { AnimationClip, BoneValues, TransformValues } from '../animation/clips.ts';
 import { sampleAnimation, evaluateAnimationPreview } from '../animation/preview.ts';
 import { keyPose } from '../animation/stage-authoring.ts';
 import { inverse, multiply } from '../math/affine.ts';
@@ -9,7 +9,7 @@ import type { TimelineControls } from './timeline-controls.ts';
 
 interface PoseSnapshot {
   readonly rig: RigState;
-  readonly values: Readonly<Record<string, TransformValues>>;
+  readonly values: Readonly<Record<string, BoneValues>>;
 }
 
 // Pose matrices alone cannot distinguish 85° from 445°. Use the immutable

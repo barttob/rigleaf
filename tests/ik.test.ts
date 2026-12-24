@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { armProject } from '../scripts/arm-asset.ts';
-import { evaluateAnimationPreview } from '../src/animation/preview.ts';
+import { blendClipValues } from '../src/animation/clips.ts';
+import { evaluateAnimationPreview, sampleAnimation } from '../src/animation/preview.ts';
+import { keyPose } from '../src/animation/stage-authoring.ts';
 import { ArtworkDocument } from '../src/editor/document.ts';
 import { transform, type Affine, type Point } from '../src/math/affine.ts';
 import { decodeProject, encodeProject } from '../src/project/codec.ts';
@@ -119,6 +121,34 @@ test('impossible limbs reject without changing the rig, and one limb can steer a
   assert.throws(() => setRigIk(both, 'shin', { targetId: 'forearm', bend: 1 }), /cannot follow the limb/);
 });
 
+test('IK blend runs from the bones’ own rotations to the target without stretching or folding the limb', () => {
+  const direction = (rig: RigState, id: string): number => { const item = bone(rig, id); return Math.atan2(item.end.y - item.start.y, item.end.x - item.start.x); };
+  const elbow = (rig: RigState): number => { const turn = direction(rig, 'shin') - direction(rig, 'thigh'); return Math.atan2(Math.sin(turn), Math.cos(turn)); };
+  for (const bend of [1, -1] as const) {
+    // Authored bent the other way, so the joint has to open through straight.
+    let authored = setRigIk(leg(), 'shin', { targetId: 'goal', bend });
+    authored = setRigLocal(authored, 'shin', transform(50, 0, -2.4 * bend), 'pose');
+    authored = move(authored, 'goal', { x: 125, y: 80 });
+    const at = (mix: number): RigState => setRigIk(authored, 'shin', { targetId: 'goal', bend, mix });
+    near(bone(at(0), 'shin').end, bone(setRigIk(authored, 'shin', null), 'shin').end);
+    near(bone(at(1), 'shin').end, { x: 125, y: 80 });
+    near(bone(at(1 - 1e-9), 'shin').end, { x: 125, y: 80 }, 1e-5);
+    near(bone(at(1e-9), 'shin').end, bone(at(0), 'shin').end, 1e-5);
+    const from = elbow(at(0)), to = elbow(at(1));
+    for (let i = 0; i <= 20; i++) {
+      const rig = at(i / 20);
+      near(bone(rig, 'thigh').start, { x: 100, y: 50 });
+      near(bone(rig, 'shin').start, bone(rig, 'thigh').end);
+      assert.ok(Math.abs(size(bone(rig, 'thigh')) - 50) < 1e-9 && Math.abs(size(bone(rig, 'shin')) - 40) < 1e-9);
+      assert.ok(Math.abs(elbow(rig) - (from + (to - from) * i / 20)) < 1e-9);
+    }
+  }
+  for (const mix of [-0.1, 1.1, NaN]) assert.throws(() => setRigIk(leg(), 'shin', { targetId: 'goal', bend: 1, mix }), /within 0–1/);
+  // A frame's animated blend replaces the authored one.
+  const moved = move(leg(), 'goal', { x: 130, y: 110 });
+  assert.deepEqual(evaluateRig({ ...moved, ikMix: { shin: 0 } }, 'pose').find(item => item.id === 'shin')!.world, bone(setRigIk(moved, 'shin', null), 'shin').world);
+});
+
 function armDocument(): ArtworkDocument {
   const board = armProject().artboards[0]!;
   const doc = ArtworkDocument.fromProject({ ...board, document: { ...board.document, clips: [] } });
@@ -151,6 +181,36 @@ test('IK commands share history, and deleting the target frees the limb', () => 
   doc.undo(); assert.equal(targetOf(doc), goal);
 });
 
+test('blend keys need IK, survive rest edits and leave with it', () => {
+  const doc = armDocument();
+  doc.addIkTarget('bone-2');
+  doc.setMode('pose'); assert.equal(doc.setIkMix('bone-2', 0.25), true); assert.equal(doc.setIkBend('bone-2', -1), true);
+  assert.equal(doc.rig.bones.find(item => item.ik)!.ik!.mix, 0.25);
+  doc.setAnimating(true); doc.createClip('Reach');
+  const clip = doc.clips[0]!.id;
+  assert.throws(() => doc.insertKey(clip, 'bone', 'bone-1', 'ikMix', 1, 1), /no IK/);
+  assert.throws(() => doc.insertKey(clip, 'artwork', 'node-1', 'ikMix', 1, 1), /Artwork has no IK/);
+  assert.throws(() => doc.insertKey(clip, 'bone', 'bone-2', 'ikMix', 1, 1.2), /IK blend must be within/);
+  doc.insertKey(clip, 'bone', 'bone-2', 'ikMix', 1, 1, { kind: 'cubic', x1: 0.3, y1: -0.5, x2: 0.6, y2: 1.5 });
+  const [track] = doc.clips[0]!.tracks;
+  assert.deepEqual(track!.keys.map(key => [key.time, key.value]), [[0, 0.25], [1, 1]]);
+  assert.deepEqual(track!.keys[1]!.easing, { kind: 'cubic', x1: 0.3, y1: 0, x2: 0.6, y2: 1 });
+  // A recorded pose holds an animated blend too.
+  const values = sampleAnimation(doc.scene, doc.rig, doc.clips[0]!, 0.5).bones;
+  const keyed = keyPose(doc.rig, doc.clips[0]!, 1.5, values).tracks.find(item => item.property === 'ikMix')!;
+  assert.equal(keyed.keys.at(-1)!.value, values['bone-2']!.ikMix);
+  doc.setAnimating(false); doc.setMode('setup');
+  doc.select(['node-1', 'node-2']); doc.transform([-2, 0, 0, 2, 300, 0], 'Flip and resize', true);
+  const shared = doc.clips[0]!.tracks.find(item => item.property === 'ikMix')!;
+  assert.deepEqual(shared.keys.map(key => key.value), [0.25, 1]);
+  doc.duplicate();
+  assert.equal(doc.clips[0]!.tracks.filter(item => item.property === 'ikMix').length, 2);
+  doc.removeIk('bone-2');
+  assert.equal(doc.clips[0]!.tracks.filter(item => item.property === 'ikMix').length, 1);
+  doc.undo();
+  assert.equal(doc.clips[0]!.tracks.filter(item => item.property === 'ikMix').length, 2);
+});
+
 test('targets take no automatic weight and travel with a moved, flipped or duplicated character', () => {
   const doc = armDocument();
   doc.addIkTarget('bone-2');
@@ -177,6 +237,10 @@ test('target keys drive the limb identically in the editor, a reopened project a
   const clips = [{ id: 'clip-1', name: 'Reach', duration: 2, tracks: [
     { target: 'bone' as const, id: 'bone-3', property: 'x' as const, keys: [{ time: 0, value: 220 }, { time: 2, value: 120 }] },
     { target: 'bone' as const, id: 'bone-3', property: 'y' as const, keys: [{ time: 0, value: 110 }, { time: 2, value: 170 }] },
+  ] }, { id: 'clip-2', name: 'Release', duration: 2, tracks: [
+    { target: 'bone' as const, id: 'bone-1', property: 'rotation' as const, keys: [{ time: 0, value: -0.6 }] },
+    { target: 'bone' as const, id: 'bone-3', property: 'x' as const, keys: [{ time: 0, value: 150 }] },
+    { target: 'bone' as const, id: 'bone-2', property: 'ikMix' as const, keys: [{ time: 0, value: 1 }, { time: 2, value: 0 }] },
   ] }];
   const authored = { ...project, artboards: [{ ...board, document: { ...board.document, rig, clips, ids: { ...board.document.ids, nextBone: 4 } } }] };
   const reopened = decodeProject(encodeProject(authored)), doc = reopened.artboards[0]!.document;
@@ -190,5 +254,12 @@ test('target keys drive the limb identically in the editor, a reopened project a
     assert.deepEqual(player.artwork, editor.artwork);
     assert.deepEqual([...player.weighted].map(([id, item]) => [id, item.parts.map(part => part.contours)]),
       [...editor.weighted].map(([id, item]) => [id, item.parts.map(part => part.contours)]));
+    const released = evaluateAnimationPreview(doc.scene, doc.rig, rigid, weighted, clips[1]!, time);
+    assert.deepEqual(evaluateRuntimeClip(asset, board.id, 'clip-2', time).artwork, released.artwork);
+    if (time === 0) near(bone(released.rig, 'bone-2').end, { x: 150, y: 110 });
+    if (time === 2) near(bone(released.rig, 'bone-2').end, { x: 60 + 160 * Math.cos(-0.6), y: 110 + 160 * Math.sin(-0.6) });
   }
+  // Crossfades blend the IK blend too, before the limb is solved.
+  const reach = sampleAnimation(doc.scene, doc.rig, clips[0]!, 2), release = sampleAnimation(doc.scene, doc.rig, clips[1]!, 2);
+  assert.equal(blendClipValues(reach, release, 0.25).bones['bone-2']!.ikMix, 0.75);
 });

@@ -3,7 +3,7 @@ import type { Affine } from '../math/affine.ts';
 import type { RigState } from '../rig/authoring.ts';
 import type { SceneNode, SvgScene } from '../scene/types.ts';
 import { easingFor, insertSample, sameKeyTime, stepSignChanges } from './clips.ts';
-import type { AnimationClip, AnimationDefaults, ArtworkValues, Keyframe, TransformValues } from './clips.ts';
+import type { AnimationClip, AnimationDefaults, ArtworkValues, BoneValues, ChannelProperty, Keyframe, TransformValues } from './clips.ts';
 
 export interface KeyReference {
   readonly track: number;
@@ -26,7 +26,7 @@ export function sortMovedKeys(keys: Keyframe[]): Keyframe[] {
 
 /** Shared by direct insertion and a numeric override inside an atomic transform. */
 export function keyChannel(scene: SvgScene, rig: RigState, clip: AnimationClip, target: 'artwork' | 'bone',
-  id: string, property: keyof ArtworkValues, key: Keyframe): AnimationClip {
+  id: string, property: ChannelProperty, key: Keyframe): AnimationClip {
   if (key.easing) key = { ...key, easing: easingFor(property, key.easing) };
   const tracks = [...clip.tracks];
   const index = tracks.findIndex(track => track.target === target && track.id === id && track.property === property);
@@ -34,13 +34,16 @@ export function keyChannel(scene: SvgScene, rig: RigState, clip: AnimationClip, 
   if (old) tracks[index] = { ...old, keys: stepSignChanges(property, insertSample(old.keys, key)) };
   else {
     if (target === 'bone' && property === 'opacity') throw new Error('Bones do not have animation opacity');
+    if (target === 'artwork' && property === 'ikMix') throw new Error('Artwork has no IK to blend');
     const keys = [key];
     if (!sameKeyTime(key.time,0)) {
       const defaults = animationDefaults(scene,rig);
-      const rest = (target === 'bone' ? defaults.bones : defaults.artwork)[id] as ArtworkValues;
-      if (rest[property] !== key.value) keys.unshift({time:0,value:rest[property]});
+      const rest = ((target === 'bone' ? defaults.bones : defaults.artwork)[id] as Partial<Record<ChannelProperty, number>>)[property];
+      if (rest === undefined) throw new Error('This bone has no IK to blend');
+      if (rest !== key.value) keys.unshift({time:0,value:rest});
     }
-    tracks.push(property === 'opacity' ? {target:'artwork', id, property, keys} : {target,id,property,keys:stepSignChanges(property,keys)});
+    tracks.push(property === 'opacity' ? {target:'artwork', id, property, keys} : property === 'ikMix' ? {target:'bone', id, property, keys}
+      : {target,id,property,keys:stepSignChanges(property,keys)});
   }
   return { ...clip, tracks };
 }
@@ -64,8 +67,11 @@ export function decomposeTransform(matrix: Affine): { values: TransformValues; r
 
 /** Authoring baselines always come from rest data, never the transient Pose. */
 export function animationDefaults(scene: SvgScene, rig: RigState): AnimationDefaults {
-  const bones: Record<string, TransformValues> = Object.create(null);
-  for (const bone of rig.bones) bones[bone.id] = decomposeTransform(bone.restLocal).values;
+  const bones: Record<string, BoneValues> = Object.create(null);
+  for (const bone of rig.bones) {
+    const { values } = decomposeTransform(bone.restLocal);
+    bones[bone.id] = bone.ik ? Object.freeze({ ...values, ikMix: bone.ik.mix ?? 1 }) : values;
+  }
   const artwork: Record<string, ArtworkValues> = Object.create(null);
   const visit = (node: SceneNode): void => {
     artwork[node.id] = Object.freeze({ ...decomposeTransform(node.transform).values, opacity: node.opacity });

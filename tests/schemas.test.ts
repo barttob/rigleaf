@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { armAssetJson, armProject } from '../scripts/arm-asset.ts';
 import { decodeProject, encodeProject } from '../src/project/codec.ts';
 import { PROJECT_FORMAT, PROJECT_VERSION } from '../src/project/types.ts';
-import { createRigIk } from '../src/rig/authoring.ts';
+import { createRigIk, setRigIk } from '../src/rig/authoring.ts';
 import { compileRuntimeAsset, decodeRuntimeAsset, encodeRuntimeAsset, RUNTIME_FORMAT, RUNTIME_VERSION } from '../src/runtime/asset.ts';
 import { compileSchema } from './schema-validate.ts';
 
@@ -67,7 +67,9 @@ test('player assets with hand-painted weights validate against the published sch
 
 test('IK validates in project files and only in version 3 player assets', () => {
   const project = armProject(), board = project.artboards[0]!, rig = createRigIk(board.document.rig, 'bone-2', 'bone-3');
-  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, rig, ids: { ...board.document.ids, nextBone: 4 } } }] };
+  const clips = [{ id: 'clip-1', name: 'Blend', duration: 1, tracks: [{ target: 'bone' as const, id: 'bone-2', property: 'ikMix' as const,
+    keys: [{ time: 0, value: 0 }, { time: 1, value: 1 }] }] }];
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, rig: setRigIk(rig, 'bone-2', { targetId: 'bone-3', bend: 1, mix: 0.5 }), clips, ids: { ...board.document.ids, nextBone: 4 } } }] };
   const file = JSON.parse(encodeProject(authored)), asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(authored)));
   assert.equal(asset.version, 3);
   for (const [doc, bones, validate, decode] of [
@@ -77,12 +79,19 @@ test('IK validates in project files and only in version 3 player assets', () => 
     assert.equal(bone.ik.targetId, 'bone-3');
     assert.deepEqual(validate(doc), []);
     decode(JSON.stringify(doc));
-    for (const ik of [{ ...bone.ik, bend: 0 }, { ...bone.ik, mix: 1 }, { bend: 1 }]) {
+    for (const ik of [{ ...bone.ik, bend: 0 }, { ...bone.ik, mix: 1.5 }, { ...bone.ik, blend: 1 }, { bend: 1 }]) {
       const valid = bone.ik; bone.ik = ik;
       assert.ok(validate(doc).length);
       assert.throws(() => decode(JSON.stringify(doc)), /bones\[1\]\.ik/);
       bone.ik = valid;
     }
+    const track = (doc === file ? file.artboards[0].document : asset.artboards[0]).clips[0].tracks[0];
+    track.keys[1].value = 2;
+    assert.ok(validate(doc).length);
+    assert.throws(() => decode(JSON.stringify(doc)), /tracks\[0\]\.keys\[1\]\.value/);
+    track.keys[1].value = 1; track.id = 'bone-1';
+    assert.throws(() => decode(JSON.stringify(doc)), /no IK to blend/);
+    track.id = 'bone-2';
   }
   asset.version = 2;
   assert.ok(validateRuntime(asset).length);

@@ -19,6 +19,24 @@ export function ikBendOf(upper: Affine, lower: Affine): IkBend | 0 {
   return (sine > 0) === (upper[0] * upper[3] - upper[1] * upper[2] > 0) ? 1 : -1;
 }
 
+/** Turn part of the way (0 = `upper`/`lower` as posed by rotation, 1 = `solved`). The upper bone takes the short way and
+ * the joint opens or closes through straight, never by folding over itself, so a partial blend keeps both bone lengths. */
+export function blendTwoBoneIk(upper: Affine, lower: Affine, solved: readonly [Affine, Affine], bend: IkBend, mix: number): readonly [Affine, Affine] {
+  if (mix >= 1) return solved;
+  if (mix <= 0) return [upper, lower];
+  const angle = (ax: number, ay: number, bx: number, by: number): number => Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  const x = upper[4], y = upper[5], ax = lower[4] - x, ay = lower[5] - y, sx = solved[1][4] - x, sy = solved[1][5] - y;
+  const side = upper[0] * upper[3] - upper[1] * upper[2] < 0 ? -bend : bend;
+  const swing = angle(ax, ay, sx, sy), joint = angle(ax, ay, lower[0], lower[1]);
+  // The solver always bends to one side; a fully folded limb would otherwise pick its sign from rounding.
+  const goal = side * Math.abs(angle(sx, sy, solved[1][0], solved[1][1]));
+  // With the lower bone on the shoulder there is no joint angle, only the lower bone's own turn.
+  const lowerTurn = ax === 0 && ay === 0 ? angle(lower[0], lower[1], solved[1][0], solved[1][1]) : swing + goal - joint;
+  const c = Math.cos(swing * mix), s = Math.sin(swing * mix);
+  return [turned(upper, 1, 0, c, s, x, y),
+    turned(lower, 1, 0, Math.cos(lowerTurn * mix), Math.sin(lowerTurn * mix), x + c * ax - s * ay, y + s * ax + c * ay)];
+}
+
 /** Turn two posed bones in world space so the lower bone's tip meets `goal`. Bones keep their length, scale and
  * shear, so an unreachable goal straightens or folds the limb toward it. A limb already there is returned untouched,
  * which keeps the rest pose free of rounding drift. */

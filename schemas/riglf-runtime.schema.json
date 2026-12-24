@@ -795,6 +795,36 @@
           "additionalProperties": false
         },
         {
+          "description": "IK blend; the decoder requires a bone with IK, which only version 3 has.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "const": "bone"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "property": {
+              "const": "ikMix"
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/opacityKeyframe"
+              },
+              "minItems": 1,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "target",
+            "id",
+            "property",
+            "keys"
+          ],
+          "additionalProperties": false
+        },
+        {
           "type": "object",
           "properties": {
             "target": {
@@ -1237,6 +1267,10 @@
             1,
             -1
           ]
+        },
+        "mix": {
+          "description": "IK blend where no clip keys it: 0 follows the bones' rotations, 1 (when omitted) the target.",
+          "$ref": "#/$defs/unit"
         }
       },
       "required": [

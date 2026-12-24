@@ -4,6 +4,7 @@ import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { encodeProject } from '../src/project/codec.ts';
 import { parsePath } from '../src/import/path.ts';
 import { IDENTITY } from '../src/math/affine.ts';
+import { createRigIk, setRigIk } from '../src/rig/authoring.ts';
 import { createWeightedBinding } from '../src/rig/weighted.ts';
 import { compileRuntimeAsset, encodeRuntimeAsset } from '../src/runtime/asset.ts';
 import type { PathNode, SceneClipPath } from '../src/scene/types.ts';
@@ -102,6 +103,37 @@ test('bent gradients have no seams or doubled overlaps in any engine', { timeout
       } finally { await browser.close(); }
     }
   } finally { await server.close(); }
+});
+
+test('player overrides move an IK target and blend its limb back to rotations', async () => {
+  const project = armProject(), board = project.artboards[0]!, rig = createRigIk(board.document.rig, 'bone-2', 'bone-3');
+  const asset = (mix: number): string => encodeRuntimeAsset(compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...board.document,
+    rig: setRigIk(rig, 'bone-2', { targetId: 'bone-3', bend: 1, mix }) } }] }));
+  const server = await startPlayerServer(), browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+    await page.goto(server.url);
+    const result = await page.evaluate(async ([ik, rotations]) => {
+      const path = '/packages/player/dist/index.js';
+      const { AnimationPlayer } = await import(path) as typeof PlayerModule;
+      const canvas = document.createElement('canvas'); canvas.style.cssText = 'width:640px;height:480px'; document.body.prepend(canvas);
+      const shown = async (source: string, act: (player: PlayerModule.AnimationPlayer) => void): Promise<string> => {
+        const player = await AnimationPlayer.load({ canvas, source, clip: 'Bend', autoplay: false, pixelRatio: 1 });
+        player.seek(1); act(player);
+        const image = canvas.toDataURL(); player.destroy(); return image;
+      };
+      const errors: string[] = [];
+      const held = await shown(ik!, player => {
+        for (const [bone, ikMix] of [['upper', 0], ['forearm', 2]] as const) {
+          try { player.setBoneOverride(bone, { ikMix }); } catch (error) { errors.push((error as Error).message); }
+        }
+      });
+      const reached = await shown(ik!, player => player.setBoneOverride('forearm target', { x: 150, y: 170 }));
+      const released = await shown(ik!, player => player.setBoneOverride('forearm', { ikMix: 0 }));
+      return { errors, reaches: reached !== held, releases: released !== held, matches: released === await shown(rotations!, () => {}) };
+    }, [asset(1), asset(0)]);
+    assert.deepEqual(result, { errors: ['Bone upper has no IK to blend', 'Bone override ikMix must be within 0–1'], reaches: true, releases: true, matches: true });
+  } finally { try { await browser.close(); } finally { await server.close(); } }
 });
 
 test('standalone player plays, seeks, resizes, handles errors and cleans up', { timeout: 60000 }, async () => {

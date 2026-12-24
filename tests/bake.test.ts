@@ -175,7 +175,9 @@ test('exports bake IK motion within the measured tolerance', () => {
   const project = armProject(), board = project.artboards[0]!, rig = createRigIk(board.document.rig, 'bone-2', 'bone-3');
   const tracks: Track[] = [
     { target: 'bone', id: 'bone-3', property: 'x', keys: [{ time: 0, value: 220 }, { time: 2, value: 110 }] },
-    { target: 'bone', id: 'bone-3', property: 'y', keys: [{ time: 0, value: 110 }, { time: 2, value: 180 }] }];
+    { target: 'bone', id: 'bone-3', property: 'y', keys: [{ time: 0, value: 110 }, { time: 2, value: 180 }] },
+    { target: 'bone', id: 'bone-1', property: 'rotation', keys: [{ time: 0, value: -0.8 }] },
+    { target: 'bone', id: 'bone-2', property: 'ikMix', keys: [{ time: 0, value: 1 }, { time: 1, value: 1 }, { time: 1.6, value: 0 }] }];
   const clips = [{ id: 'clip-1', name: 'Reach', duration: 2, tracks }];
   const reach = compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...board.document, rig, clips } }] });
   const svg = bakeAnimatedSvg(reach, { clip: 'Reach', loop: false, tolerance: 0.25 });

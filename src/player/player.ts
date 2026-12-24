@@ -1,4 +1,4 @@
-import { blendClipValues, type AnimationClip, type ClipValues, type TransformValues } from '../animation/clips.ts';
+import { blendClipValues, type AnimationClip, type BoneValues, type ClipValues } from '../animation/clips.ts';
 import type { Affine } from '../math/affine.ts';
 import { decodeRuntimeAsset, evaluateRuntimeValues, sampleRuntimeClip, type RuntimeArtboard, type RuntimeAsset } from '../runtime/asset.ts';
 import { CanvasRenderer } from './render.ts';
@@ -39,6 +39,8 @@ export interface BoneOverride {
   readonly rotation?: number;
   readonly scaleX?: number;
   readonly scaleY?: number;
+  /** On the lower bone of an IK limb: 0 follows the bones' rotations, 1 the IK target. */
+  readonly ikMix?: number;
 }
 export interface PlayerEvent<T extends string = string> {
   readonly type: T;
@@ -110,7 +112,7 @@ export class AnimationPlayer {
   private readonly motionQuery: MediaQueryList | null;
   private ratioQuery: MediaQueryList | null = null;
   private readonly listeners = new Map<keyof PlayerEventMap, Set<Handler<keyof PlayerEventMap>>>();
-  private readonly overrides = new Map<string, Partial<TransformValues>>();
+  private readonly overrides = new Map<string, Partial<BoneValues>>();
   private readonly onRatio = (): void => { this.watchRatio(); this.layout(); };
   private readonly onMotion = (): void => { if (this.motionQuery?.matches && this.wantPlay) this.pause(); };
   private readonly onVisibility = (): void => { this.pageVisible = document.visibilityState !== 'hidden'; this.schedule(); };
@@ -255,11 +257,15 @@ export class AnimationPlayer {
     const id = this.findBone(bone);
     if (override === null) this.overrides.delete(id);
     else {
-      const values: { -readonly [K in keyof TransformValues]?: number } = {};
-      for (const key of ['x', 'y', 'rotation', 'scaleX', 'scaleY'] as const) {
+      const values: { -readonly [K in keyof BoneValues]?: number } = {};
+      for (const key of ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'ikMix'] as const) {
         const value = override[key];
         if (value === undefined) continue;
         if (!Number.isFinite(value)) throw new Error(`Bone override ${key} must be finite`);
+        if (key === 'ikMix') {
+          if (value < 0 || value > 1) throw new Error('Bone override ikMix must be within 0–1');
+          if (!this.artboard.rig.bones.some(candidate => candidate.id === id && candidate.ik)) throw new Error(`Bone ${bone} has no IK to blend`);
+        }
         values[key] = key === 'rotation' ? value * Math.PI / 180 : value;
       }
       if (Object.keys(values).length) this.overrides.set(id, values); else this.overrides.delete(id);
@@ -459,7 +465,7 @@ export class AnimationPlayer {
   private values(): ClipValues {
     const values = this.blendedValues();
     if (!this.overrides.size) return values;
-    const bones: Record<string, TransformValues> = Object.create(null);
+    const bones: Record<string, BoneValues> = Object.create(null);
     for (const [id, value] of Object.entries(values.bones)) bones[id] = { ...value, ...this.overrides.get(id) };
     return { ...values, bones };
   }
