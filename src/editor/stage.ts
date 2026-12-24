@@ -1,5 +1,6 @@
 import { drawOrder, type AnimationPreview, type PreviewArtwork } from '../animation/preview.ts';
 import { parsePath, pathData } from '../import/path.ts';
+import { isSmooth, nearestOnPaths, pathCommands, type EditablePath, type PathPosition, type PointRef } from '../geometry/path-edit.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-gradient.ts';
 import { IDENTITY, inverse, transformPoint, type Affine, type Point } from '../math/affine.ts';
@@ -10,7 +11,22 @@ import { MAX_WEIGHT_STROKE_POINTS, type WeightBrush, type WeightVertex } from '.
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM } from '../project/types.ts';
 import type { PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
 
-export type EditorTool = 'select' | 'pan' | 'rotate' | 'scale' | 'bone' | 'weights';
+export type EditorTool = 'select' | 'pan' | 'rotate' | 'scale' | 'points' | 'bone' | 'weights';
+export interface PathEditing {
+  /** The edited shape's outline in artboard coordinates. */
+  readonly paths: readonly EditablePath[];
+  readonly selected: readonly PointRef[];
+}
+/** Pointer edits with the Points tool; distances are in artboard units. */
+export interface PointHandlers {
+  select(ref: PointRef | null, additive: boolean): void;
+  /** False when there is nothing to move; the press then only selects. */
+  begin(ref: PointRef): boolean;
+  move(dx: number, dy: number, independent: boolean): void;
+  end(cancel: boolean): void;
+  insert(position: PathPosition): void;
+  toggle(ref: PointRef): void;
+}
 export interface WeightEditing {
   readonly nodeId: string;
   readonly boneId: string;
@@ -28,6 +44,7 @@ export interface StageOptions {
   readonly onSelectBone: (selection: RigSelection | null) => void;
   readonly onCreateBone: (parentId: string | null, start: Point, end: Point) => boolean;
   readonly onBoneTransform: (phase: 'start' | 'preview' | 'commit' | 'cancel', selection: RigSelection, edit: BoneEdit, turn: number) => boolean;
+  readonly points: PointHandlers;
   readonly onSelectWeightVertex?: (vertex: WeightVertex | null, additive: boolean) => void;
   readonly onWeightTarget?: (nodeId: string) => void;
   /** Dragging the selected bone's influence capsule edge commits an explicit range on release. */
@@ -256,6 +273,9 @@ export class ArtworkStage {
   private readonly envelopeOverlay: SVGGElement;
   private readonly meshOverlay: SVGGElement;
   private readonly brushOverlay: SVGCircleElement;
+  private readonly pointsOverlay: SVGGElement;
+  private pathEditing: PathEditing | null = null;
+  private pointDrag: { readonly pointerId: number; readonly ref: PointRef; readonly origin: Point; readonly x: number; readonly y: number; moved: boolean } | null = null;
   private readonly boardsLayer: SVGGElement;
   private readonly boardHandles: SVGGElement;
   private boards: readonly { readonly id: string; readonly name: string; readonly scene: SvgScene }[] = [];
@@ -387,12 +407,15 @@ export class ArtworkStage {
     this.brushOverlay.setAttribute('vector-effect', 'non-scaling-stroke');
     this.brushOverlay.setAttribute('pointer-events', 'none');
     this.brushOverlay.setAttribute('display', 'none');
+    this.pointsOverlay = svgElement(document, 'g');
+    this.pointsOverlay.id = 'points-overlay';
+    this.pointsOverlay.setAttribute('pointer-events', 'none');
     this.pivotMarker = svgElement(document, 'path');
     this.pivotMarker.id = 'rotation-pivot';
     this.pivotMarker.setAttribute('d', 'M-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z M-4 0H4 M0 -4V4');
     this.pivotMarker.setAttribute('pointer-events', 'none');
     this.pivotMarker.setAttribute('display', 'none');
-    this.cameraElement.append(this.boardsLayer, this.background, this.artwork, this.meshOverlay, this.envelopeOverlay, this.outline, this.handles, this.skeletonOverlay, this.brushOverlay, this.boardHandles, this.pivotMarker);
+    this.cameraElement.append(this.boardsLayer, this.background, this.artwork, this.meshOverlay, this.envelopeOverlay, this.outline, this.handles, this.skeletonOverlay, this.pointsOverlay, this.brushOverlay, this.boardHandles, this.pivotMarker);
     this.svg.append(definitions, this.clipDefinitions, this.cameraElement);
     host.append(this.svg);
 
@@ -403,6 +426,7 @@ export class ArtworkStage {
     this.svg.addEventListener('pointercancel', this.onPointerCancel);
     this.svg.addEventListener('lostpointercapture', this.onLostCapture);
     this.svg.addEventListener('click', this.onClick);
+    this.svg.addEventListener('dblclick', this.onDoubleClick);
     this.svg.addEventListener('auxclick', this.onAuxClick);
     this.svg.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown, true);
@@ -1143,10 +1167,10 @@ export class ArtworkStage {
 
   setTool(tool: EditorTool): void {
     this.assertAlive();
-    if (tool !== 'select' && tool !== 'pan' && tool !== 'rotate' && tool !== 'scale' && tool !== 'bone' && tool !== 'weights') {
+    if (tool !== 'select' && tool !== 'pan' && tool !== 'rotate' && tool !== 'scale' && tool !== 'points' && tool !== 'bone' && tool !== 'weights') {
       throw new Error(`Unknown editor tool: ${tool}`);
     }
-    if (this.tool !== tool && (this.drag || this.weightStroke)) {
+    if (this.tool !== tool && (this.drag || this.weightStroke || this.pointDrag)) {
       this.pendingClick = { id: null, additive: false, suppress: true };
       this.finishDrag(true);
     }
@@ -1156,6 +1180,121 @@ export class ArtworkStage {
     this.renderSelection();
     this.renderMesh();
   }
+
+  /** Points of the edited shape, shown and picked while the Points tool is active. */
+  setPathEditing(editing: PathEditing | null): void {
+    this.assertAlive();
+    if (editing === null && this.pathEditing === null) return;
+    this.pathEditing = editing;
+    this.renderPoints();
+  }
+
+  private isPointSelected(path: number, anchor: number): boolean {
+    return !!this.pathEditing?.selected.some(ref => ref.path === path && ref.anchor === anchor);
+  }
+
+  private renderPoints(): void {
+    this.pointsOverlay.replaceChildren();
+    const editing = this.pathEditing;
+    if (!editing) return;
+    const document = this.svg.ownerDocument, unit = 1 / this.camera.zoom;
+    const line = (className: string, data: string): SVGPathElement => {
+      const element = svgElement(document, 'path');
+      element.setAttribute('class', className); element.setAttribute('d', data);
+      return element;
+    };
+    const handles = svgElement(document, 'g'), anchors = svgElement(document, 'g');
+    editing.paths.forEach((path, p) => path.anchors.forEach((anchor, index) => {
+      const selected = this.isPointSelected(p, index), smooth = isSmooth(anchor);
+      const mark = (part: PointRef['part'], point: Point, element: SVGElement): void => {
+        element.dataset.pathPoint = `${p}:${index}:${part}`;
+        element.dataset.selected = String(selected && part === 'anchor');
+        element.setAttribute('class', part === 'anchor' ? 'path-anchor' : 'path-handle');
+        if (element.tagName === 'circle') {
+          element.setAttribute('cx', String(point.x)); element.setAttribute('cy', String(point.y));
+          element.setAttribute('r', String((part === 'anchor' ? 4.5 : 3.5) * unit));
+        } else {
+          element.setAttribute('x', String(point.x - 4 * unit)); element.setAttribute('y', String(point.y - 4 * unit));
+          element.setAttribute('width', String(8 * unit)); element.setAttribute('height', String(8 * unit));
+        }
+      };
+      if (selected) for (const part of ['in', 'out'] as const) {
+        const handle = anchor[part];
+        if (!handle) continue;
+        handles.append(line('path-handle-line', `M ${anchor.x} ${anchor.y} L ${handle.x} ${handle.y}`));
+        const dot = svgElement(document, 'circle');
+        mark(part, handle, dot); handles.append(dot);
+      }
+      const shape = svgElement(document, smooth ? 'circle' : 'rect');
+      mark('anchor', anchor, shape); anchors.append(shape);
+    }));
+    this.pointsOverlay.append(line('path-outline', pathData(pathCommands(editing.paths))), handles, anchors);
+  }
+
+  /** The nearest point within reach. Shown handles win ties, because they start on top of their anchor's neighborhood. */
+  private pickPoint(event: MouseEvent): PointRef | null {
+    const editing = this.pathEditing;
+    if (!editing) return null;
+    const { x, y } = this.artboardPoint(event.clientX, event.clientY);
+    let nearest: PointRef | null = null, distance = 8 / this.camera.zoom;
+    editing.paths.forEach((path, p) => path.anchors.forEach((anchor, index) => {
+      for (const part of this.isPointSelected(p, index) ? ['in', 'out', 'anchor'] as const : ['anchor'] as const) {
+        const point = part === 'anchor' ? anchor : anchor[part];
+        const reach = point ? Math.hypot(point.x - x, point.y - y) : Infinity;
+        if (reach < distance) { distance = reach; nearest = { path: p, anchor: index, part }; }
+      }
+    }));
+    return nearest;
+  }
+
+  private pressPoint(event: PointerEvent): void {
+    const ref = this.pickPoint(event), additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    if (ref) {
+      this.options.points.select(ref, additive);
+      this.pointDrag = { pointerId: event.pointerId, ref, origin: this.artboardPoint(event.clientX, event.clientY), x: event.clientX, y: event.clientY, moved: false };
+      this.svg.setPointerCapture(event.pointerId);
+      return;
+    }
+    // Half of the outline's reach lies outside the shape; pressing there must not pick or drop a layer.
+    const outline = this.nearOutline(event) !== null, id = this.hit(event.target);
+    if (!outline && id !== null && !this.selectedIds.includes(id)) this.options.onSelect(id, false);
+    else if (this.pathEditing?.selected.length) this.options.points.select(null, additive);
+    else if (!outline && id === null) this.options.onSelect(null, false);
+  }
+
+  private nearOutline(event: MouseEvent): PathPosition | null {
+    const position = this.pathEditing && nearestOnPaths(this.pathEditing.paths, this.artboardPoint(event.clientX, event.clientY));
+    return position && position.distance * this.camera.zoom <= 8 ? position : null;
+  }
+
+  private dragPoint(event: PointerEvent): void {
+    const drag = this.pointDrag!;
+    event.preventDefault();
+    if (!drag.moved) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 3) return;
+      if (!this.options.points.begin(drag.ref)) { this.finishPointDrag(true); return; }
+      drag.moved = true;
+    }
+    const point = this.artboardPoint(event.clientX, event.clientY);
+    this.options.points.move(point.x - drag.origin.x, point.y - drag.origin.y, event.altKey);
+  }
+
+  private finishPointDrag(cancel: boolean): void {
+    const drag = this.pointDrag;
+    if (!drag) return;
+    this.pointDrag = null;
+    if (this.svg.hasPointerCapture(drag.pointerId)) this.svg.releasePointerCapture(drag.pointerId);
+    if (drag.moved) this.options.points.end(cancel);
+  }
+
+  /** Double-click a point to switch it between corner and smooth, or the outline to add a point there. */
+  private readonly onDoubleClick = (event: MouseEvent): void => {
+    if (this.tool !== 'points' || event.button !== 0 || this.space || !this.pathEditing || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    const ref = this.pickPoint(event);
+    if (ref) { if (ref.part === 'anchor') this.options.points.toggle(ref); return; }
+    const position = this.nearOutline(event);
+    if (position) this.options.points.insert(position);
+  };
 
   get projectCamera(): Camera { return this.fitted ? { ...this.camera, fitted:true } : { ...this.camera }; }
 
@@ -1404,6 +1543,7 @@ export class ArtworkStage {
     this.renderRig();
     this.renderBoards();
     this.renderMesh();
+    this.renderPoints();
     this.renderBrush();
     this.options.onCameraChange({ ...this.camera });
   }
@@ -1432,7 +1572,8 @@ export class ArtworkStage {
     this.outline.setAttribute('width', String(bounds.width + 2 * padding));
     this.outline.setAttribute('height', String(bounds.height + 2 * padding));
     this.outline.removeAttribute('display');
-    if (!this.editableSelection() || this.tool === 'pan' || this.tool === 'bone' || this.tool === 'weights' || this.space) {
+    if (!this.editableSelection() || this.tool === 'pan' || this.tool === 'bone' || this.tool === 'weights' || this.tool === 'points' || this.space) {
+      if (this.tool === 'points') this.outline.setAttribute('display', 'none');
       this.handles.setAttribute('display', 'none');
       return;
     }
@@ -1869,6 +2010,7 @@ export class ArtworkStage {
 
   private finishDrag(cancel: boolean): void {
     this.finishWeightStroke(cancel);
+    this.finishPointDrag(cancel);
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
@@ -1928,7 +2070,7 @@ export class ArtworkStage {
       this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (this.touches.size === 2) { event.preventDefault(); this.beginPinch(); return; }
     }
-    if (this.drag || this.weightStroke || this.influenceDrag || this.boardResize || this.pendingBrush || (event.button !== 0 && event.button !== 1)) return;
+    if (this.drag || this.weightStroke || this.pointDrag || this.influenceDrag || this.boardResize || this.pendingBrush || (event.button !== 0 && event.button !== 1)) return;
     const pan = event.button === 1 || this.tool === 'pan' || this.space;
     this.pointer = { x: event.clientX, y: event.clientY };
     const boardTarget = !pan && event.target instanceof this.window.Element ? event.target : null;
@@ -1955,6 +2097,13 @@ export class ArtworkStage {
       this.pendingClick = { id: null, additive: false, suppress: true };
       this.influenceDrag = { pointerId: event.pointerId, boneId: influence.boneId, range: influence.range, softness: influence.softness };
       this.svg.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (!pan && this.tool === 'points') {
+      event.preventDefault();
+      this.svg.focus({ preventScroll: true });
+      this.pendingClick = { id: null, additive: false, suppress: true };
+      this.pressPoint(event);
       return;
     }
     if (!pan && this.tool === 'weights') {
@@ -2061,6 +2210,10 @@ export class ArtworkStage {
       this.renderRig();
       return;
     }
+    if (this.pointDrag) {
+      if (this.pointDrag.pointerId === event.pointerId) this.dragPoint(event);
+      return;
+    }
     if (this.weightStroke) {
       if (this.weightStroke.pointerId === event.pointerId) {
         event.preventDefault();
@@ -2135,6 +2288,7 @@ export class ArtworkStage {
     }
     if (this.influenceDrag?.pointerId === event.pointerId) { this.onPointerMove(event); this.finishInfluence(false); return; }
     if (this.boardResize?.pointerId === event.pointerId) { this.onPointerMove(event); this.finishBoardResize(false); return; }
+    if (this.pointDrag?.pointerId === event.pointerId) { this.onPointerMove(event); this.finishPointDrag(false); return; }
     const stroke = this.weightStroke;
     if (stroke?.pointerId === event.pointerId) {
       this.onPointerMove(event);
@@ -2157,13 +2311,13 @@ export class ArtworkStage {
     if (this.pendingBrush?.event.pointerId === event.pointerId) this.pendingBrush = null;
     if (this.influenceDrag?.pointerId === event.pointerId) { this.finishInfluence(true); return; }
     if (this.boardResize?.pointerId === event.pointerId) { this.finishBoardResize(true); return; }
-    if (this.drag?.pointerId !== event.pointerId && this.weightStroke?.pointerId !== event.pointerId) return;
+    if (this.drag?.pointerId !== event.pointerId && this.weightStroke?.pointerId !== event.pointerId && this.pointDrag?.pointerId !== event.pointerId) return;
     this.pendingClick = { id: null, additive: false, suppress: true };
     this.finishDrag(true);
   };
 
   private readonly onLostCapture = (event: PointerEvent): void => {
-    if (this.drag?.pointerId !== event.pointerId && this.weightStroke?.pointerId !== event.pointerId) return;
+    if (this.drag?.pointerId !== event.pointerId && this.weightStroke?.pointerId !== event.pointerId && this.pointDrag?.pointerId !== event.pointerId) return;
     this.pendingClick = { id: null, additive: false, suppress: true };
     this.finishDrag(true);
   };
@@ -2176,7 +2330,7 @@ export class ArtworkStage {
   private readonly onClick = (event: MouseEvent): void => {
     const pending = this.pendingClick;
     this.pendingClick = null;
-    if (event.button !== 0 || pending?.suppress || this.tool === 'pan' || this.space ||
+    if (event.button !== 0 || pending?.suppress || this.tool === 'pan' || this.tool === 'points' || this.space ||
       this.transformHandle(event.target)) return;
     if (this.tool === 'weights') {
       if (this.weightEditing?.brush) return;
@@ -2214,7 +2368,7 @@ export class ArtworkStage {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape' && this.influenceDrag) { event.preventDefault(); event.stopPropagation(); this.finishInfluence(true); return; }
     if (event.key === 'Escape' && this.boardResize) { event.preventDefault(); event.stopPropagation(); this.finishBoardResize(true); return; }
-    if (event.key === 'Escape' && (this.drag || this.weightStroke)) {
+    if (event.key === 'Escape' && (this.drag || this.weightStroke || this.pointDrag)) {
       event.preventDefault();
       event.stopPropagation();
       this.pendingClick = { id: null, additive: false, suppress: true };

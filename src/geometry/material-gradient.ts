@@ -1,5 +1,6 @@
 import { parsePath, type PathCommand } from '../import/path.ts';
 import { inverse, multiply, transformPoint, type Affine, type Point } from '../math/affine.ts';
+import { ellipseArc, ellipsePoint } from './arc.ts';
 import type { GradientCoordinate, PathNode, SvgScene } from '../scene/types.ts';
 import { smoothPath } from './svg.ts';
 
@@ -64,26 +65,14 @@ export function pathGeometryBounds(commands: readonly PathCommand[]): { x: numbe
         }
       }
     } else if (command.type === 'A') {
-      let rx = Math.abs(command.rx), ry = Math.abs(command.ry);
-      if (rx && ry && (point.x !== end.x || point.y !== end.y)) {
-        const angle = command.rotation * Math.PI / 180, co = Math.cos(angle), si = Math.sin(angle);
-        const dx = (point.x-end.x)/2, dy = (point.y-end.y)/2;
-        const x = co*dx+si*dy, y = -si*dx+co*dy;
-        const correction = Math.hypot(x/rx,y/ry);
-        if (correction > 1) { rx *= correction; ry *= correction; }
-        const square = (x/rx)**2+(y/ry)**2;
-        const f = (command.largeArc === command.sweep ? -1 : 1)*Math.sqrt(Math.max(0,(1-square)/square));
-        const cx0 = f*rx*y/ry, cy0 = -f*ry*x/rx;
-        const cx = co*cx0-si*cy0+(point.x+end.x)/2, cy = si*cx0+co*cy0+(point.y+end.y)/2;
-        const first = Math.atan2((y-cy0)/ry,(x-cx0)/rx), last = Math.atan2((-y-cy0)/ry,(-x-cx0)/rx);
-        let sweep = last-first;
-        if (command.sweep && sweep < 0) sweep += 2*Math.PI;
-        if (!command.sweep && sweep > 0) sweep -= 2*Math.PI;
+      const arc = ellipseArc(point, command);
+      if (arc) {
+        const { rx, ry, cos: co, sin: si, first, sweep } = arc;
         const modulo = (v: number) => ((v % (2*Math.PI))+2*Math.PI) % (2*Math.PI);
         for (const t of [Math.atan2(-ry*si,rx*co),Math.atan2(ry*co,rx*si)]) {
           for (const theta of [t,t+Math.PI]) {
             const distance = command.sweep ? modulo(theta-first) : modulo(first-theta);
-            if (distance <= Math.abs(sweep)+1e-12) include({ x: cx+rx*co*Math.cos(theta)-ry*si*Math.sin(theta), y: cy+rx*si*Math.cos(theta)+ry*co*Math.sin(theta) });
+            if (distance <= Math.abs(sweep)+1e-12) include(ellipsePoint(arc, theta));
           }
         }
       }

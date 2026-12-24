@@ -479,6 +479,7 @@ test('layered tuning fork imports with native clipping, safe definitions, and cl
           const options = {
             onSelect: () => {}, onCameraChange: () => {}, onTransform: () => true,
             onSelectBone: () => {}, onCreateBone: () => true, onBoneTransform: () => true,
+            points: { select: () => {}, begin: () => false, move: () => {}, end: () => {}, insert: () => {}, toggle: () => {} },
           };
           const stages = hosts.map(host => new ArtworkStage(host, options));
           try {

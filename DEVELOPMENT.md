@@ -248,6 +248,17 @@ Focused correction acceptance: `node --test tests/weight-edit.test.ts tests/edit
 - Play-once clamps to `[0, duration]`, retaining the final pose. Looping wraps into `[0, duration)`, including negative pre-roll; an exact multiple returns time zero. No terminal key, hold, or seam blending is inserted. Author matching first/last values for a seamless loop; mismatches deliberately jump.
 - Compilation rejects missing targets, duplicate property tracks, duplicate clip IDs/names per artboard, nonfinite values, invalid opacity/easing, and unordered/out-of-range keys. Results and compiled snapshots do not mutate authored defaults, keys, rest bones, or earlier evaluations.
 
+### Editing points
+
+Select one shape in Setup and press P, or use **Edit points** in the inspector or context menu.
+
+- Drag points or handles; arrow keys nudge the selected points. Alt-drag moves one handle of a smooth point without its partner.
+- Double-click the outline to add a point without changing the shape. Double-click a point to switch it between corner and smooth. Delete removes selected points and joins their neighbors.
+- Quadratic curves become cubic curves exactly. Arcs, including circles and ellipses, become cubic curves within 0.03% of their radius. This happens only when a point is edited, and the original SVG source text stays as imported.
+- Placement, attachments, pivots and keys do not change. Weighted artwork is sampled again with the same detail and automatic settings. Hand-painted weights stay with the nearest part of the outline, or move with an edge that moved away.
+- Weighted artwork must keep an outline that does not cross itself. A drag past that limit holds the last shape that works.
+- Points cannot be animated, and clip shapes cannot be edited.
+
 ### Color and draw-order channels
 
 Select a layer in Animate, choose **Fill color**, **Stroke color** or **Draw order** as the channel, set the value and use **Key channel**.
@@ -580,7 +591,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 183,534 | 55,846 | 72 KiB |
+| Player core (`dist/index.js` + shared chunk) | 114,210 | 42,244 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |

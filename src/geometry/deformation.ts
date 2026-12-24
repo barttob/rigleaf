@@ -3,6 +3,7 @@ import type { PathCommand } from '../import/path.ts';
 import type { Point } from '../math/affine.ts';
 import type { PathNode } from '../scene/types.ts';
 import { assertSimpleShape, capsuleOutline, containsPoint, crossesRing, samplePolygon } from './contours.ts';
+import { ellipseArc, ellipsePoint, type ArcCommand } from './arc.ts';
 import { strokeOutlines } from './strokes.ts';
 import type { StrokeSubpath } from './strokes.ts';
 
@@ -87,28 +88,12 @@ function quadratic(points: Point[], a: Point, b: Point, c: Point, tolerance: num
   quadratic(points, center, bc, c, tolerance, radius, depth + 1);
 }
 
-/** SVG endpoint-to-center elliptical arc conversion (including radii correction). */
-function arc(points: Point[], start: Point, command: Extract<PathCommand, { type: 'A' }>, tolerance: number, radius: number): readonly [Point, Point] | undefined {
+function arc(points: Point[], start: Point, command: ArcCommand, tolerance: number, radius: number): readonly [Point, Point] | undefined {
   const end = { x: command.x, y: command.y };
-  let rx = Math.abs(command.rx), ry = Math.abs(command.ry);
-  if (!rx || !ry) { append(points, end); const direction = tangent(start, end); return direction ? [direction, direction] : undefined; }
-  if (distance(start, end) < 1e-10) return; // SVG identical endpoints omit the arc.
-  const rotation = (command.rotation % 360) * Math.PI / 180;
-  const cos = Math.cos(rotation), sin = Math.sin(rotation);
-  const dx = (start.x - end.x) / 2, dy = (start.y - end.y) / 2;
-  const x = cos * dx + sin * dy, y = -sin * dx + cos * dy;
-  const scale = Math.hypot(x / rx, y / ry);
-  if (scale > 1) { rx *= scale; ry *= scale; }
-  const ux = x / rx, uy = y / ry, square = ux * ux + uy * uy;
-  const factor = (command.largeArc === command.sweep ? -1 : 1) * Math.sqrt(Math.max(0, (1 - square) / square));
-  const centerX = factor * rx * uy, centerY = -factor * ry * ux;
-  const cx = cos * centerX - sin * centerY + start.x / 2 + end.x / 2;
-  const cy = sin * centerX + cos * centerY + start.y / 2 + end.y / 2;
-  const first = Math.atan2((y - centerY) / ry, (x - centerX) / rx);
-  const last = Math.atan2((-y - centerY) / ry, (-x - centerX) / rx);
-  let sweep = last - first;
-  if (command.sweep && sweep < 0) sweep += 2 * Math.PI;
-  if (!command.sweep && sweep > 0) sweep -= 2 * Math.PI;
+  if (!command.rx || !command.ry) { append(points, end); const direction = tangent(start, end); return direction ? [direction, direction] : undefined; }
+  const ellipse = ellipseArc(start, command);
+  if (!ellipse) return; // SVG identical endpoints omit the arc.
+  const { rx, ry, cos, sin, first, sweep } = ellipse;
   // Largest radius bounds the ellipse's deviation from each circular chord.
   const step = Math.min(Math.PI / 8, 2 * Math.acos(Math.max(-1, 1 - tolerance / Math.max(rx, ry))));
   const count = Math.max(1, Math.ceil(Math.abs(sweep) / step));
@@ -119,10 +104,6 @@ function arc(points: Point[], start: Point, command: Extract<PathCommand, { type
     const length = Math.hypot(dx, dy), direction = sweep < 0 ? -1 : 1;
     return { x: direction * dx / length, y: direction * dy / length };
   };
-  const ellipsePoint = (angle: number): Point => {
-    const ex = rx * Math.cos(angle), ey = ry * Math.sin(angle);
-    return { x: cx + cos * ex - sin * ey, y: cy + sin * ex + cos * ey };
-  };
   const emit = (firstAngle: number, lastAngle: number, a: Point, b: Point, depth = 0): void => {
     if (radius > 0) {
       const firstDirection = arcTangent(firstAngle), lastDirection = arcTangent(lastAngle);
@@ -130,7 +111,7 @@ function arc(points: Point[], start: Point, command: Extract<PathCommand, { type
       if (!aligned(dx, dy, firstDirection.x, firstDirection.y, minimumCosine)
         || !aligned(dx, dy, lastDirection.x, lastDirection.y, minimumCosine)) {
         if (depth >= 18) throw new Error('Arc exceeds bounded subdivision depth; simplify the path or reduce stroke width');
-        const angle = firstAngle / 2 + lastAngle / 2, center = ellipsePoint(angle);
+        const angle = firstAngle / 2 + lastAngle / 2, center = ellipsePoint(ellipse, angle);
         emit(firstAngle, angle, a, center, depth + 1);
         emit(angle, lastAngle, center, b, depth + 1);
         return;
@@ -140,7 +121,7 @@ function arc(points: Point[], start: Point, command: Extract<PathCommand, { type
   };
   let previous = start, previousAngle = first;
   for (let i = 1; i <= count; i++) {
-    const angle = first + sweep * i / count, point = i === count ? end : ellipsePoint(angle);
+    const angle = first + sweep * i / count, point = i === count ? end : ellipsePoint(ellipse, angle);
     emit(previousAngle, angle, previous, point);
     previous = point; previousAngle = angle;
   }

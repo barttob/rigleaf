@@ -565,6 +565,45 @@ export function rebindWeightedRest(oldRig: RigState, newRig: RigState, bindings:
   return result;
 }
 
+/** Rebind artwork whose outline was edited, with the same detail, bones and blend. Hand-painted weights stay with the
+ * nearest old sample; where the outline itself moved away, with the sample equally far along the same ring. */
+export function resampleWeightedBinding(binding: WeightedBinding, node: PathNode, artworkWorld: Affine, rig: RigState, scene?: SvgScene): WeightedBinding {
+  const fresh = createWeightedBinding(node, artworkWorld, rig, binding.spacing, scene);
+  const source: WeightedBinding = binding.automatic ? { ...fresh, automatic: binding.automatic } : fresh;
+  const next = binding.automatic ? automaticWeightedBinding(source, rig,
+    automaticWeightSettings(rig, binding.spacing, binding.automatic.preset, source, binding.automatic.blend)) : fresh;
+  if (!binding.manual?.length) return next;
+  const painted = new Set(binding.manual), manual: string[] = [], slots = new Map(next.boneIds.map((id, index) => [id, index]));
+  const old = binding.parts.flatMap((part, p) => part.contours.flatMap((ring, c) => ring.map((sample, v) => ({ layer: part.layer ?? 'fill', sample, key: `${p}:${c}:${v}` }))));
+  const sameRings = next.parts.length === binding.parts.length && next.parts.every((part, p) => part.contours.length === binding.parts[p]!.contours.length);
+  const along = (ring: readonly { readonly point: Point }[]): readonly number[] => {
+    let total = 0;
+    const lengths = ring.map((sample, v) => { const start = total, to = ring[(v + 1) % ring.length]!.point; total += Math.hypot(to.x - sample.point.x, to.y - sample.point.y); return start; });
+    return lengths.map(length => length / total);
+  };
+  const parts = next.parts.map((part, p) => ({ ...part, contours: part.contours.map((ring, c) => {
+    const before = sameRings ? binding.parts[p]!.contours[c]! : null, oldAlong = before && along(before), newAlong = before && along(ring);
+    return ring.map((sample, v) => {
+      let nearest: typeof old[number] | undefined, distance = binding.spacing;
+      for (const candidate of old) {
+        if (candidate.layer !== (part.layer ?? 'fill')) continue;
+        const reach = Math.hypot(candidate.sample.point.x - sample.point.x, candidate.sample.point.y - sample.point.y);
+        if (reach <= distance) { distance = reach; nearest = candidate; }
+      }
+      let from = nearest?.sample, key = nearest?.key;
+      if (!nearest && before) {
+        let match = 0;
+        oldAlong!.forEach((share, index) => { if (Math.abs(share - newAlong![v]!) < Math.abs(oldAlong![match]! - newAlong![v]!)) match = index; });
+        from = before[match]!; key = `${p}:${c}:${match}`;
+      }
+      if (!from || !painted.has(key!)) return sample;
+      manual.push(`${p}:${c}:${v}`);
+      const influences = from.influences.map(({ bone, weight }) => ({ bone: slots.get(binding.boneIds[bone]!)!, weight }));
+      return Object.freeze({ point: sample.point, influences: normalizeWeights(influences, next.boneIds.length, influences[0]!.bone) });
+    });
+  }) }));
+  return manual.length ? Object.freeze({ ...next, parts, manual: Object.freeze(manual.sort()) }) : next;
+}
 /** Artwork editing applies this same artboard delta to authored placement and Setup samples.
  * Bind inverses deliberately remain rig-relative: the new placement is what gets skinned. */
 export function transformWeighted(binding: WeightedBinding, delta: Affine): WeightedBinding {

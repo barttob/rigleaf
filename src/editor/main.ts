@@ -3,6 +3,7 @@ import type { ImportIssue, SceneNode } from '../scene/types.ts';
 import type { SvgScene } from '../scene/types.ts';
 import { ikLimbOf, similarityScale } from '../rig/authoring.ts';
 import type { RigMode, RigSelection } from '../rig/authoring.ts';
+import { PathControls } from './path-controls.ts';
 import { boneDeletionNote, RigControls } from './rig-controls.ts';
 import { BindingControls } from './binding-controls.ts';
 import { WeightControls } from './weight-controls.ts';
@@ -81,7 +82,18 @@ let reportFilename = '';
 type TransformField = 'x'|'y'|'rotation'|'scale-x'|'scale-y';
 let fieldGesture: {input:HTMLInputElement;field:TransformField;bounds:SelectionBounds;valid:boolean;delta:Affine} | null = null;
 /** `animate` nudges go through the timeline, which keys them or keeps an unkeyed preview. */
-let nudge: {x:number;y:number;keys:Set<string>;animate:boolean;bone:RigSelection|null} | null = null;
+let nudge: {x:number;y:number;keys:Set<string>;animate:boolean;bone:RigSelection|null;points:boolean} | null = null;
+const pathControls: PathControls = new PathControls({
+  getDocument:() => model,
+  isActive:() => activeTool === 'points',
+  onActivate:() => setTool('points'),
+  onCommand:(label,command) => runCommand(label,command),
+  onGestureState:active => { stageGesture = active; },
+  onPreview:() => refreshScene(),
+  onCommit:() => refreshDocument(),
+  onMessage:text => { status.textContent = text; },
+  onError:error => showError(error),
+});
 /** The last copy. Its token travels on the system clipboard, so a newer copy from elsewhere wins. */
 let clipboard: {token:string;layers:ArtworkCopy|null} | null = null;
 let autosaveIdentity: readonly unknown[] | null = null;
@@ -97,6 +109,7 @@ let autosaveStopping = false;
 let projectId: string = crypto.randomUUID();
 
 const stage = new ArtworkStage(element('stage-host'),{
+  points:pathControls,
   onSelect:(id,additive) => selectNode(id,additive ? 'toggle' : 'replace'),
   onCameraChange:camera => {
     const zoom = camera.zoom*100;
@@ -400,6 +413,7 @@ function refreshScene(): void {
     stage.setRig(model.rig,model.rigSelection,weightControls.posedPreview ? 'pose' : model.mode,rigVisible,model.bindings,weightControls.candidateBindings() ?? model.weightedBindings);
     stage.setWeightEditing(activeTool === 'weights' || weightControls.candidateBindings() !== null ? weightControls.context() : null);
   }
+  stage.setPathEditing(activeTool === 'points' ? pathControls.context() : null);
   stage.setWeightEnvelopes(model.animating ? [] : weightControls.envelopes());
   renderDeformationWarnings();
   element<HTMLButtonElement>('toggle-mesh').disabled = model.weightedBindings.size === 0;
@@ -424,6 +438,7 @@ function refreshDocument(): void {
   timeline.render();
   // Undo, detach, path deletion or bone deletion can remove the last weighted target under the Weights tool.
   if (activeTool === 'weights' && !model.weightedBindings.size && !stageGesture && !boneGesture && !weightGesture) setTool('select');
+  if (activeTool === 'points' && (model.mode !== 'setup' || model.animating)) setTool('select');
   for (const id of model.selection) {
     let parent = model.parentId(id);
     while (parent) { expanded.add(parent); parent = model.parentId(parent); }
@@ -450,6 +465,7 @@ function updateActions(): void {
   }
   const editable = !weightControls.posedPreview && !!model?.canEditSelection();
   element<HTMLButtonElement>('tool-weights').disabled = !model?.weightedBindings.size || model.animating;
+  element<HTMLButtonElement>('tool-points').disabled = !model || model.mode !== 'setup' || model.animating || weightControls.posedPreview;
   const targets = topSelection();
   for (const id of ['duplicate','delete','bring-forward','send-backward']) element<HTMLButtonElement>(id).disabled = !editable;
   element<HTMLButtonElement>('group').disabled = !editable || !targets.length ||
@@ -880,14 +896,16 @@ function renderInspector(): void {
     [node.kind === 'path' ? 'Commands' : 'Children',String(node.kind === 'path' ? node.commands.length : node.children.length)]]));
   const advanced = make('details');
   advanced.append(make('summary','','Advanced transform and source'),matrix,source);
-  inspector.replaceChildren(identity,placement,...controls,appearance,advanced);
+  const points = pathControls.inspector();
+  inspector.replaceChildren(identity,...(points && activeTool === 'points' ? [points] : []),placement,...(points && activeTool !== 'points' ? [points] : []),...controls,appearance,advanced);
 }
 function nudgeTimeline(phase: 'start'|'preview'|'commit'|'cancel',bone: RigSelection|null,delta: Affine): boolean {
   return bone ? timeline.boneGesture(phase,bone,{kind:'delta',delta}) : timeline.artworkGesture(phase,delta);
 }
 function finishNudge(cancel = false): void {
   if (!nudge || !model) return;
-  const {animate,bone,x,y} = nudge; nudge = null;
+  const {animate,bone,x,y,points} = nudge; nudge = null;
+  if (points) { pathControls.end(cancel); return; }
   if (animate) {
     // The timeline refreshes the document and reports its own errors.
     if (nudgeTimeline(cancel ? 'cancel' : 'commit',bone,transform(x,y)) && !cancel) {
@@ -903,6 +921,7 @@ function setTool(value: EditorTool): void {
   if (stageGesture || boneGesture) return;
   if (value === 'bone' && (!model || model.mode !== 'setup')) { status.textContent = 'Draw bones in Setup mode after importing artwork.'; return; }
   if (model?.animating && value === 'weights') { status.textContent = 'Return to Setup to correct weights.'; return; }
+  if (value === 'points' && (!model || model.mode !== 'setup' || model.animating)) { status.textContent = 'Switch to Setup to edit points.'; return; }
   if (value === 'weights' && !model?.weightedBindings.size) { status.textContent = 'Bind artwork with weights before correcting it.'; return; }
   finishField(); finishNudge(); rigControls.finishGesture();
   if (value === 'bone') rigVisible = true;
@@ -914,9 +933,10 @@ function setTool(value: EditorTool): void {
 function showTool(value: EditorTool): void {
   if (value !== 'weights') weightControls.stopPosedPreview();
   activeTool = value; stage.setTool(value);
-  for (const tool of ['select','pan','rotate','scale','bone','weights']) element('tool-'+tool).setAttribute('aria-pressed',String(value === tool));
+  for (const tool of ['select','pan','rotate','scale','points','bone','weights']) element('tool-'+tool).setAttribute('aria-pressed',String(value === tool));
   element('tool-hint').textContent = value === 'bone' ? 'Draw bones · Drag a root; a selected bone continues the chain'
     : value === 'weights' ? 'Weights · Select vertices or paint the selected bone influence'
+    : value === 'points' ? 'Points · Click a shape, then drag its points · Double-click the outline to add one'
     : value === 'pan' ? 'Hand · Drag to pan without editing'
     : value === 'rotate' ? 'Rotate · Drag selection or rotation handle' : value === 'scale' ? 'Scale · Drag selection or corner handle'
       : 'Select / move · Shift / Ctrl / Cmd-click adds layers';
@@ -951,7 +971,7 @@ collapseTimeline.addEventListener('click',() => {
   collapseTimeline.textContent = panel.hidden ? 'Expand' : 'Collapse';
   collapseTimeline.setAttribute('aria-expanded',String(!panel.hidden));
 },{signal});
-for (const tool of ['select','pan','rotate','scale','bone','weights'] as const) element('tool-'+tool).addEventListener('click',() => setTool(tool),{signal});
+for (const tool of ['select','pan','rotate','scale','points','bone','weights'] as const) element('tool-'+tool).addEventListener('click',() => setTool(tool),{signal});
 element('zoom-fit').addEventListener('click',() => stage.fit(),{signal});
 element('toggle-mesh').addEventListener('click',() => {
   const button = element('toggle-mesh'),visible = button.getAttribute('aria-pressed') !== 'true';
@@ -989,7 +1009,7 @@ window.addEventListener('keydown',event => {
   if ((stageGesture || boneGesture || weightGesture) && !nudge) return;
   if (modifier && !event.altKey) {
     if (key === 'z') historyCommand(event.shiftKey);
-    else if (key === 'a' && !event.shiftKey) selectAllLayers();
+    else if (key === 'a' && !event.shiftKey) { if (activeTool === 'points') pathControls.selectAll(); else selectAllLayers(); }
     else if (key === 'y') historyCommand(true);
     else if (key === 'd') duplicateLayers();
     else if (key === 'g') runCommand(event.shiftKey ? 'Layers ungrouped.' : 'Layers grouped.',doc => event.shiftKey ? doc.ungroup() : doc.group());
@@ -1002,6 +1022,12 @@ window.addEventListener('keydown',event => {
   if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)
     && (target === document.body || target === document.documentElement || target.closest('#stage'))) {
     if (!model || weightControls.posedPreview) return;
+    const points = nudge ? nudge.points : activeTool === 'points';
+    if (points && !nudge) {
+      event.preventDefault();
+      if (!pathControls.begin(null)) { status.textContent = 'Select points to nudge them.'; return; }
+      nudge = {x:0,y:0,keys:new Set(),animate:false,bone:null,points};
+    }
     const bone = nudge ? nudge.bone : model.rigSelection;
     if (!bone && (model.animating ? !model.selection.length : !model.canEditSelection())) return;
     event.preventDefault();
@@ -1012,14 +1038,15 @@ window.addEventListener('keydown',event => {
         if (animate) { if (!nudgeTimeline('start',bone,transform(0,0))) return; }
         else if (bone) { rigControls.finishGesture(); model.beginBoneGesture(bone.id,'Nudge bone'); }
         else model.beginGesture('Nudge artwork',moveSkeleton);
-        nudge = {x:0,y:0,keys:new Set(),animate,bone};
+        nudge = {x:0,y:0,keys:new Set(),animate,bone,points};
       }
       nudge.keys.add(event.key);
       const step = event.shiftKey ? 10 : 1;
       nudge.x += event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
       nudge.y += event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
       const delta = transform(nudge.x,nudge.y);
-      if (nudge.animate) { if (!nudgeTimeline('preview',nudge.bone,delta)) nudge = null; }
+      if (points) pathControls.move(nudge.x,nudge.y,false);
+      else if (nudge.animate) { if (!nudgeTimeline('preview',nudge.bone,delta)) nudge = null; }
       else { if (nudge.bone) model.previewBone({kind:'delta',delta}); else model.previewTransform(delta); refreshScene(); }
     } catch (error) { finishNudge(true); showError(error); }
     return;
@@ -1027,14 +1054,16 @@ window.addEventListener('keydown',event => {
   switch (key) {
     case 'v': setTool('select'); break;
     case 'h': setTool('pan'); break;
+    case 'p': setTool('points'); break;
     case 'b': setTool('bone'); break;
     case 'w': setTool('weights'); break;
     case 'r': setTool('rotate'); break;
     case 's': setTool('scale'); break;
     case 'f': if (event.shiftKey) element('focus-canvas').click(); else if (model) stage.fit(); break;
-    case 'escape': if (nudge) finishNudge(true); else { if (model?.animating) timeline.discardStagePreview(); selectNode(null); } break;
+    case 'escape': if (nudge) finishNudge(true); else if (activeTool === 'points') { if (!pathControls.clear()) setTool('select'); } else { if (model?.animating) timeline.discardStagePreview(); selectNode(null); } break;
     case 'delete': case 'backspace':
-      if (model?.rigSelection) {
+      if (activeTool === 'points') pathControls.remove();
+      else if (model?.rigSelection) {
         if (rigVisible) runCommand(boneDeletionNote(model,model.rigSelection.id),doc => doc.deleteBone(doc.rigSelection!.id));
         else status.textContent = 'Show the skeleton to edit bones.';
       }
@@ -1839,6 +1868,7 @@ function artworkEntries(node: SceneNode): MenuEntry[] {
     delegate('duplicate','Duplicate',MOD+'D'),
     delegate('delete','Delete','Del',true),
     'separator',
+    {label:'Edit points',shortcut:'P',disabled:!setup || node.kind !== 'path' || !doc.canEditSelection(),run:() => setTool('points')},
     delegate('group','Group',MOD+'G'),
     delegate('ungroup','Ungroup',MOD+'Shift+G'),
     delegate('bring-forward','Bring forward',MOD+']'),

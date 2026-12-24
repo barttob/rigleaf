@@ -421,6 +421,12 @@ span.timeline-graph-key-0,span.timeline-graph-key-1,span.timeline-graph-key-2,sp
 [data-influence-handle] { cursor: ew-resize; }
 .ik-target, .ik-gap { fill: none; stroke: var(--color-bone-selected); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .ik-gap { stroke-dasharray: 3 3; }
+.path-outline, .path-handle-line { fill: none; stroke: var(--color-selection); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.path-anchor, .path-handle { fill: var(--color-artboard); stroke: var(--color-selection); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.path-anchor[data-selected="true"] { fill: var(--color-selection); }
+/* Bones stay visible for reference but must not catch clicks meant for points. */
+#stage[data-tool="points"] #skeleton-overlay { opacity: .35; }
+#stage[data-tool="points"] #skeleton-overlay * { pointer-events: none; }
 .artboard-label { fill: var(--color-subtle); font-family: inherit; pointer-events: none; }
 .artboard-label.is-active { fill: var(--color-muted); }
 [data-artboard-preview] { cursor: pointer; }

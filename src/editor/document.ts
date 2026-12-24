@@ -21,10 +21,11 @@ import { EMPTY_BINDINGS, evaluateRigid, rebindRigidRest } from '../rig/binding.t
 import type { RigidBindings, RigidBinding } from '../rig/binding.ts';
 import { readRigGuide } from '../rig/guide.ts';
 import type { RigGuideReport } from '../rig/guide.ts';
-import { automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING, rebindWeightedRest, suggestedBones, transformWeighted, withWeightedBones } from '../rig/weighted.ts';
+import { automaticWeightSettings, automaticWeightedBinding, createFittedWeightedBinding, createWeightedBinding, EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, MAX_WEIGHTED_SPACING, MIN_WEIGHTED_SPACING, rebindWeightedRest, resampleWeightedBinding, suggestedBones, transformWeighted, withWeightedBones } from '../rig/weighted.ts';
 import type { AutomaticWeightSettings, WeightedBinding, WeightedBindings, WeightedEvaluation } from '../rig/weighted.ts';
 import { applyWeightStroke, setWeightedVertexWeight } from '../rig/weight-edit.ts';
 import type { WeightBrush, WeightVertex } from '../rig/weight-edit.ts';
+import type { PathCommand } from '../import/path.ts';
 import { solidColor } from '../scene/color.ts';
 import type { GroupNode, PathNode, SceneNode, SvgScene } from '../scene/types.ts';
 
@@ -121,6 +122,13 @@ interface WeightGesture {
   readonly before: Snapshot;
   readonly nodeId: string;
   readonly boneId: string;
+}
+interface PathGesture {
+  readonly kind: 'path';
+  readonly label: string;
+  readonly before: Snapshot;
+  readonly node: PathNode;
+  readonly world: Affine;
 }
 interface ClipGesture {
   readonly kind: 'clip';
@@ -264,7 +272,7 @@ export class ArtworkDocument {
   private nextId = 1;
   private readonly past: HistoryEntry[] = [];
   private readonly future: HistoryEntry[] = [];
-  private gesture: Gesture | BoneGesture | WeightGesture | ClipGesture | null = null;
+  private gesture: Gesture | BoneGesture | WeightGesture | PathGesture | ClipGesture | null = null;
   private commitValidator: ((state: ProjectDocument) => void) | null = null;
 
   constructor(scene: SvgScene) {
@@ -1404,6 +1412,37 @@ export class ArtworkDocument {
       linearGradients: [...(this.scene.linearGradients ?? []), ...gradients] } : this.scene;
     return this.replace(label, new Map([...groups].map(([id, children]) => [id, [{ ...this.groupNode(id), children }]])),
       copy.ids.map(id => selection.get(id)!), bindings, weighted, clips, base, rig);
+  }
+
+  /** Reshape one path. Placement, attachments and keys stay; weighted artwork is sampled again from the new outline. */
+  beginPathGesture(id: string, label: string): void {
+    this.requireIdle();
+    this.requireSetup();
+    const node = this.node(id);
+    if (node.kind !== 'path') throw new Error('Select a single shape to edit its points');
+    this.requireEditable([node], false);
+    this.gesture = { kind: 'path', label, before: this.snapshot(), node, world: evaluateRigid(this.scene, this.rig, this.bindings, 'setup').world(id) };
+  }
+
+  /** Throws without changing the current preview when the outline cannot carry the shape's weights. */
+  previewPath(commands: readonly PathCommand[]): void {
+    const gesture = this.gesture;
+    if (!gesture || gesture.kind !== 'path') throw new Error('No path gesture is active');
+    const { before, node, world } = gesture;
+    if (commands === node.commands) { this.restore(before); return; }
+    // An edited rectangle or circle is just a path from here on.
+    const next: PathNode = { ...node, sourceKind: 'path', commands: Object.freeze(commands.map(command => Object.freeze({ ...command }))) };
+    const scene = this.rewrite(before.scene, new Map([[node.id, [next]]]), this.ancestorsOf([node.id]));
+    const binding = before.weightedBindings.get(node.id);
+    const weighted = binding ? new Map(before.weightedBindings).set(node.id, resampleWeightedBinding(binding, next, world, before.rig, scene)) : before.weightedBindings;
+    this.install(scene);
+    this.currentWeightedBindings = weighted;
+  }
+
+  setPath(id: string, commands: readonly PathCommand[], label = 'Edit path'): boolean {
+    this.beginPathGesture(id, label);
+    try { this.previewPath(commands); return this.commitGesture(); }
+    catch (error) { this.cancelGesture(); throw error; }
   }
 
   /** Whether deleting the selected artwork also deletes animation keys. */

@@ -26,6 +26,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     { keys: [['H']], action: 'Pan' },
     { keys: [['R']], action: 'Rotate' },
     { keys: [['S']], action: 'Scale' },
+    { keys: [['P']], action: 'Edit points' },
     { keys: [['B']], action: 'Draw bones' },
     { keys: [['W']], action: 'Paint weights' },
   ] },
@@ -56,6 +57,14 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     { keys: [['Two fingers']], action: 'Zoom and pan on a touchscreen' },
     { keys: [['Shift', 'Click'], ['Mod', 'Click']], action: 'Add to or remove from the selection' },
     { keys: [['Right-click'], ['Menu'], ['Shift', 'F10']], action: 'Context menu for the item under the pointer' },
+  ] },
+  { title: 'Points', scope: 'With the Points tool, in Setup', shortcuts: [
+    { keys: [['Double-click']], action: 'Add a point on the outline, or switch a point between corner and smooth' },
+    { keys: [['Shift', 'Click'], ['Mod', 'Click']], action: 'Add a point to or remove it from the selection' },
+    { keys: [['Mod', 'A']], action: 'Select every point' },
+    { keys: [['Alt', 'Drag']], action: 'Move one handle without its partner' },
+    { keys: [['Delete'], ['Backspace']], action: 'Delete selected points' },
+    { keys: [['Esc']], action: 'Deselect points, then leave the tool' },
   ] },
   { title: 'Animate', scope: 'On the canvas or timeline', shortcuts: [
     { keys: [['Space']], action: 'Play / pause' },

@@ -68,4 +68,4 @@ To start, prompt **“Implement roadmap step 01 only.”** After each step, stop
 
 ## After the first release
 
-Two-bone IK with a target, bend direction and keyable IK/rotation blend, and fill/stroke color and draw-order tracks are implemented. Later features include other constraints, improved automatic weights, Bézier editing and other drawing tools, gradient animation, and eventually state machines. Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats do not block the first release.
+Two-bone IK with a target, bend direction and keyable IK/rotation blend, and fill/stroke color and draw-order tracks are implemented, as is Setup editing of imported Bézier points. Later features include other constraints, improved automatic weights, shape keys, tools for drawing new shapes, gradient animation, and eventually state machines. Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats do not block the first release.
