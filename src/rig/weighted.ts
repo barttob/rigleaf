@@ -5,7 +5,7 @@ import type { ContourSample } from '../geometry/contours.ts';
 import { captureMaterialGradient, gradientPatches, type GradientPatch, type MaterialGradient } from '../geometry/material-gradient.ts';
 import { assertDisjointParts, coarseSpacingWarnings, evenTriangles, minimumWidth, samplePathGeometry, triangulateContours } from '../geometry/deformation.ts';
 import type { PathNode, SvgScene } from '../scene/types.ts';
-import { evaluateRig } from './authoring.ts';
+import { evaluateRig, ikHandles } from './authoring.ts';
 import type { EvaluatedRigBone, RigMode, RigState } from './authoring.ts';
 import { bentJoints, creaseRing } from './crease.ts';
 import { limbBones, spreadLimbs } from './limb.ts';
@@ -154,7 +154,8 @@ export function automaticWeightScale(binding: WeightedBinding, rig: RigState): n
 
 /** The bones of the limb this artwork follows. */
 export function suggestedBones(binding: WeightedBinding, rig: RigState): ReadonlySet<string> {
-  return limbBones(binding.parts.map(part => part.contours[0]!.map(sample => sample.point)), bonesFor(rig, 'setup'));
+  const bones = bonesFor(rig, 'setup'), handles = ikHandles(rig.bones), limbs = bones.filter(bone => !handles.has(bone.id));
+  return limbBones(binding.parts.map(part => part.contours[0]!.map(sample => sample.point)), limbs.length ? limbs : bones);
 }
 
 /** Recommended envelopes: explicit bone influence wins; otherwise each bone reaches just past the
@@ -191,9 +192,10 @@ function distanceToBone(point: Point, bone: EvaluatedRigBone): number {
   return Math.hypot(point.x - bone.start.x - along * ux, point.y - bone.start.y - along * uy);
 }
 
-function nearestBoneIndex(point: Point, bones: readonly EvaluatedRigBone[]): number {
+function nearestBoneIndex(point: Point, bones: readonly EvaluatedRigBone[], skip: ReadonlySet<string>): number {
   let nearest = 0, nearestDistance = Infinity;
   for (const [index, bone] of bones.entries()) {
+    if (skip.has(bone.id)) continue;
     const distance = distanceToBone(point, bone);
     if (distance < nearestDistance) { nearest = index; nearestDistance = distance; }
   }
@@ -535,7 +537,7 @@ export function rebindWeightedRest(oldRig: RigState, newRig: RigState, bindings:
   const oldBones = bonesFor(oldRig, 'setup');
   if (bones.length === oldBones.length && bones.every((bone, index) => bone.id === oldBones[index]!.id
     && bone.world.every((value, component) => value === oldBones[index]!.world[component]))) return bindings;
-  const indices = new Map(bones.map((bone, index) => [bone.id, index]));
+  const indices = new Map(bones.map((bone, index) => [bone.id, index])), handles = ikHandles(newRig.bones);
   const boneIds = Object.freeze(bones.map(bone => bone.id));
   const inverseBinds = Object.freeze(bones.map(bone => Object.freeze(inverse(bone.world))));
   const result = new Map<string, WeightedBinding>();
@@ -550,7 +552,7 @@ export function rebindWeightedRest(oldRig: RigState, newRig: RigState, bindings:
         });
         if (!surviving.length) uncovered++;
         return Object.freeze({ point: sample.point, influences: surviving.length
-          ? normalizeWeights(surviving, bones.length, 0) : normalizeWeights([], bones.length, nearestBoneIndex(sample.point, bones)) });
+          ? normalizeWeights(surviving, bones.length, 0) : normalizeWeights([], bones.length, nearestBoneIndex(sample.point, bones, handles)) });
       })))),
     })));
     const automatic = binding.automatic ? Object.freeze({ ...binding.automatic,

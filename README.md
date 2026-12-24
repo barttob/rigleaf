@@ -26,6 +26,7 @@ Riglf lets you import a vector illustration, draw a skeleton on top of it, bind 
 - **Safe SVG import.** Files are parsed inertly and checked against an allowlist. Scripts, external references and unsupported features are blocked with clear diagnostics instead of being silently dropped.
 - **Artwork editing.** Layer tree, move/rotate/scale, grouping, duplication, visibility and locking, multiple artboards, and undo/redo history.
 - **Skeletons.** Draw and edit bone hierarchies in Setup mode, then pose them in Pose mode.
+- **Two-bone IK.** Drag a hand or foot and the limb bends to follow, in the direction you choose.
 - **Rigid binding.** Attach whole pieces of artwork to a bone so they follow it without distortion.
 - **Weighted deformation.** Automatically weight filled shapes and strokes to several bones so they bend smoothly at joints.
 - **Weight correction.** Fix weights by number, with a brush, or with smoothing.
@@ -105,7 +106,7 @@ fixtures/    Sample SVG files
 - [docs.md](docs.md): product requirements
 - [roadmap.md](roadmap.md): planned steps and exit criteria
 - [AGENTS.md](AGENTS.md): guidelines for contributors and coding agents
-- [schemas/](schemas/): JSON Schemas for `riglf-project` (v2, legacy v1) and `riglf-runtime` (v1, v2); the codecs stay authoritative
+- [schemas/](schemas/): JSON Schemas for `riglf-project` (v2, legacy v1) and `riglf-runtime` (v1–v3); the codecs stay authoritative
 - [packages/player/README.md](packages/player/README.md): player API
 - [examples/](examples/): plain HTML, React and no-JavaScript SVG examples; `examples/assets/` holds the editable demo projects, runtime JSON, baked SVGs and poster (`npm run demo:assets` regenerates them)
 

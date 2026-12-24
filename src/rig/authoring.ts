@@ -1,5 +1,7 @@
 import { IDENTITY, inverse, multiply, transform, transformPoint } from '../math/affine.ts';
 import type { Affine, Point } from '../math/affine.ts';
+import { ikBendOf, solveTwoBoneIk } from './ik.ts';
+import type { IkBend } from './ik.ts';
 import { createSkeleton } from './skeleton.ts';
 import type { Skeleton } from './skeleton.ts';
 
@@ -12,6 +14,12 @@ export interface RigBone {
   readonly restLocal: Affine;
   /** Explicit automatic-weighting reach (artboard units) and outer falloff fraction; absent = automatic. */
   readonly influence?: BoneInfluence;
+  /** Two-bone IK: in Pose this bone and its parent turn so its tip meets the target bone's joint. */
+  readonly ik?: BoneIk;
+}
+export interface BoneIk {
+  readonly targetId: string;
+  readonly bend: IkBend;
 }
 export interface BoneInfluence {
   readonly range: number;
@@ -41,8 +49,15 @@ export interface EvaluatedRigBone {
 }
 
 export const EMPTY_RIG: RigState = Object.freeze({ bones: Object.freeze([]), pose: Object.freeze({}) });
+interface CompiledLimb {
+  readonly lower: number;
+  readonly target: number;
+  readonly bend: IkBend;
+}
 interface CompiledRig {
   readonly byId: ReadonlyMap<string, RigBone>;
+  /** IK limbs by the index of their upper bone. */
+  readonly limbs: ReadonlyMap<number, CompiledLimb>;
   readonly skeleton: Skeleton;
   readonly indices: ReadonlyMap<string, number>;
   readonly children: ReadonlyMap<string, readonly string[]>;
@@ -89,14 +104,37 @@ function compile(bones: readonly RigBone[]): CompiledRig {
       siblings.push(bone.id);
     }
   }
+  // Upper bone → the lower bone that carries the IK settings.
+  const drivers = new Map<string, RigBone>();
+  for (const bone of bones) {
+    if (!bone.ik) continue;
+    if (bone.parentId === null) throw new Error(`“${bone.name}” needs a parent bone for IK`);
+    if (!byId.has(bone.ik.targetId)) throw new Error(`Unknown IK target: ${bone.ik.targetId}`);
+    if (bone.ik.bend !== 1 && bone.ik.bend !== -1) throw new Error('IK bend must be 1 or -1');
+    const upper = byId.get(bone.parentId)!;
+    if (upper.ik || drivers.has(upper.id)) throw new Error(`“${upper.name}” is already moved by another IK target`);
+    drivers.set(upper.id, bone);
+  }
+  const ownAncestor = (bone: RigBone): boolean => {
+    let at = bone;
+    for (let i = 0; i < bones.length; i++) {
+      if (at.parentId === null) return false;
+      at = byId.get(at.parentId)!;
+    }
+    return true;
+  };
   const indices = new Map<string, number>();
   const visiting = new Set<string>();
   const ordered: RigBone[] = [];
   const visit = (bone: RigBone): void => {
     if (indices.has(bone.id)) return;
-    if (visiting.has(bone.id)) throw new Error('Bone hierarchy must not contain cycles');
+    if (visiting.has(bone.id)) throw new Error(ownAncestor(bone) ? 'Bone hierarchy must not contain cycles'
+      : 'An IK target cannot follow the limb it moves. Choose a bone outside that limb.');
     visiting.add(bone.id);
     if (bone.parentId !== null) visit(byId.get(bone.parentId)!);
+    // A limb is solved at its upper bone, so its target must already be in place.
+    const driver = drivers.get(bone.id);
+    if (driver) visit(byId.get(driver.ik!.targetId)!);
     visiting.delete(bone.id);
     indices.set(bone.id, ordered.length);
     ordered.push(bone);
@@ -105,7 +143,9 @@ function compile(bones: readonly RigBone[]): CompiledRig {
   const skeleton = createSkeleton(ordered.map(bone => ({
     ...bone, parent: bone.parentId === null ? null : indices.get(bone.parentId)!,
   })));
-  const compiled = { skeleton, indices, children, byId };
+  const limbs = new Map([...drivers].map(([upper, lower]) => [indices.get(upper)!,
+    { lower: indices.get(lower.id)!, target: indices.get(lower.ik!.targetId)!, bend: lower.ik!.bend }]));
+  const compiled = { skeleton, indices, children, byId, limbs };
   compiledRigs.set(bones, compiled);
   return compiled;
 }
@@ -138,18 +178,28 @@ function parentScale(rig: RigState, parentId: string | null, mode: RigMode): rea
   return frameScale(worldFor(rig, parentId, mode), worldFor(rig, parentId, 'setup'));
 }
 export function evaluateRig(rig: RigState, mode: RigMode): readonly EvaluatedRigBone[] {
-  const { skeleton } = compile(rig.bones);
+  const { skeleton, limbs } = compile(rig.bones);
   let world: readonly Affine[] = skeleton.restWorld;
   if (mode === 'pose') {
     // Stretching or scaling a posed bone moves its children's origins (they stay on the tip)
     // without stretching, shearing or resizing the children themselves.
     const posed: Affine[] = [];
-    for (const [index, bone] of skeleton.bones.entries()) {
+    const place = (index: number): Affine => {
+      const bone = skeleton.bones[index]!;
       const local = Object.hasOwn(rig.pose, bone.id) ? rig.pose[bone.id] : undefined;
       if (!local || local.length !== 6) throw new Error(`Missing or invalid bone pose: ${bone.id}`);
       const parent = bone.parent === null ? null : posed[bone.parent]!;
-      posed[index] = parent === null ? local
+      return parent === null ? local
         : multiply(parent, toFrame(local, frameScale(parent, skeleton.restWorld[bone.parent!]!)));
+    };
+    for (let index = 0; index < skeleton.bones.length; index++) {
+      // The lower bone of an IK limb was already placed with its upper bone.
+      posed[index] ??= place(index);
+      const limb = limbs.get(index);
+      if (!limb) continue;
+      const target = posed[limb.target]!;
+      [posed[index], posed[limb.lower]] = solveTwoBoneIk(posed[index]!, place(limb.lower),
+        skeleton.bones[limb.lower]!.length, { x: target[4], y: target[5] }, limb.bend);
     }
     world = posed;
   }
@@ -217,6 +267,44 @@ export function renameRigBone(rig: RigState, id: string, name: string): RigState
   if (!name.trim()) throw new Error('Bone name must not be empty');
   return bone.name === name ? rig : replaceBone(rig, id, { ...bone, name });
 }
+/** The lower bone (carrying the IK settings) of the limb this bone belongs to or is the target of. */
+export function ikLimbOf(rig: RigState, id: string): RigBone | undefined {
+  return rig.bones.find(bone => bone.ik && (bone.id === id || bone.parentId === id))
+    ?? rig.bones.find(bone => bone.ik?.targetId === id);
+}
+/** Free-standing IK targets only steer a limb, so automatic weights must not attach artwork to them. */
+export function ikHandles(bones: readonly RigBone[]): ReadonlySet<string> {
+  const parents = new Set(bones.map(bone => bone.parentId));
+  const targets = new Set(bones.flatMap(bone => bone.ik ? [bone.ik.targetId] : []));
+  return new Set(bones.filter(bone => bone.parentId === null && targets.has(bone.id) && !parents.has(bone.id)).map(bone => bone.id));
+}
+/** Add a root bone at the lower bone's tip and let it steer that bone and its parent. The current rest and pose
+ * both keep their shape; the bend follows the limb's own, clockwise when it is straight. */
+export function createRigIk(rig: RigState, lowerId: string, targetId: string): RigState {
+  const bone = boneFor(rig, lowerId);
+  if (bone.parentId === null) throw new Error(`“${bone.name}” needs a parent bone for IK`);
+  if (bone.ik) throw new Error(`“${bone.name}” already has an IK target`);
+  if (compile(rig.bones).indices.has(targetId)) throw new Error(`Duplicate bone: ${targetId}`);
+  const find = (mode: RigMode): readonly [EvaluatedRigBone, IkBend | 0] => {
+    const bones = evaluateRig(rig, mode), lower = bones.find(candidate => candidate.id === lowerId)!;
+    return [lower, ikBendOf(bones.find(candidate => candidate.id === bone.parentId)!.world, lower.world)];
+  };
+  const [rest, restBend] = find('setup'), [posed, posedBend] = find('pose');
+  const dx = rest.end.x - rest.start.x, dy = rest.end.y - rest.start.y, angle = Math.atan2(dy, dx);
+  const restLocal = matrix(transform(rest.end.x, rest.end.y, angle));
+  const target: RigBone = Object.freeze({ id: targetId, name: `${bone.name} target`, parentId: null, length: Math.hypot(dx, dy) / 4, restLocal });
+  const lower: RigBone = Object.freeze({ ...bone, ik: Object.freeze({ targetId, bend: restBend || posedBend || 1 }) });
+  const unmoved = posed.end.x === rest.end.x && posed.end.y === rest.end.y;
+  return state([...rig.bones.map(candidate => candidate.id === lowerId ? lower : candidate), target],
+    { ...rig.pose, [targetId]: unmoved ? restLocal : matrix(transform(posed.end.x, posed.end.y, angle)) });
+}
+/** Change or remove (null) the IK of a limb's lower bone. */
+export function setRigIk(rig: RigState, id: string, ik: BoneIk | null): RigState {
+  const bone = boneFor(rig, id);
+  if (ik ? bone.ik?.targetId === ik.targetId && bone.ik.bend === ik.bend : !bone.ik) return rig;
+  const { ik: _previous, ...rest } = bone;
+  return replaceBone(rig, id, ik ? { ...rest, ik: Object.freeze({ targetId: ik.targetId, bend: ik.bend }) } : rest);
+}
 /** Set or clear (null) a bone's explicit influence envelope. */
 export function setRigInfluence(rig: RigState, id: string, influence: BoneInfluence | null): RigState {
   const bone = boneFor(rig, id);
@@ -260,6 +348,10 @@ export function setRigLength(rig: RigState, id: string, value: number): RigState
   });
   return state(bones, pose);
 }
+/** Where the pose actually puts a bone, IK included, as a local matrix under `parentId`. */
+export function evaluatedLocal(rig: RigState, id: string, parentId: string | null = boneFor(rig, id).parentId): Affine {
+  return fromFrame(multiply(inverse(worldFor(rig, parentId, 'pose')), worldFor(rig, id, 'pose')), parentScale(rig, parentId, 'pose'));
+}
 export function reparentRigBone(rig: RigState, id: string, parentId: string | null): RigState {
   const bone = boneFor(rig, id);
   if (parentId === id || (parentId !== null && rigDescendants(rig, id).has(parentId))) {
@@ -268,8 +360,7 @@ export function reparentRigBone(rig: RigState, id: string, parentId: string | nu
   if (parentId !== null) boneFor(rig, parentId);
   if (bone.parentId === parentId) return rig;
   const restLocal = matrix(multiply(inverse(worldFor(rig, parentId, 'setup')), worldFor(rig, id, 'setup')));
-  const poseLocal = matrix(fromFrame(multiply(inverse(worldFor(rig, parentId, 'pose')), worldFor(rig, id, 'pose')),
-    parentScale(rig, parentId, 'pose')));
+  const poseLocal = matrix(evaluatedLocal(rig, id, parentId));
   return replaceBone(rig, id, { ...bone, parentId, restLocal }, { ...rig.pose, [id]: poseLocal });
 }
 /** Uniform scale of a rotation, move, uniform resize or horizontal/vertical flip; null for stretching or skewing. */
@@ -297,11 +388,13 @@ export function transformRigTree(rig: RigState, rootId: string, delta: Affine): 
     if (!tree.has(bone.id)) return bone;
     pose[bone.id] = carry(bone.id, rigLocal(rig, bone.id, 'pose'));
     return Object.freeze({ ...bone, length: bone.length * scale, restLocal: carry(bone.id, bone.restLocal),
-      ...(bone.influence ? { influence: Object.freeze({ ...bone.influence, range: Math.min(MAX_BONE_INFLUENCE_RANGE, bone.influence.range * scale) }) } : {}) });
+      ...(bone.influence ? { influence: Object.freeze({ ...bone.influence, range: Math.min(MAX_BONE_INFLUENCE_RANGE, bone.influence.range * scale) }) } : {}),
+      ...(bone.ik && side < 0 ? { ik: Object.freeze({ ...bone.ik, bend: bone.ik.bend === 1 ? -1 as const : 1 as const }) } : {}) });
   });
   return state(bones, pose);
 }
-/** Independent copies of whole skeletons: fresh IDs and names, same placement, pose and influence. */
+/** Independent copies of whole skeletons: fresh IDs and names, same placement, pose and influence.
+ * IK survives when its target is copied too. */
 export interface RigCopy {
   readonly ids: ReadonlyMap<string, string>;
   readonly bones: readonly RigBone[];
@@ -312,8 +405,11 @@ export function copyRigTrees(rig: RigState, rootIds: readonly string[], freshId:
   const sources = rig.bones.filter(bone => chosen.has(bone.id));
   const ids = new Map(sources.map(bone => [bone.id, freshId()]));
   return { ids,
-    bones: sources.map(bone => Object.freeze({ ...bone, id: ids.get(bone.id)!, name: freshName(bone.name),
-      parentId: bone.parentId === null ? null : ids.get(bone.parentId)! })),
+    bones: sources.map(({ ik, ...bone }) => {
+      const targetId = ik && ids.get(ik.targetId);
+      return Object.freeze({ ...bone, id: ids.get(bone.id)!, name: freshName(bone.name),
+        parentId: bone.parentId === null ? null : ids.get(bone.parentId)!, ...(targetId ? { ik: Object.freeze({ ...ik, targetId }) } : {}) });
+    }),
     pose: Object.fromEntries(sources.map(bone => [ids.get(bone.id)!, rigLocal(rig, bone.id, 'pose')])) };
 }
 export function addRigCopy(rig: RigState, copy: RigCopy): RigState {
@@ -324,7 +420,11 @@ export function deleteRigBone(rig: RigState, id: string): RigState {
   const removed = new Set([id, ...rigDescendants(rig, id)]);
   const pose = { ...rig.pose };
   for (const removedId of removed) delete pose[removedId];
-  return state(rig.bones.filter(bone => !removed.has(bone.id)), pose);
+  return state(rig.bones.filter(bone => !removed.has(bone.id)).map(bone => {
+    if (!bone.ik || !removed.has(bone.ik.targetId)) return bone;
+    const { ik: _lost, ...rest } = bone;
+    return Object.freeze(rest);
+  }), pose);
 }
 export function resetRigPose(rig: RigState): RigState {
   if (rig.bones.every(bone => sameMatrix(bone.restLocal, rigLocal(rig, bone.id, 'pose')))) return rig;

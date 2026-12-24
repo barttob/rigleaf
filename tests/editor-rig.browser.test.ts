@@ -148,6 +148,51 @@ test('draw a connected skeleton, pose a parent, hide/show, and reset without cha
   });
 });
 
+test('IK follows the dragged tip, bends either way, keys its target and survives undo', {timeout:30000},async () => {
+  await withRigEditor(async page => {
+    const el = (id:string) => page.locator('#'+id);
+    await el('new-root-bone').click();
+    await draw(page,{x:40,y:80},{x:100,y:80}); await waitBones(page,1);
+    const root = (await boneIds(page))[0]!; await rename(page,'Upper arm');
+    assert.equal(await el('bone-ik').count(),0,'A root bone has no parent to bend');
+    await draw(page,{x:100,y:80},{x:150,y:80}); await waitBones(page,2);
+    const child = (await boneIds(page)).find(id => id !== root)!; await rename(page,'Forearm');
+    await el('tool-select').click();
+    await el('ik-add').click(); await waitBones(page,3);
+    const target = (await boneIds(page)).find(id => id !== root && id !== child)!;
+    near(await point(page,target,'joint'),{x:150,y:80});
+    assert.deepEqual(await el('ik-target').locator('option').allTextContents(),['Forearm target']);
+
+    await el('mode-pose').click();
+    near(await point(page,child,'tip'),{x:150,y:80});
+    await draw(page,{x:150,y:80},{x:110,y:120});
+    near(await point(page,child,'tip'),{x:110,y:120}); near(await point(page,root,'joint'),{x:40,y:80});
+    assert.equal(await el('selection-name').textContent(),'Forearm target');
+    const clockwise = await point(page,root,'tip');
+    await el('ik-bend').selectOption('-1');
+    const other = await point(page,root,'tip');
+    near(await point(page,child,'tip'),{x:110,y:120});
+    // The elbow lands mirrored across the line from the shoulder to the target.
+    const side = (p:{x:number;y:number}) => 70*(p.y-80)-40*(p.x-40);
+    assert.ok(side(clockwise) < 0 && Math.abs(side(clockwise)+side(other)) < 20,JSON.stringify({clockwise,other}));
+    await el('undo').click(); near(await point(page,root,'tip'),clockwise);
+    await choose(page,child); assert.equal(await el('bone-rotation').isDisabled(),true);
+    await page.screenshot({path:fileURLToPath(new URL('../.proof/editor-ik.png',import.meta.url))});
+
+    await el('pose-new-clip').click(); await el('timeline-panel').waitFor(); await settled(page);
+    near(await point(page,child,'tip'),{x:110,y:120});
+    await el('timeline-frame').fill('24'); await el('timeline-frame').press('Tab');
+    await draw(page,{x:110,y:120},{x:90,y:130});
+    near(await point(page,child,'tip'),{x:90,y:130});
+    await el('timeline-frame').fill('0'); await el('timeline-frame').press('Tab'); near(await point(page,child,'tip'),{x:110,y:120});
+    await el('timeline-frame').fill('12'); await el('timeline-frame').press('Tab'); near(await point(page,child,'tip'),{x:100,y:125});
+
+    await el('mode-setup').click(); await choose(page,child);
+    await el('ik-remove').click(); assert.equal(await el('ik-add').count(),1);
+    await el('undo').click(); assert.equal(await el('ik-remove').count(),1);
+  });
+});
+
 test('the keyboard can build a chain, rename without moving anything, and keep its place on timeline keys', async () => {
   await withRigEditor(async page => {
     const el = (id:string) => page.locator('#'+id),press = (key:string) => page.keyboard.press(key);

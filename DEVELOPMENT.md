@@ -199,9 +199,25 @@ Import `fixtures/weighted-arm.svg`. Draw a root from shoulder `(60,110)` to elbo
 
 Focused acceptance: `node --test tests/strokes.test.ts tests/material-gradient.test.ts tests/weighted-binding.test.ts tests/weighted-document.test.ts tests/editor-weighted.browser.test.ts tests/editor-weighted-paint.browser.test.ts`. Numerical coverage includes cap/join outlines, holes and overlap, gradient material coordinates, normalization/pruning/fallback, known skinning, rest identity/rebind, and command history. Browser acceptance exercises curved strokes and gradient-painted geometry through binding, posing, manual corrections, animation, and project save/reopen, alongside the original weighted arm.
 
-### Bone influence and posed stretching
+### Bone influence
 
 A bone's **Influence** (bone inspector, Setup) is its automatic-weighting reach: **Range** in artboard units and **Softness** (how much of the range fades out). Leave Range empty for the fitted automatic value. The selected bone shows its capsule on the canvas (dashed when automatic); drag the outer edge to set the range. Explicit influence is saved with the bone.
+
+### Two-bone IK
+
+In Setup, select the lower bone of a limb (forearm or shin) and choose **Add IK target** in the inspector. This adds a root bone at its tip. In Pose or Animate, drag the limb or its target: the lower bone and its parent turn so the tip meets the target's joint. **Alt**-drag still grabs the bone itself. Because the target is a root bone, a foot stays planted while the body moves; set another parent on the target to change that.
+
+- **Bend direction** picks the side the joint bends to: the way the lower bone turns from the upper one, clockwise or counterclockwise on screen. New IK takes it from the limb's drawn shape, or clockwise when the limb is straight. It can also be changed in Pose. Mirroring a parent bone or flipping the artwork mirrors the bend.
+- Bones keep their length. A target out of reach straightens the limb toward it, and one too close folds it; a dashed line shows the gap. A fully straight limb snaps into its bend, so draw limbs slightly bent for softer motion.
+- To animate, key the target's X and Y. IK overrides rotation on both limb bones, including existing rotation keys and player rotation overrides. Bend direction cannot be keyed, and IK cannot be blended with rotation keys.
+- If you edit the limb in Setup, use **Move target to tip** so its rest pose keeps the drawn shape. **Remove IK** keeps the target as an ordinary bone. Deleting the target removes the IK.
+- A bone can belong to only one IK limb, and a target cannot be part of the limb it moves. Automatic weights ignore free-standing targets. Targets move, flip and copy with the character they steer.
+
+`src/rig/ik.ts` holds the solver. Settings live on the lower bone (`RigBone.ik = { targetId, bend }`), and `evaluateRig` applies them in Pose only, so the editor, player and SVG baker share the result. Stored poses and clip values stay unsolved.
+
+Focused acceptance: `node --test tests/ik.test.ts tests/bake.test.ts tests/editor-rig.browser.test.ts`.
+
+### Posed stretching
 
 In Pose, stretching or scaling a bone moves its children with its tip but never stretches, shears or resizes them or their artwork. In Setup, dropping a child's joint within 8 screen pixels of its parent's tip snaps it back on, so it follows parent length changes again.
 
@@ -325,7 +341,7 @@ Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.br
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
 - `evaluateRuntimeClip(asset, artboardId, clipId | null, seconds, loop?)` (null = rest pose) returns the same `AnimationPreview` as the editor, through the shared `evaluateAnimationPreview`.
 
-Schema (`format: "riglf-runtime"`, versions 1 and 2). The compiler writes version 1 for projects without clip events and version 2 for projects with them. Both versions use the same scene and track fields.
+Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 when bones use IK. All versions use the same scene and track fields.
 
 ```text
 { format, version, name, artboards: [ {
@@ -333,7 +349,7 @@ Schema (`format: "riglf-runtime"`, versions 1 and 2). The compiler writes versio
     scene: { width, height, viewBox{minX,minY,width,height}, preserveAspectRatio,
              root: Node, clipPaths: [{id, units, display, transform, shapes:[{transform, commands, clipRule, visible}]}],
              linearGradients: [{id, units, transform, x1, y1, x2, y2, stops:[{offset, color, opacity}]}] },
-    rig: { bones: [{id, name, parentId, length, restLocal}] },
+    rig: { bones: [{id, name, parentId, length, restLocal, ik?: {targetId, bend: 1|-1}}] },
     bindings: [{nodeId, boneId, inverseBind, bindWorld}],
     weightedBindings: [{nodeId, boneIds, inverseBinds, parts:[{fill, opacity, layer?, gradient?, contours:[[{point{x,y}, influences:[{bone, weight}]}]]}]}],
     clips: [{id, name, duration, tracks:[{target: "bone"|"artwork", id, property, keys:[{time, value, easing?}]}],

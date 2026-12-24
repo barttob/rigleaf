@@ -375,6 +375,8 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
 
 const CHECKS_PER_INTERVAL = 8;
 const MAX_SUBDIVISION = 4;
+/** A straight IK limb starts to bend infinitely fast (as √t), which needs far shorter spans just there. */
+const MAX_IK_SUBDIVISION = 12;
 const MAX_PLANNED_SAMPLES = 20_000;
 const MAX_PROBES = 250_000;
 interface BakeSample {
@@ -398,6 +400,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
   }
   const samples = [at(start)];
   const rotations = clip.tracks.filter(track => track.property === 'rotation');
+  const maxSubdivision = board.rig.bones.some(bone => bone.ik) ? MAX_IK_SUBDIVISION : MAX_SUBDIVISION;
   const test = (a: BakeSample, b: BakeSample, intervals: number) => {
     let geometry = 0, opacity = 0, time = a.time;
     const count = intervals * CHECKS_PER_INTERVAL;
@@ -429,7 +432,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
     if (turn <= Math.PI / 2 && test(a, b, intervals)) { retain(b); return; }
     const left = Math.max(1, Math.floor(intervals / 2)), right = Math.max(1, intervals - left);
     const middle = a.time + (b.time - a.time) * (left / (left + right));
-    if (depth >= MAX_SUBDIVISION || middle === a.time || middle === b.time) {
+    if (depth >= maxSubdivision || middle === a.time || middle === b.time) {
       throw new Error(`SVG tolerance could not be met near ${middle.toPrecision(6)} s. Raise the tolerance or sample rate.`);
     }
     const m = at(middle), nextDepth = depth + Number(intervals === 1);

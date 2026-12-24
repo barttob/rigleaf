@@ -337,14 +337,21 @@ class Reader {
     const values = array(obj.bones, `${path}.bones`, PROJECT_LIMITS.bones);
     this.budget.add('bones', values.length, `${path}.bones`, 'bone');
     const bones = values.map((value, i) => {
-      const at = `${path}.bones[${i}]`, b = fields(value, at, ['id','name','parentId','length','restLocal'], this.legacy ? [] : ['influence']);
+      const at = `${path}.bones[${i}]`, b = fields(value, at, ['id','name','parentId','length','restLocal'], this.legacy ? [] : ['influence','ik']);
       let influence: RigBone['influence'];
       if (Object.hasOwn(b, 'influence')) {
         const loc = `${at}.influence`, inf = fields(b.influence, loc, ['range','softness']);
         influence = { range: positive(inf.range, `${loc}.range`, PROJECT_LIMITS.coordinate), softness: num(inf.softness, `${loc}.softness`, 0, 1) };
       }
-      return { id: unique(id(b.id, `${at}.id`), this.bones, `${at}.id`), name: nonempty(b.name, `${at}.name`), parentId: nullableId(b.parentId, `${at}.parentId`), length: positive(b.length, `${at}.length`, PROJECT_LIMITS.coordinate), restLocal: matrix(b.restLocal, `${at}.restLocal`), ...(influence === undefined ? {} : { influence }) };
+      let ik: RigBone['ik'];
+      if (Object.hasOwn(b, 'ik')) {
+        const loc = `${at}.ik`, settings = fields(b.ik, loc, ['targetId','bend']);
+        if (settings.bend !== 1 && settings.bend !== -1) fail(`${loc}.bend`, 'Expected 1 or -1');
+        ik = { targetId: id(settings.targetId, `${loc}.targetId`), bend: settings.bend };
+      }
+      return { id: unique(id(b.id, `${at}.id`), this.bones, `${at}.id`), name: nonempty(b.name, `${at}.name`), parentId: nullableId(b.parentId, `${at}.parentId`), length: positive(b.length, `${at}.length`, PROJECT_LIMITS.coordinate), restLocal: matrix(b.restLocal, `${at}.restLocal`), ...(influence === undefined ? {} : { influence }), ...(ik === undefined ? {} : { ik }) };
     });
+    for (const [i, bone] of bones.entries()) if (bone.ik) reference(bone.ik.targetId, this.bones, `${path}.bones[${i}].ik.targetId`);
     const parents = new Map(bones.map(b => [b.id, b.parentId]));
     for (let i = 0; i < bones.length; i++) {
       const b = bones[i]!, seen = new Set([b.id]); let parent = b.parentId;

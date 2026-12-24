@@ -2,8 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:riglf:schema:riglf-runtime",
   "title": "Riglf runtime asset",
-  "description": "Playback-only Riglf asset (`format: \"riglf-runtime\"`), compiled from a project: no editor state, history, authoring metadata or original SVG source. The compiler writes version 1 for projects without clip events and version 2 for projects with them; the runtime reads both. This schema describes structure, types, enums and per-value bounds only. `src/runtime/asset.ts` (`decodeRuntimeAsset`, which reuses the project codec's playback validator) is authoritative and additionally enforces what JSON Schema cannot: ID uniqueness and every cross-reference (parents, bindings, clip paths, gradients, track targets), acyclic bone hierarchies, matrix invertibility, normalized influences (sum to 1 within 1e-10), strictly increasing key times and ordered events within each clip duration, evaluable rigs/bindings/clips, simple disjoint weighted topology, the exact solid-color grammar, prototype-pollution names, and the cumulative project budgets (32 MiB / 16M characters, depth 96, 1000000 JSON values, 10000 nodes, 100000 path commands, 256 bones and clips, 8192 tracks, 100000 keys, 4096 events, 10000 bindings, 16384 samples). A document can validate against this schema and still be rejected by the decoder.",
+  "description": "Playback-only Riglf asset (`format: \"riglf-runtime\"`), compiled from a project: no editor state, history, authoring metadata or original SVG source. The compiler writes the lowest version that fits: 1, 2 when clips have events, or 3 when bones use IK; the runtime reads all three. This schema describes structure, types, enums and per-value bounds only. `src/runtime/asset.ts` (`decodeRuntimeAsset`, which reuses the project codec's playback validator) is authoritative and additionally enforces what JSON Schema cannot: ID uniqueness and every cross-reference (parents, bindings, clip paths, gradients, track targets), acyclic bone hierarchies, matrix invertibility, normalized influences (sum to 1 within 1e-10), strictly increasing key times and ordered events within each clip duration, evaluable rigs/bindings/clips, simple disjoint weighted topology, the exact solid-color grammar, prototype-pollution names, and the cumulative project budgets (32 MiB / 16M characters, depth 96, 1000000 JSON values, 10000 nodes, 100000 path commands, 256 bones and clips, 8192 tracks, 100000 keys, 4096 events, 10000 bindings, 16384 samples). A document can validate against this schema and still be rejected by the decoder.",
   "oneOf": [
+    {
+      "$ref": "#/$defs/assetV3"
+    },
     {
       "$ref": "#/$defs/assetV2"
     },
@@ -1221,6 +1224,76 @@
       ],
       "additionalProperties": false
     },
+    "boneIk": {
+      "description": "Two-bone IK on the lower bone of a limb: it and its parent turn so its tip meets the target bone's joint. The decoder checks that the bone has a parent, the target exists outside the limb, and no bone belongs to two limbs.",
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "$ref": "#/$defs/id"
+        },
+        "bend": {
+          "description": "Turn from the upper to the lower bone: 1 clockwise on screen, -1 counterclockwise.",
+          "enum": [
+            1,
+            -1
+          ]
+        }
+      },
+      "required": [
+        "targetId",
+        "bend"
+      ],
+      "additionalProperties": false
+    },
+    "boneV3": {
+      "description": "Version 3 rest bone: the earlier bone plus optional IK.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/nonemptyText"
+        },
+        "parentId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "length": {
+          "$ref": "#/$defs/length"
+        },
+        "restLocal": {
+          "$ref": "#/$defs/affine"
+        },
+        "ik": {
+          "$ref": "#/$defs/boneIk"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "parentId",
+        "length",
+        "restLocal"
+      ],
+      "additionalProperties": false
+    },
+    "rigV3": {
+      "description": "Rest hierarchy and IK.",
+      "type": "object",
+      "properties": {
+        "bones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/boneV3"
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "bones"
+      ],
+      "additionalProperties": false
+    },
     "automaticWeights": {
       "description": "Automatic-weighting settings; boneIds must be unique members of the binding palette.",
       "type": "object",
@@ -1457,6 +1530,87 @@
         "bindings",
         "weightedBindings",
         "clips"
+      ],
+      "additionalProperties": false
+    },
+    "artboardV3": {
+      "title": "Version 3 artboard",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Safe local artboard ID, unique within the asset.",
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/nonemptyText"
+        },
+        "scene": {
+          "$ref": "#/$defs/scene"
+        },
+        "rig": {
+          "$ref": "#/$defs/rigV3"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rigidBinding"
+          },
+          "maxItems": 10000
+        },
+        "weightedBindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/weightedBinding"
+          },
+          "maxItems": 10000
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clip"
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "scene",
+        "rig",
+        "bindings",
+        "weightedBindings",
+        "clips"
+      ],
+      "additionalProperties": false
+    },
+    "assetV3": {
+      "title": "Riglf runtime asset version 3",
+      "description": "Written for projects with IK; identical to version 2 plus optional bone IK.",
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "riglf-runtime"
+        },
+        "version": {
+          "const": 3
+        },
+        "name": {
+          "$ref": "#/$defs/nonemptyText"
+        },
+        "artboards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artboardV3"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "format",
+        "version",
+        "name",
+        "artboards"
       ],
       "additionalProperties": false
     },

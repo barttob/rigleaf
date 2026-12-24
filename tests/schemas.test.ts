@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { armAssetJson, armProject } from '../scripts/arm-asset.ts';
 import { decodeProject, encodeProject } from '../src/project/codec.ts';
 import { PROJECT_FORMAT, PROJECT_VERSION } from '../src/project/types.ts';
+import { createRigIk } from '../src/rig/authoring.ts';
 import { compileRuntimeAsset, decodeRuntimeAsset, encodeRuntimeAsset, RUNTIME_FORMAT, RUNTIME_VERSION } from '../src/runtime/asset.ts';
 import { compileSchema } from './schema-validate.ts';
 
@@ -38,8 +39,8 @@ function mutate(source: string, change: (doc: Json) => void): Json {
 test('schemas pin the codec format/version constants', () => {
   assert.deepEqual(projectSchema.$defs.projectV2.properties.format, { const: PROJECT_FORMAT });
   assert.deepEqual(projectSchema.$defs.projectV2.properties.version, { const: PROJECT_VERSION });
-  assert.deepEqual(runtimeSchema.$defs.assetV2.properties.format, { const: RUNTIME_FORMAT });
-  assert.deepEqual(runtimeSchema.$defs.assetV2.properties.version, { const: RUNTIME_VERSION });
+  assert.deepEqual(runtimeSchema.$defs.assetV3.properties.format, { const: RUNTIME_FORMAT });
+  assert.deepEqual(runtimeSchema.$defs.assetV3.properties.version, { const: RUNTIME_VERSION });
 });
 
 test('documents produced by the codec validate against the published schemas', () => {
@@ -62,6 +63,30 @@ test('player assets with hand-painted weights validate against the published sch
   const asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...board.document, weightedBindings } }] })));
   assert.deepEqual(asset.artboards[0].weightedBindings[0].manual, ['0:0:1']);
   assert.deepEqual(validateRuntime(asset), []);
+});
+
+test('IK validates in project files and only in version 3 player assets', () => {
+  const project = armProject(), board = project.artboards[0]!, rig = createRigIk(board.document.rig, 'bone-2', 'bone-3');
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, rig, ids: { ...board.document.ids, nextBone: 4 } } }] };
+  const file = JSON.parse(encodeProject(authored)), asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(authored)));
+  assert.equal(asset.version, 3);
+  for (const [doc, bones, validate, decode] of [
+    [file, file.artboards[0].document.rig.bones, validateProject, decodeProject], [asset, asset.artboards[0].rig.bones, validateRuntime, decodeRuntimeAsset],
+  ] as const) {
+    const bone = bones.find((item: Json) => item.ik);
+    assert.equal(bone.ik.targetId, 'bone-3');
+    assert.deepEqual(validate(doc), []);
+    decode(JSON.stringify(doc));
+    for (const ik of [{ ...bone.ik, bend: 0 }, { ...bone.ik, mix: 1 }, { bend: 1 }]) {
+      const valid = bone.ik; bone.ik = ik;
+      assert.ok(validate(doc).length);
+      assert.throws(() => decode(JSON.stringify(doc)), /bones\[1\]\.ik/);
+      bone.ik = valid;
+    }
+  }
+  asset.version = 2;
+  assert.ok(validateRuntime(asset).length);
+  assert.throws(() => decodeRuntimeAsset(JSON.stringify(asset)), /bones\[1\]\.ik: IK requires runtime version 3/);
 });
 
 test('both schemas and codecs restrict pivots to bounded artwork rotation and scale centers', () => {
@@ -111,7 +136,7 @@ test('invalid runtime assets fail both the schema and the decoder', () => {
   const v1 = armAssetJson(), v2 = eventAssetJson();
   const cases: [string, Json, RegExp][] = [
     ['wrong format', mutate(v1, doc => { doc.format = PROJECT_FORMAT; }), /\$\.format: expected "riglf-runtime"/],
-    ['unsupported version', mutate(v1, doc => { doc.version = 3; }), /\$\.version: expected [12]/],
+    ['unsupported version', mutate(v1, doc => { doc.version = 4; }), /\$\.version: expected [123]/],
     ['missing scene', mutate(v1, doc => { delete doc.artboards[0].scene; }), /artboards\[0\]\.scene: missing required property/],
     ['bad matrix length', mutate(v1, doc => { doc.artboards[0].bindings[0].inverseBind.push(0); }), /inverseBind: more than 6 items/],
     ['unknown easing', mutate(v2, doc => { doc.artboards[0].clips[0].tracks[0].keys[0].easing = { kind: 'bounce', x1: 0, y1: 0, x2: 1, y2: 1 }; }), /keys\[0\]\.easing: matches no oneOf branch/],

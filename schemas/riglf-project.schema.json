@@ -1235,6 +1235,27 @@
       ],
       "additionalProperties": false
     },
+    "boneIk": {
+      "description": "Two-bone IK on the lower bone of a limb: it and its parent turn so its tip meets the target bone's joint. The codec checks that the bone has a parent, the target exists outside the limb, and no bone belongs to two limbs.",
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "$ref": "#/$defs/id"
+        },
+        "bend": {
+          "description": "Turn from the upper to the lower bone: 1 clockwise on screen, -1 counterclockwise.",
+          "enum": [
+            1,
+            -1
+          ]
+        }
+      },
+      "required": [
+        "targetId",
+        "bend"
+      ],
+      "additionalProperties": false
+    },
     "bone": {
       "description": "Rest bone extending along local +x. The codec checks unique IDs, existing parents and an acyclic hierarchy.",
       "type": "object",
@@ -1256,6 +1277,9 @@
         },
         "influence": {
           "$ref": "#/$defs/boneInfluence"
+        },
+        "ik": {
+          "$ref": "#/$defs/boneIk"
         }
       },
       "required": [

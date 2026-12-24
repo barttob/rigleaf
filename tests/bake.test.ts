@@ -6,6 +6,7 @@ import { bakeAnimatedSvg, bakeFidelity, bakePosterSvg, bakeSampleTimes } from '.
 import { smoothPath } from '../src/geometry/svg.ts';
 import { multiply, transform, type Affine } from '../src/math/affine.ts';
 import { compileRuntimeAsset, decodeRuntimeAsset, evaluateRuntimeClip } from '../src/runtime/asset.ts';
+import { createRigIk } from '../src/rig/authoring.ts';
 import { createWeightedBinding } from '../src/rig/weighted.ts';
 import type { PathNode } from '../src/scene/types.ts';
 
@@ -168,6 +169,17 @@ test('exports follow easing that dips and overshoots, fixed-rate and adaptive', 
   assert.ok(bakeFidelity(swing, { clip: 'Bend', fps: 60 }).maxDeviation < 0.1);
   const adaptive = bakeFidelity(swing, { clip: 'Bend', fps: 60, tolerance: 0.1 });
   assert.ok(adaptive.maxDeviation <= 0.1 && adaptive.samples > 6 && adaptive.samples < adaptive.fixedSamples, JSON.stringify(adaptive));
+});
+
+test('exports bake IK motion within the measured tolerance', () => {
+  const project = armProject(), board = project.artboards[0]!, rig = createRigIk(board.document.rig, 'bone-2', 'bone-3');
+  const tracks: Track[] = [
+    { target: 'bone', id: 'bone-3', property: 'x', keys: [{ time: 0, value: 220 }, { time: 2, value: 110 }] },
+    { target: 'bone', id: 'bone-3', property: 'y', keys: [{ time: 0, value: 110 }, { time: 2, value: 180 }] }];
+  const clips = [{ id: 'clip-1', name: 'Reach', duration: 2, tracks }];
+  const reach = compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...board.document, rig, clips } }] });
+  const svg = bakeAnimatedSvg(reach, { clip: 'Reach', loop: false, tolerance: 0.25 });
+  for (let i = 0; i <= 40; i++) assert.ok(svgDeviation(svg, 2, 'clip-1', i / 20, reach) <= 0.3, `t=${i / 20}`);
 });
 
 test('redundant samples of a held pose are removed and tight tolerances add samples', () => {

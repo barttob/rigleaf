@@ -3,7 +3,7 @@ import { parsePath, pathData } from '../import/path.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-gradient.ts';
 import { IDENTITY, inverse, transformPoint, type Affine, type Point } from '../math/affine.ts';
-import { EMPTY_RIG, evaluateRig, rigDescendants, type BoneEdit, type BoneInfluence, type EvaluatedRigBone, type RigMode, type RigSelection, type RigState } from '../rig/authoring.ts';
+import { EMPTY_RIG, evaluateRig, ikLimbOf, rigDescendants, type BoneEdit, type BoneInfluence, type EvaluatedRigBone, type RigMode, type RigSelection, type RigState } from '../rig/authoring.ts';
 import { EMPTY_BINDINGS, evaluateRigid, type RigidBindings } from '../rig/binding.ts';
 import { EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, transformWeightedEvaluation, type WeightedBinding, type WeightedBindings, type WeightedEvaluation, type WeightedPart, isPoseWarning } from '../rig/weighted.ts';
 import { MAX_WEIGHT_STROKE_POINTS, type WeightBrush, type WeightVertex } from '../rig/weight-edit.ts';
@@ -1467,6 +1467,25 @@ export class ArtworkStage {
         (selected ? selectedJoints : joints).append(circle);
       }
     }
+    const guides = svgElement(document, 'g');
+    for (const { id, ik } of this.rig.bones) if (ik) {
+      const tip = this.evaluatedRig.find(bone => bone.id === id)!.end;
+      const goal = this.evaluatedRig.find(bone => bone.id === ik.targetId)!.start;
+      const ring = svgElement(document, 'circle');
+      ring.setAttribute('class', 'ik-target');
+      ring.dataset.ikTarget = ik.targetId;
+      ring.setAttribute('cx', String(goal.x));
+      ring.setAttribute('cy', String(goal.y));
+      ring.setAttribute('r', String(9 / this.camera.zoom));
+      guides.append(ring);
+      // The limb cannot reach this far, or the target was moved off the tip in Setup.
+      if (Math.hypot(goal.x - tip.x, goal.y - tip.y) * this.camera.zoom > 1) {
+        const gap = svgElement(document, 'path');
+        gap.setAttribute('class', 'ik-gap');
+        gap.setAttribute('d', `M ${tip.x} ${tip.y} L ${goal.x} ${goal.y}`);
+        guides.append(gap);
+      }
+    }
     const influence = this.selectedInfluence();
     const owner = influence && this.evaluatedRig.find(bone => bone.id === influence.boneId);
     if (influence && owner) {
@@ -1494,7 +1513,7 @@ export class ArtworkStage {
       group.append(outer, inner, handle);
       this.skeletonOverlay.append(group);
     }
-    this.skeletonOverlay.append(bodies, joints, selectedJoints);
+    this.skeletonOverlay.append(bodies, joints, selectedJoints, guides);
     const draft = this.drag?.draft;
     if (draft?.enabled && this.drag?.moved) {
       const line = svgElement(document, 'path');
@@ -1606,11 +1625,24 @@ export class ArtworkStage {
   /** A joint sitting on its parent's tip bends the parent; dragging it off would tear the limb. Alt grabs the joint. */
   private grabbedBone(event: PointerEvent): RigSelection | null {
     const hit = this.hitBone(event.target);
-    if (hit?.part !== 'joint' || event.altKey || this.tool === 'bone') return hit;
+    if (!hit || event.altKey || this.tool === 'bone') return hit;
+    if (hit.part !== 'joint') return this.ikGrab(hit);
     const bone = this.evaluatedRig.find(candidate => candidate.id === hit.id)!;
     const parent = this.evaluatedRig.find(candidate => candidate.id === bone.parentId);
     return parent && Math.hypot(bone.start.x - parent.end.x, bone.start.y - parent.end.y) * this.camera.zoom < 1
-      ? { id: parent.id, part: 'tip' } : hit;
+      ? this.ikGrab({ id: parent.id, part: 'tip' }) : hit;
+  }
+
+  /** IK decides how its limb turns, so posing either bone moves the target instead. So does the target's own body. */
+  private ikGrab(hit: RigSelection): RigSelection {
+    if (this.rigMode !== 'pose') return hit;
+    let limb = ikLimbOf(this.rig, hit.id);
+    // A target can itself belong to another limb; targets never form a loop.
+    while (limb && limb.ik!.targetId !== hit.id) {
+      hit = { id: limb.ik!.targetId, part: 'joint' };
+      limb = ikLimbOf(this.rig, hit.id);
+    }
+    return limb && hit.part === 'bone' ? { id: hit.id, part: 'joint' } : hit;
   }
 
   private selectedAncestor(id: string | null): string | null {

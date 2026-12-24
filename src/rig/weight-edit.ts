@@ -1,7 +1,7 @@
 import { inverse } from '../math/affine.ts';
 import type { Point } from '../math/affine.ts';
 import type { ContourSample } from '../geometry/contours.ts';
-import { evaluateRig } from './authoring.ts';
+import { evaluateRig, ikHandles } from './authoring.ts';
 import type { EvaluatedRigBone, RigState } from './authoring.ts';
 import type { Influence } from './skinning.ts';
 import { MAX_WEIGHTED_BONES, normalizeWeights } from './weighted.ts';
@@ -63,10 +63,11 @@ function editWeights(
     inverseBinds = Object.freeze([...inverseBinds, Object.freeze(inverse(bone.world))]);
     return boneIds.length - 1;
   };
+  const handles = ikHandles(rig.bones);
   const fallback = (point: Point): number | undefined => {
     let nearest: EvaluatedRigBone | undefined, distance = Infinity;
     for (const bone of bones) {
-      if (bone.id === boneId) continue;
+      if (bone.id === boneId || handles.has(bone.id)) continue;
       const candidate = segmentDistance(point, bone.start, bone.end);
       if (!nearest || candidate < distance || (candidate === distance && bone.id < nearest.id)) {
         nearest = bone;

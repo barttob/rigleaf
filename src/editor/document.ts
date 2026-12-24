@@ -13,9 +13,10 @@ import type { Point } from '../math/affine.ts';
 import type { ProjectArtboard, ProjectDocument } from '../project/types.ts';
 import {
   EMPTY_RIG, createRigBone, deleteRigBone, editRigBone, renameRigBone, reparentRigBone,
-  addRigCopy, copyRigTrees, evaluateRig, resetRigPose, rigDescendants, rigLocal, setRigInfluence, setRigLength, setRigLocal, similarityScale, transformRigTree,
+  addRigCopy, copyRigTrees, createRigIk, evaluateRig, resetRigPose, rigDescendants, rigLocal, setRigIk, setRigInfluence, setRigLength, setRigLocal, similarityScale, transformRigTree,
 } from '../rig/authoring.ts';
-import type { BoneEdit, BoneInfluence, RigMode, RigSelection, RigState } from '../rig/authoring.ts';
+import type { BoneEdit, BoneIk, BoneInfluence, RigMode, RigSelection, RigState } from '../rig/authoring.ts';
+import type { IkBend } from '../rig/ik.ts';
 import { EMPTY_BINDINGS, evaluateRigid, rebindRigidRest } from '../rig/binding.ts';
 import type { RigidBindings, RigidBinding } from '../rig/binding.ts';
 import { readRigGuide } from '../rig/guide.ts';
@@ -79,6 +80,20 @@ function wholeSkeletons(rig: RigState, bindings: RigidBindings, weighted: Weight
     const states = [root, ...rigDescendants(rig, root)].flatMap(id => attached.has(id) ? [attached.get(id)!] : []);
     return states.length > 0 && states.every(Boolean);
   });
+}
+/** Add the IK targets that steer only these skeletons and carry no artwork, so a moved or copied limb keeps its pose. */
+function withIkTargets(rig: RigState, bindings: RigidBindings, weighted: WeightedBindings, roots: readonly string[]): readonly string[] {
+  if (!roots.length || !rig.bones.some(bone => bone.ik)) return roots;
+  const top = new Map<string, string>();
+  for (const { id, parentId } of rig.bones) if (parentId === null) for (const bone of [id, ...rigDescendants(rig, id)]) top.set(bone, id);
+  const attached = new Set([...[...bindings.values()].map(binding => binding.boneId), ...[...weighted.values()].flatMap(binding => [...bonesOf(binding)])]
+    .map(bone => top.get(bone)!));
+  const chosen = new Set(roots), steered = new Map<string, boolean>();
+  for (const bone of rig.bones) if (bone.ik) {
+    const target = top.get(bone.ik.targetId)!;
+    steered.set(target, (steered.get(target) ?? true) && chosen.has(top.get(bone.id)!));
+  }
+  return [...roots, ...[...steered].filter(([target, only]) => only && !chosen.has(target) && !attached.has(target)).map(([target]) => target)];
 }
 /** Copied state expressed in this document's rig, plus the skeletons that came along. */
 interface CarriedRig {
@@ -676,6 +691,51 @@ export class ArtworkDocument {
     return this.replaceRig('Rename bone', renameRigBone(this.rig, id, name));
   }
 
+  /** Steer a bone and its parent with a new target bone at its tip. The bone stays selected. */
+  addIkTarget(id: string): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    const rig = createRigIk(this.rig, id, `bone-${this.nextBoneId}`);
+    this.nextBoneId++;
+    return this.replaceRig('Add IK target', rig);
+  }
+
+  setIkTarget(id: string, targetId: string): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    return this.replaceRig('Change IK target', setRigIk(this.rig, id, { targetId, bend: this.boneIk(id).bend }));
+  }
+
+  /** Leaves the rest skeleton alone, so it is also available in Pose, where its effect shows. */
+  setIkBend(id: string, bend: IkBend): boolean {
+    this.requireIdle();
+    this.requireNotAnimating();
+    return this.replaceRig('Change bend direction', setRigIk(this.rig, id, { targetId: this.boneIk(id).targetId, bend }));
+  }
+
+  /** The target bone stays; without IK it is an ordinary bone. */
+  removeIk(id: string): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    return this.replaceRig('Remove IK', setRigIk(this.rig, id, null));
+  }
+
+  /** Put the target's rest joint back on the limb's rest tip, so an unposed limb keeps its drawn shape. */
+  moveIkTargetToTip(id: string): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    const { targetId } = this.boneIk(id), bones = evaluateRig(this.rig, 'setup');
+    const { end } = bones.find(bone => bone.id === id)!, { start } = bones.find(bone => bone.id === targetId)!;
+    return this.replaceRig('Move IK target to tip', editRigBone(this.rig, targetId, 'setup',
+      { kind: 'delta', delta: [1, 0, 0, 1, end.x - start.x, end.y - start.y] }));
+  }
+
+  private boneIk(id: string): BoneIk {
+    const ik = this.rig.bones.find(bone => bone.id === id)?.ik;
+    if (!ik) throw new Error('This bone has no IK target');
+    return ik;
+  }
+
   /** Explicit bone influence (null = automatic) immediately reweights bound artwork, keeping hand corrections. */
   setBoneInfluence(id: string, influence: BoneInfluence | null): boolean {
     this.requireIdle();
@@ -999,7 +1059,7 @@ export class ArtworkDocument {
       for (let node: string | null | undefined = id; node != null; node = this.parents.get(node)) if (selected.has(node)) return true;
       return false;
     };
-    return wholeSkeletons(this.rig, this.bindings, this.weightedBindings, inside);
+    return withIkTargets(this.rig, this.bindings, this.weightedBindings, wholeSkeletons(this.rig, this.bindings, this.weightedBindings, inside));
   }
 
   /** With `moveSkeleton`, bones that drive nothing but this artwork come along; stretching leaves them. */
@@ -1218,7 +1278,7 @@ export class ArtworkDocument {
       return use.rigid + use.weighted > 0;
     });
     const names = new Set(this.rig.bones.map(bone => bone.name));
-    const bones = copyRigTrees(copy.rig, roots, () => `bone-${this.nextBoneId++}`, original => {
+    const bones = copyRigTrees(copy.rig, withIkTargets(copy.rig, copy.bindings, copy.weightedBindings, roots), () => `bone-${this.nextBoneId++}`, original => {
       const name = names.has(original) ? copyName(original, names) : original;
       names.add(name);
       return name;

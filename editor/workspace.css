@@ -213,7 +213,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .paint-value { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .paint-swatch { display: inline-block; flex: none; width: var(--swatch-size); height: var(--swatch-size); border: 1px solid var(--color-border); border-radius: var(--radius-xxs); }
 .bone-inspector .selection-note, .binding-section .selection-note { margin-bottom: var(--space-3); }
-#add-child-bone { width: 100%; min-height: var(--control-height); margin-bottom: var(--space-2); }
+#add-child-bone, .bone-ik .quiet-button { width: 100%; min-height: var(--control-height); margin-bottom: var(--space-2); }
 .bone-delete { width: 100%; color: var(--color-error); border-color: var(--color-border); min-height: var(--control-height); }
 .binding-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-3); }
 .binding-actions button { flex: 1 1 auto; }
@@ -419,6 +419,8 @@ span.timeline-graph-key-0,span.timeline-graph-key-1,span.timeline-graph-key-2,sp
 .influence-range.is-automatic { stroke-dasharray: 6 4; }
 .influence-core { fill: none; stroke: var(--color-bone-selected); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; vector-effect: non-scaling-stroke; }
 [data-influence-handle] { cursor: ew-resize; }
+.ik-target, .ik-gap { fill: none; stroke: var(--color-bone-selected); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.ik-gap { stroke-dasharray: 3 3; }
 .artboard-label { fill: var(--color-subtle); font-family: inherit; pointer-events: none; }
 .artboard-label.is-active { fill: var(--color-muted); }
 [data-artboard-preview] { cursor: pointer; }

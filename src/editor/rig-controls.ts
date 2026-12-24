@@ -1,6 +1,6 @@
 import type { Affine } from '../math/affine.ts';
-import { evaluateRig, rigDescendants, rigLocal } from '../rig/authoring.ts';
-import type { RigBone, RigMode, RigSelection } from '../rig/authoring.ts';
+import { evaluatedLocal, evaluateRig, ikLimbOf, rigDescendants, rigLocal } from '../rig/authoring.ts';
+import type { RigBone, RigMode, RigSelection, RigState } from '../rig/authoring.ts';
 import type { ArtworkDocument } from './document.ts';
 
 export interface RigControlsOptions {
@@ -34,8 +34,11 @@ export function boneDeletionNote(doc: ArtworkDocument, id: string): string {
   const use = doc.boneUse(id), name = doc.rig.bones.find(bone => bone.id === id)!.name;
   const layers = (count: number) => count === 1 ? '1 layer' : `${count} layers`;
   // With no bone left, weighted artwork detaches; otherwise the remaining bones take over its weights.
+  const removed = new Set([id, ...rigDescendants(doc.rig, id)]);
+  const freed = doc.rig.bones.filter(bone => bone.ik && removed.has(bone.ik.targetId) && !removed.has(bone.id)).map(bone => `“${bone.name}”`);
   const last = use.bones === doc.rig.bones.length, detached = use.rigid + (last ? use.weighted : 0);
   return `Deleted ${name}${use.bones > 1 ? ` and ${use.bones - 1} below it` : ''}${use.animated ? ' with its keys' : ''}.`
+    + (freed.length ? ` IK removed from ${freed.join(', ')}.` : '')
     + (detached ? ` ${layers(detached)} detached.` : '')
     + (use.weighted && !last ? ` ${layers(use.weighted)} reweighted to other bones.` : '');
 }
@@ -55,6 +58,15 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
 
 function number(value: number): string { return String(Number(value.toFixed(5))); }
 function rotation(local: Affine): number { return Math.atan2(local[1], local[0]) * 180 / Math.PI; }
+/** Whether IK, not the stored pose, decides this bone's rotation. */
+function driven(rig: RigState, id: string): boolean {
+  const limb = ikLimbOf(rig, id);
+  return !!limb && (limb.id === id || limb.parentId === id);
+}
+/** The rotation on screen: IK-moved bones show the solved one. */
+function shownRotation(doc: ArtworkDocument, id: string): number {
+  return rotation(doc.mode === 'pose' && driven(doc.rig, id) ? evaluatedLocal(doc.rig, id) : rigLocal(doc.rig, id, doc.mode));
+}
 
 /** Skeleton UI using the document's shared command and gesture history. */
 export class RigControls {
@@ -250,12 +262,68 @@ export class RigControls {
     placement.append(make('h3', '', doc.mode === 'setup' ? 'Local rest transform' : 'Local pose transform'));
     const grid = make('div', 'edit-grid');
     grid.append(this.field(bone.id, 'x', 'Local X', local[4], hidden), this.field(bone.id, 'y', 'Local Y', local[5], hidden));
-    placement.append(grid, this.field(bone.id, 'rotation', 'Local rotation (degrees)', rotation(local), hidden));
+    const solved = doc.mode === 'pose' && driven(doc.rig, bone.id);
+    placement.append(grid, this.field(bone.id, 'rotation', 'Local rotation (degrees)', shownRotation(doc, bone.id), hidden || solved));
+    if (solved) placement.append(make('p', 'selection-note', 'IK sets this rotation. Move the target instead.'));
     placement.append(make('p', 'selection-note', hidden ? 'Show the skeleton to edit its bones.'
       : 'Coordinates are relative to the parent bone. Enter / blur applies; Escape cancels.'));
     if (doc.mode === 'pose') placement.append(make('p', 'selection-note', 'Pose leaves the rest skeleton unchanged. Rigidly attached artwork follows its bone without bending.'));
-    container.append(identity, structure, placement, this.influenceSection(doc, bone.id, structural));
+    const ik = this.ikSection(doc, bone, structural);
+    container.append(identity, structure, ...(ik ? [ik] : []), placement, this.influenceSection(doc, bone.id, structural));
     return container;
+  }
+
+  /** Two-bone IK, reachable from either bone of the limb and from its target. Null when the bone cannot use it. */
+  private ikSection(doc: ArtworkDocument, bone: RigBone, structural: boolean): HTMLElement | null {
+    const lower = ikLimbOf(doc.rig, bone.id);
+    if (!lower && bone.parentId === null) return null;
+    const { signal } = this.inspectorAbort, bones = new Map(doc.rig.bones.map(item => [item.id, item]));
+    const section = make('section', 'inspector-section bone-ik'); section.id = 'bone-ik';
+    section.append(make('h3', '', 'Inverse kinematics'));
+    const button = (id: string, label: string, title: string, enabled: boolean, run: () => void): void => {
+      const result = make('button', 'quiet-button', label);
+      result.type = 'button'; result.id = id; result.title = title; result.disabled = !enabled;
+      result.addEventListener('click', () => { if (this.structural()) run(); }, { signal });
+      section.append(result);
+    };
+    if (!lower) {
+      const upper = bones.get(bone.parentId!)!;
+      section.append(make('p', 'selection-note', `Move the tip of “${bone.name}” and let “${upper.name}” bend to follow. Use it on a forearm or shin.`));
+      button('ik-add', 'Add IK target', 'Add a target bone at this bone’s tip', structural, () => {
+        const keyed = doc.clips.some(clip => clip.tracks.some(track => track.target === 'bone' && track.property === 'rotation'
+          && (track.id === bone.id || track.id === upper.id)));
+        this.options.onCommand('IK target added. Switch to Pose and drag the tip.'
+          + (keyed ? ' Rotation keys on these two bones no longer move them.' : ''), current => current.addIkTarget(bone.id));
+      });
+      return section;
+    }
+    const upper = bones.get(lower.parentId!)!, { targetId, bend } = lower.ik!;
+    section.append(make('p', 'selection-note', `“${bones.get(targetId)!.name}” moves “${upper.name}” and “${lower.name}”.`));
+    const choose = (id: string, label: string, options: readonly (readonly [string, string])[], value: string, enabled: boolean, run: (value: string) => void): void => {
+      const wrapper = make('label', 'edit-field', label), select = make('select');
+      select.id = id; select.setAttribute('aria-label', label); select.disabled = !enabled;
+      for (const [key, text] of options) { const option = make('option', '', text); option.value = key; select.append(option); }
+      select.value = value;
+      select.addEventListener('change', () => run(select.value), { signal });
+      wrapper.append(select); section.append(wrapper);
+    };
+    choose('ik-bend', 'Bend direction', [['1', 'Clockwise'], ['-1', 'Counterclockwise']], String(bend), this.options.isVisible() && !doc.animating,
+      value => this.options.onCommand('Bend direction changed.', current => current.setIkBend(lower.id, value === '1' ? 1 : -1)));
+    const limb = rigDescendants(doc.rig, upper.id);
+    choose('ik-target', 'Target', doc.rig.bones.filter(item => item.id !== upper.id && !limb.has(item.id)).map(item => [item.id, item.name] as const),
+      targetId, structural, value => {
+        if (this.structural()) this.options.onCommand(`“${bones.get(value)!.name}” now moves this limb.`, current => current.setIkTarget(lower.id, value));
+        const select = section.querySelector<HTMLSelectElement>('#ik-target')!;
+        if (select.isConnected) select.value = targetId; // Rejected.
+      });
+    const rest = evaluateRig(doc.rig, 'setup'), tip = rest.find(item => item.id === lower.id)!.end, goal = rest.find(item => item.id === targetId)!.start;
+    const apart = Math.hypot(tip.x - goal.x, tip.y - goal.y) > 1e-6 * Math.max(1, Math.abs(tip.x), Math.abs(tip.y));
+    button('ik-snap', 'Move target to tip', 'Line the target up with the limb as drawn in Setup', structural && apart,
+      () => this.options.onCommand('Target moved to the limb’s tip.', current => current.moveIkTargetToTip(lower.id)));
+    button('ik-remove', 'Remove IK', 'Pose these two bones by rotation again', structural,
+      () => this.options.onCommand('IK removed. The target bone is still there; delete it if you no longer need it.', current => current.removeIk(lower.id)));
+    if (apart) section.append(make('p', 'selection-note', 'The target is not on the limb’s tip in Setup, so the limb reaches for it in Pose even at rest.'));
+    return section;
   }
 
   /** Range/softness of the bone's automatic-weighting reach; empty range = recommended automatic value. */
@@ -437,7 +505,7 @@ export class RigControls {
     if (!bone) return;
     const local = rigLocal(doc.rig, bone.id, doc.mode);
     const displayedLength = doc.mode === 'setup' ? bone.length : bone.length * Math.hypot(local[0], local[1]);
-    for (const [field, value] of [['length', displayedLength], ['x', local[4]], ['y', local[5]], ['rotation', rotation(local)]] as const) {
+    for (const [field, value] of [['length', displayedLength], ['x', local[4]], ['y', local[5]], ['rotation', shownRotation(doc, bone.id)]] as const) {
       const input = this.inspectorRoot.querySelector<HTMLInputElement>('#bone-' + field);
       if (input) { input.value = number(value); input.removeAttribute('aria-invalid'); }
     }

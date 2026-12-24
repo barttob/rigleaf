@@ -1,7 +1,7 @@
 import { importSvg } from '../import/svg.ts';
 import type { ImportIssue, SceneNode } from '../scene/types.ts';
 import type { SvgScene } from '../scene/types.ts';
-import { similarityScale } from '../rig/authoring.ts';
+import { ikLimbOf, similarityScale } from '../rig/authoring.ts';
 import type { RigMode, RigSelection } from '../rig/authoring.ts';
 import { boneDeletionNote, RigControls } from './rig-controls.ts';
 import { BindingControls } from './binding-controls.ts';
@@ -778,6 +778,12 @@ function renderInspector(): void {
       panel.append(make('p','selection-note','Keys and typed values apply to every selected layer.'));
     }
     panel.append(make('p','selection-note','Auto-key records what you change. A first change after frame 0 also records the start position. A single key holds its value. With Auto-key off, use Key transform to keep a preview.'));
+    const limb = bone && ikLimbOf(model.rig,bone.id);
+    if (limb) {
+      const target = model.rig.bones.find(candidate => candidate.id === limb.ik!.targetId)!;
+      panel.append(make('p','selection-note',target.id === bone.id ? 'This IK target moves its limb. Key its X and Y.'
+        : 'IK sets this bone’s rotation. Animate X and Y of “'+target.name+'” instead.'));
+    }
     if (node || bone) panel.append(make('p','selection-note','Local X and Y are translations relative to the parent, not artboard positions. Moving this in Setup moves its keys along.'));
     inspector.replaceChildren(panel);
     return;

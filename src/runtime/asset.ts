@@ -4,13 +4,14 @@ import type { PathCommand } from '../import/path.ts';
 import type { Affine } from '../math/affine.ts';
 import { parseBoundedJson, playbackValidator, stringifyBounded, type PlaybackDocument } from '../project/codec.ts';
 import type { ProjectFile } from '../project/types.ts';
+import type { BoneIk } from '../rig/authoring.ts';
 import type { RigidBinding, RigidBindings } from '../rig/binding.ts';
 import { automaticWeightSettings } from '../rig/weighted.ts';
 import type { AutomaticWeightSettings, WeightedBindings, WeightedPart } from '../rig/weighted.ts';
 import type { GradientCoordinate, PaintStyle, SceneNode } from '../scene/types.ts';
 
 export const RUNTIME_FORMAT = 'riglf-runtime';
-export const RUNTIME_VERSION = 2;
+export const RUNTIME_VERSION = 3;
 
 interface RuntimeNodeBase {
   readonly id: string;
@@ -58,6 +59,8 @@ export interface RuntimeBone {
   readonly parentId: string | null;
   readonly length: number;
   readonly restLocal: Affine;
+  /** Two-bone IK solved after clips, blending and overrides. */
+  readonly ik?: BoneIk;
 }
 export interface RuntimeWeightedBinding {
   readonly nodeId: string;
@@ -82,7 +85,8 @@ export interface RuntimeArtboard {
 /** Playback-only asset: no editor state, history, authoring metadata or original SVG source. */
 export interface RuntimeAsset {
   readonly format: typeof RUNTIME_FORMAT;
-  readonly version: 1 | typeof RUNTIME_VERSION;
+  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK. */
+  readonly version: 1 | 2 | typeof RUNTIME_VERSION;
   readonly name: string;
   readonly artboards: readonly RuntimeArtboard[];
 }
@@ -162,7 +166,7 @@ function runtimeArtboard(id: string, name: string, doc: PlaybackDocument): Runti
       clipPaths: scene.clipPaths.map(c => ({ id: c.id, units: c.units, display: c.display, transform: c.transform, shapes: c.shapes })),
       linearGradients: (scene.linearGradients ?? []).map(g => ({ id: g.id, units: g.units, transform: g.transform,
         x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, stops: g.stops })) },
-    rig: { bones: doc.rig.bones.map(b => ({ id: b.id, name: b.name, parentId: b.parentId, length: b.length, restLocal: b.restLocal })) },
+    rig: { bones: doc.rig.bones.map(b => ({ id: b.id, name: b.name, parentId: b.parentId, length: b.length, restLocal: b.restLocal, ...(b.ik ? { ik: b.ik } : {}) })) },
     bindings: doc.bindings.map(b => ({ nodeId: b.nodeId, boneId: b.boneId, inverseBind: b.inverseBind, bindWorld: b.bindWorld })),
     weightedBindings: doc.weightedBindings.map(b => ({ nodeId: b.nodeId, boneIds: b.boneIds, inverseBinds: b.inverseBinds, parts: b.parts,
       ...(b.manual?.length ? { spacing: b.spacing, automatic: b.automatic ?? automaticWeightSettings(doc.rig, b.spacing, 'balanced', b), manual: b.manual } : {}) })),
@@ -184,7 +188,7 @@ function validate(value: unknown): RuntimeAsset {
   const header = isRecord(value) ? value : fail('$', 'Expected an object');
   if (header.format !== RUNTIME_FORMAT) fail('$.format', `Expected "${RUNTIME_FORMAT}"; choose a Riglf runtime asset, not an editable project`);
   const version = header.version;
-  if (version !== 1 && version !== RUNTIME_VERSION) fail('$.version', `Unsupported or missing runtime version${typeof version === 'number' ? ` ${version}` : ''}; this runtime reads versions 1 and ${RUNTIME_VERSION}`);
+  if (version !== 1 && version !== 2 && version !== RUNTIME_VERSION) fail('$.version', `Unsupported or missing runtime version${typeof version === 'number' ? ` ${version}` : ''}; this runtime reads versions 1 to ${RUNTIME_VERSION}`);
   const root = only(value, '$', ['format', 'version', 'name', 'artboards']);
   if (typeof root.name !== 'string' || !root.name.trim() || root.name.length > 65_536) fail('$.name', 'Expected a nonempty name');
   if (!Array.isArray(root.artboards) || !root.artboards.length || root.artboards.length > 256) fail('$.artboards', 'Expected 1–256 artboards');
@@ -196,6 +200,9 @@ function validate(value: unknown): RuntimeAsset {
     ids.add(board.id);
     if (version === 1 && Array.isArray(board.clips)) for (const [index, clip] of board.clips.entries()) {
       if (isRecord(clip) && Object.hasOwn(clip, 'events')) fail(`${path}.clips[${index}].events`, 'Clip events require runtime version 2');
+    }
+    if (version < RUNTIME_VERSION && isRecord(board.rig) && Array.isArray(board.rig.bones)) for (const [index, bone] of board.rig.bones.entries()) {
+      if (isRecord(bone) && Object.hasOwn(bone, 'ik')) fail(`${path}.rig.bones[${index}].ik`, `IK requires runtime version ${RUNTIME_VERSION}`);
     }
     if (typeof board.name !== 'string' || !board.name.trim() || board.name.length > 65_536) fail(`${path}.name`, 'Expected a nonempty name');
     const doc = check(hydrate(board, path), path), result = runtimeArtboard(board.id, board.name, doc);
@@ -210,7 +217,8 @@ function validate(value: unknown): RuntimeAsset {
 /** Compile a validated project into a playback asset. The project is read, never mutated;
  * the result shares no mutable structure with it. */
 export function compileRuntimeAsset(project: ProjectFile): RuntimeAsset {
-  const version = project.artboards.some(board => board.document.clips.some(clip => clip.events !== undefined)) ? RUNTIME_VERSION : 1;
+  const version = project.artboards.some(board => board.document.rig.bones.some(bone => bone.ik)) ? RUNTIME_VERSION
+    : project.artboards.some(board => board.document.clips.some(clip => clip.events !== undefined)) ? 2 : 1;
   return validate(JSON.parse(stringifyBounded({ format: RUNTIME_FORMAT, version, name: project.name,
     artboards: project.artboards.map(board => runtimeArtboard(board.id, board.name, board.document)) })));
 }
