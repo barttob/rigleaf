@@ -257,7 +257,18 @@ Select one shape in Setup and press P, or use **Edit points** in the inspector o
 - Quadratic curves become cubic curves exactly. Arcs, including circles and ellipses, become cubic curves within 0.03% of their radius. This happens only when a point is edited, and the original SVG source text stays as imported.
 - Placement, attachments, pivots and keys do not change. Weighted artwork is sampled again with the same detail and automatic settings. Hand-painted weights stay with the nearest part of the outline, or move with an edge that moved away.
 - Weighted artwork must keep an outline that does not cross itself. A drag past that limit holds the last shape that works.
-- Points cannot be animated, and clip shapes cannot be edited.
+- To animate points, use shape keys (below). Clip shapes cannot be edited.
+
+### Shape keys
+
+A shape key stores another position for every point of one shape, such as a closed eye or a smile. Select the shape in Setup and choose **Add shape key**. Then move the points while that key is picked, and pick **Base** to return to the normal shape.
+
+- In Animate, each shape key has a slider in the inspector and its own timeline channel, `shape:<id>`, from 0 (base) to 1. Several keys add up. Every clip starts from 0, and curves cannot overshoot.
+- Moving a base point moves it in every shape key as well. Adding or deleting a point does so in all of them, so the outlines always match. Up to 32 keys per shape.
+- Points travel in straight lines between shapes. Use another key for an arc.
+- On weighted artwork the shape changes first and the bones then bend it. Weights, gradient placement and the choice of rounded or sharp corners come from the base. Strokes keep their width at full strength and can narrow in between when a line turns far.
+- Deleting a shape key deletes its animation keys. Undo restores both.
+- Shapes with keys are stored as `M`, `L`, `C` and `Z` commands of matching types. The player and SVG exports blend them with the editor's evaluator; animated SVG writes the outline per sample.
 
 ### Color and draw-order channels
 
@@ -365,7 +376,7 @@ Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.br
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
 - `evaluateRuntimeClip(asset, artboardId, clipId | null, seconds, loop?)` (null = rest pose) returns the same `AnimationPreview` as the editor, through the shared `evaluateAnimationPreview`.
 
-Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, color or draw-order tracks. All versions use the same scene and track fields.
+Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, color or draw-order tracks. All versions use the same scene and track fields.
 
 ```text
 { format, version, name, artboards: [ {
@@ -425,7 +436,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > blend > clip > rest, per bone property, applied before skinning.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
 - **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
-- The core bundle measures 114,210 bytes minified and 42,244 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
+- The core bundle measures 121,490 bytes minified and 44,968 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
 - **Example asset:** the arm asset now has two clips, **Bend** and **Raise**, and bones named `upper` and `forearm`.
 
 Focused acceptance: `node --test tests/clips.test.ts` covers blend endpoints, midpoint, unwrapped turns, clamping and mismatched targets. `node --test tests/player-integration.browser.test.ts` runs the plain HTML example built against `dist/`:
@@ -591,7 +602,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 114,210 | 42,244 | 72 KiB |
+| Player core (`dist/index.js` + shared chunk) | 121,490 | 44,968 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |

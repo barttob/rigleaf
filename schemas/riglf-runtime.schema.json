@@ -962,6 +962,37 @@
             "keys"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Shape key weight; the codec requires that shape key on the path. Requires version 3.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "const": "artwork"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "property": {
+              "type": "string",
+              "pattern": "^shape:[A-Za-z_][A-Za-z0-9_.:-]*$"
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/opacityKeyframe"
+              },
+              "minItems": 1,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "target",
+            "id",
+            "property",
+            "keys"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1102,6 +1133,27 @@
       ],
       "additionalProperties": false
     },
+    "shapeKey": {
+      "description": "Another position for every point of its path. The codec checks that IDs are unique within the path and that commands match the path's own M, L, C and Z commands one to one.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/nonemptyText"
+        },
+        "commands": {
+          "$ref": "#/$defs/pathCommands"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "commands"
+      ],
+      "additionalProperties": false
+    },
     "pathNode": {
       "description": "Path leaf with normalized commands.",
       "type": "object",
@@ -1133,6 +1185,15 @@
         "keepBoundsWhenHidden": {
           "type": "boolean",
           "description": "Hidden paths retain geometry in ancestor bounds (SVG visibility:hidden instead of display:none)."
+        },
+        "shapes": {
+          "description": "Optional shape keys, blended in by \"shape:<id>\" channels. Requires version 3.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shapeKey"
+          },
+          "minItems": 1,
+          "maxItems": 32
         },
         "commands": {
           "$ref": "#/$defs/pathCommands"

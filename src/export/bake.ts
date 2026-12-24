@@ -3,7 +3,7 @@ import { sampleTrack, type AnimationClip } from '../animation/clips.ts';
 import { decomposeTransform } from '../animation/authoring.ts';
 import { pathGeometryBounds } from '../geometry/material-gradient.ts';
 import { smoothPath } from '../geometry/svg.ts';
-import { pathData } from '../import/path.ts';
+import { pathData, type PathCommand } from '../import/path.ts';
 import { IDENTITY, multiply, transform, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import type { EvaluatedWeightedPart } from '../rig/weighted.ts';
 import { evaluateRuntimeClip, type RuntimeArtboard, type RuntimeAsset, type RuntimeNode, type RuntimeWeightedBinding } from '../runtime/asset.ts';
@@ -341,8 +341,10 @@ class Baker {
       else {
         const style = { ...node.paint, ...(fill ? { fill: fill.hex[0]!, fillOpacity: node.paint.fillOpacity * fill.alpha } : {}),
           ...(stroke ? { stroke: stroke.hex[0]!, strokeOpacity: node.paint.strokeOpacity * stroke.alpha } : {}) };
-        attributes += this.paint(style) + ` d="${xml(this.path(node.commands))}"`;
-        children += (fill ? this.animate('fill', fill.hex) : '') + (stroke ? this.animate('stroke', stroke.hex) : '');
+        const outlines = this.frames.map(frame => frame.artwork.get(node.id)?.commands ?? node.commands);
+        const data = outlines.every(outline => outline === outlines[0]) ? [this.path(outlines[0]!)] : outlines.map(outline => this.path(outline));
+        attributes += this.paint(style) + ` d="${xml(data[0]!)}"`;
+        children += this.animate('d', data) + (fill ? this.animate('fill', fill.hex) : '') + (stroke ? this.animate('stroke', stroke.hex) : '');
       }
     }
     return children ? `<${tag}${attributes}>${children}</${tag}>` : `<${tag}${attributes}/>`;
@@ -405,6 +407,11 @@ function timeline(asset: RuntimeAsset, options: BakeOptions): BakeTimeline {
   return { board, clip, start, end, anchors: [...keys].sort((a, b) => a - b), jumps, fixedTimes: [...fixedTimes].sort((a, b) => a - b) };
 }
 
+/** Ends and handles; an outline cannot be further off than they are. */
+function controlPoints(commands: readonly PathCommand[]): Point[] {
+  return commands.flatMap(command => command.type === 'Z' ? [] : command.type === 'C'
+    ? [{ x: command.x1, y: command.y1 }, { x: command.x2, y: command.y2 }, { x: command.x, y: command.y }] : [{ x: command.x, y: command.y }]);
+}
 interface Deviation { readonly geometry: number; readonly opacity: number; readonly color: number }
 /** What SVG interpolation shows at weight `w` between frames `a` and `b`, versus the exact frame: rigid nodes
  * interpolate their decomposed components (composed through interpolated parents), weighted outlines their
@@ -439,6 +446,11 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
         const qb = pb[j]!.contours.flat();
         measure(pa[j]!.contours.flat().map((s, k) => ({ x: lerp(s.x, qb[k]!.x), y: lerp(s.y, qb[k]!.y) })), world, reference, pe[j]!.contours.flat());
       }
+      return;
+    }
+    if (va.commands || vb.commands || ve.commands) {
+      const [ca, cb, ce] = [va, vb, ve].map(value => controlPoints(value.commands ?? node.commands)) as [Point[], Point[], Point[]];
+      measure(ca.map((s, k) => ({ x: lerp(s.x, cb[k]!.x), y: lerp(s.y, cb[k]!.y) })), world, reference, ce);
       return;
     }
     const box = pathGeometryBounds(node.commands);

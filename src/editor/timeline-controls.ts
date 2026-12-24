@@ -1,7 +1,7 @@
 import { decomposeTransform, keyChannel, movedTime, sortMovedKeys } from '../animation/authoring.ts';
 import { numberedName } from './names.ts';
 import type { KeyReference } from '../animation/authoring.ts';
-import { insertSample, isColorProperty, isPivotProperty, isSettledProperty, isTransformProperty, isUnitProperty, MAX_EASING_Y, MIN_EASING_Y, sameKeyTime, sampleTrack, stepSignChanges } from '../animation/clips.ts';
+import { insertSample, isColorProperty, isPivotProperty, isSettledProperty, isShapeProperty, isTransformProperty, isUnitProperty, MAX_EASING_Y, MIN_EASING_Y, sameKeyTime, sampleTrack, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ChannelProperty, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { captureTransformKeys, localPivot, setPivot, stageArtworkKeys, stageBoneKeys } from '../animation/stage-authoring.ts';
 import type { Affine, Point } from '../math/affine.ts';
@@ -58,6 +58,12 @@ interface PendingValue extends ChannelEdit {
   /** The previewed clip, or why this value cannot be keyed. */
   readonly clip: AnimationClip | null;
   readonly error: string | null;
+}
+const CHANNEL_LABELS: Partial<Record<Property, string>> = { x: 'X', y: 'Y', rotation: 'Rotation °', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend', fill: 'Fill', stroke: 'Stroke', order: 'Draw order' };
+function shapeName(doc: ArtworkDocument | null, id: string, property: Property): string | null {
+  if (!isShapeProperty(property)) return null;
+  const node = doc?.nodes.get(id);
+  return (node?.kind === 'path' && node.shapes?.find(shape => property === `shape:${shape.id}`)?.name) || 'Shape key';
 }
 const matchesTrack = (track: Track, target: Target, property: Property): boolean =>
   track.target === target.target && track.id === target.id && track.property === property;
@@ -501,6 +507,23 @@ export class TimelineControls {
   /** True while a draft or typed value would be lost by leaving the clip. */
   get hasPreview(): boolean { return this.staged !== null || !!this.pending?.clip; }
 
+  /** What a layer's channel shows at the playhead, including a value that is not keyed yet. */
+  channelValue(id: string, property: Property): number {
+    const track = (this.previewClip ?? this.clip())?.tracks.find(candidate => matchesTrack(candidate, { target: 'artwork', id }, property));
+    return track ? sampleTrack(track.keys, this.playhead, false, property) : this.restValue({ target: 'artwork', id }, property);
+  }
+  /** Same as typing into the channel field for the selected layer; `finish` keys it, or keeps a draft without auto-key. */
+  editChannel(property: Property, value: number, finish: boolean): void {
+    if (!this.clip()) this.guard(() => this.createClip(''));
+    if (this.property.value !== property || this.selected.size) {
+      this.property.value = property;
+      this.property.dispatchEvent(new Event('change'));
+    }
+    this.value.value = String(displayValue(property, value));
+    this.value.dispatchEvent(new Event('input'));
+    if (finish) this.value.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+  }
+
   /** Drop a typed value without touching drafts or history. False when nothing was typed. */
   revertValue(): boolean {
     if (!this.pending) return false;
@@ -855,6 +878,13 @@ export class TimelineControls {
     for (const paint of ['fill', 'stroke'] as const) {
       this.property.querySelector<HTMLOptionElement>(`option[value="${paint}"]`)!.disabled = shape?.kind !== 'path' || !solidColor(shape.paint[paint]);
     }
+    const shapes = shape?.kind === 'path' ? shape.shapes ?? [] : [], channel = this.property.value;
+    for (const option of this.property.querySelectorAll('[data-shape]')) option.remove();
+    this.property.append(...shapes.map(item => {
+      const option = new Option(`Shape: ${item.name} (0–1)`, `shape:${item.id}`);
+      option.dataset.shape = item.id; return option;
+    }));
+    this.property.value = [...this.property.options].some(option => option.value === channel) ? channel : 'x';
     this.property.querySelector<HTMLOptionElement>('option[value="order"]')!.disabled = !shape || shape.id === doc.scene.root.id;
     if (this.property.selectedOptions[0]?.disabled) this.property.value = 'x';
     this.property.disabled = !target;
@@ -878,7 +908,7 @@ export class TimelineControls {
     const owners = new Set(keys.map(({track}) => `${track.target}|${track.id}`));
     const first = keys[0];
     element('timeline-selected-count').textContent = !first ? 'No keys selected' : keys.length === 1
-      ? `1 key selected · ${CHANNEL_NAMES[first.track.property] ?? first.track.property} at ${number(first.key.time)} s`
+      ? `1 key selected · ${CHANNEL_NAMES[first.track.property] ?? shapeName(doc, first.track.id, first.track.property) ?? first.track.property} at ${number(first.key.time)} s`
       : `${keys.length} keys selected${owners.size > 1 ? ` across ${owners.size} objects` : ''}`;
     for (const id of ['timeline-move-keys', 'timeline-duplicate-keys', 'timeline-delete-keys', 'timeline-apply-keys']) {
       element<HTMLButtonElement>(id).disabled = !keys.length;
@@ -1102,7 +1132,7 @@ export class TimelineControls {
   private renderTracks(clip: AnimationClip | null): void {
     const names = this.options.getDocument();
     const context = JSON.stringify([clip, !!this.staged, this.targetContext, this.fps, this.pixelsPerSecond, [...this.selected], [...this.collapsed], this.graphVisible, this.property.value,
-      names?.rig.bones.map(bone => bone.name), clip?.tracks.map(track => track.target === 'artwork' ? names?.nodes.get(track.id)?.name : '')]);
+      names?.rig.bones.map(bone => bone.name), clip?.tracks.map(track => track.target === 'artwork' ? [names?.nodes.get(track.id)?.name, shapeName(names, track.id, track.property)] : '')]);
     if (context === this.trackContext) return;
     this.trackContext = context;
     const token = (item: HTMLElement): string => item.dataset.key ?? JSON.stringify(item.dataset);
@@ -1124,7 +1154,6 @@ export class TimelineControls {
     const doc = this.options.getDocument();
     const label = (target: Track['target'], id: string): string => (target === 'bone'
       ? doc?.rig.bones.find(bone => bone.id === id)?.name : doc?.nodes.get(id)?.name) ?? id;
-    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rotation °', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend', fill: 'Fill', stroke: 'Stroke', order: 'Draw order' };
     const groups = new Map<string, { target: Track['target']; id: string; tracks: { track: Track; index: number }[] }>();
     clip?.tracks.forEach((track, index) => {
       const key = `${track.target}|${track.id}`;
@@ -1164,7 +1193,7 @@ export class TimelineControls {
       for (const { track, index: trackIndex } of group.tracks) {
         const row = document.createElement('div'); row.className = 'timeline-track timeline-channel';
         const labelElement = document.createElement('span'); labelElement.className = 'timeline-track-name timeline-channel-name';
-        labelElement.textContent = channel[track.property] ?? track.property;
+        labelElement.textContent = CHANNEL_LABELS[track.property] ?? shapeName(doc, track.id, track.property) ?? track.property;
         const full = `${name} · ${labelElement.textContent}`; labelElement.title = full;
         const keys = keyLane(); keys.setAttribute('role', 'group'); keys.setAttribute('aria-label', full);
         track.keys.forEach((key, keyIndex) => {

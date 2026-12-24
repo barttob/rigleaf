@@ -1,5 +1,5 @@
 import { drawOrder, type AnimationPreview, type PreviewArtwork } from '../animation/preview.ts';
-import { parsePath, pathData } from '../import/path.ts';
+import { parsePath, pathData, type PathCommand } from '../import/path.ts';
 import { isSmooth, nearestOnPaths, pathCommands, type EditablePath, type PathPosition, type PointRef } from '../geometry/path-edit.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-gradient.ts';
@@ -189,6 +189,9 @@ interface StageNode {
   /** Authored paint as rendered, restored when an animated color ends. */
   readonly fill: string;
   readonly stroke: string;
+  /** Authored outline, and the one currently in `d` while shape keys change it. */
+  readonly commands?: readonly PathCommand[];
+  drawn?: readonly PathCommand[];
   element: SVGGraphicsElement;
   readonly visible: boolean;
   readonly locked: boolean;
@@ -480,7 +483,8 @@ export class ArtworkStage {
         }
         transform(group, artwork.local(id), id);
         group.dataset.weighted = 'true';
-        this.renderWeightedParts(group, transformWeightedEvaluation(frame, toLocal), binding);
+        // Corners come from the bound outline here too, so a shape key looks the same as when it plays.
+        this.renderWeightedParts(group, transformWeightedEvaluation(frame, toLocal), binding.unshaped ?? binding);
         weightedFrames.set(id, frame);
         weightedElements.set(id, group);
       }
@@ -562,6 +566,7 @@ export class ArtworkStage {
           transform(node.element, artwork.local(id), id);
           node.element.setAttribute('opacity', String(node.opacity));
           this.tint(id, node, {});
+          this.reshape(node, node.commands);
         }
         this.restack(new Map());
       }
@@ -576,6 +581,7 @@ export class ArtworkStage {
         transform(node.element, value.transform, id);
         node.element.setAttribute('opacity', String(value.opacity));
         this.tint(id, node, value);
+        this.reshape(node, value.commands ?? node.commands);
       }
       this.restack(frame.artwork);
       for (const [id, evaluation] of frame.weightedLocal) {
@@ -598,6 +604,12 @@ export class ArtworkStage {
     node.element.setAttribute('fill', look.fill ?? node.fill);
     node.element.setAttribute('stroke', look.stroke ?? node.stroke);
     if (look.fill || look.stroke) this.tinted.add(id); else this.tinted.delete(id);
+  }
+
+  private reshape(node: StageNode, commands: readonly PathCommand[] | undefined): void {
+    if (!commands || commands === node.drawn || node.element.dataset.weighted === 'true') return;
+    node.element.setAttribute('d', pathData(commands));
+    node.drawn = commands;
   }
 
   private restack(artwork: AnimationPreview['artwork']): void {
@@ -1097,7 +1109,8 @@ export class ArtworkStage {
       const locked = parentLocked || node.locked;
       if (locked) element.setAttribute('pointer-events', 'none');
       const clipped = parentClipped || node.clipPath !== null;
-      nodes.set(node.id, { element, visible, locked, parentId, transform: node.transform, opacity: node.opacity, path: node.kind === 'path', clipped,
+      const commands = node.kind === 'path' ? node.commands : undefined;
+      nodes.set(node.id, { element, visible, locked, parentId, transform: node.transform, opacity: node.opacity, path: node.kind === 'path', clipped, ...(commands ? { commands, drawn: commands } : {}),
         fill: element.getAttribute('fill')!, stroke: element.getAttribute('stroke')! });
       if (node.kind === 'group') {
         for (const child of node.children) element.append(build(child, visible, locked, node.id, clipped));

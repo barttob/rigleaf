@@ -45,6 +45,8 @@ export interface WeightedBinding {
   readonly automatic?: AutomaticWeightSettings;
   /** Sample keys `part:contour:vertex` corrected by hand; automatic reweighting keeps them. */
   readonly manual?: readonly string[];
+  /** Evaluation only, never stored: the binding whose samples shape keys moved to make this one. */
+  readonly unshaped?: WeightedBinding;
 }
 export interface WeightedPart {
   readonly layer?: 'fill' | 'stroke';
@@ -463,16 +465,18 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
     if (!world || !inverseBind) throw new Error(`Weighted binding references missing bone ${id}; rebind after rest edits`);
     return multiply(world, inverseBind);
   });
-  const used = followedBones(binding), last = mode === 'pose' ? lastPoses.get(binding) : undefined;
+  // Shape keys move the samples; weights, materials and triangles still belong to the outline that was bound.
+  const bound = binding.unshaped ?? binding;
+  const used = followedBones(bound), last = mode === 'pose' ? lastPoses.get(binding) : undefined;
   if (last && last.rest === rig.bones && used.every(bone => sameMatrix(last.palette[bone]!, palette[bone]!))) return last.result;
   const warnings = [...binding.warnings];
   const creases = mode === 'pose' ? bentJoints(binding, palette, bonesFor(rig, 'setup')) : [];
-  const unpainted = creases.length ? unpaintedInfluences(binding, rig) : null;
+  const unpainted = creases.length ? unpaintedInfluences(bound, rig) : null;
   // Fill and outline usually share a problem, which is worth saying once.
   const warn = (message: string) => { if (!warnings.includes(message)) warnings.push(message); };
   const parts = binding.parts.map((part, partIndex): EvaluatedWeightedPart => {
-    const rest = mesh(part);
-    if (mode === 'setup') return { fill: part.fill, opacity: part.opacity, ...(part.layer ? { layer: part.layer } : {}),
+    const rest = mesh(bound.parts[partIndex]!);
+    if (mode === 'setup' && bound === binding) return { fill: part.fill, opacity: part.opacity, ...(part.layer ? { layer: part.layer } : {}),
       contours: rest.contours, triangles: rest.triangles,
       ...(part.gradient ? { gradient: { ...part.gradient, patches: gradientPatches(part.gradient, rest.contours, rest.contours, rest.triangles) } } : {}) };
     let pinching = false, folding = false;
@@ -497,7 +501,7 @@ export function evaluateWeighted(binding: WeightedBinding, rig: RigState, mode: 
      return creases.length ? creaseRing(ring, palette, creases, blended, unpainted ? vertex => unpainted.get(`${partIndex}:${contourIndex}:${vertex}`) : undefined) : blended;
     });
     // Artwork on a single bone moves as one piece, so its rest triangles stay valid.
-    const posed = used.length === 1 && !folding && !pinching ? { triangles: rest.triangles, fault: null } : posedMesh(binding.nodeId, part.fill, rest, contours);
+    const posed = used.length === 1 && bound === binding && !folding && !pinching ? { triangles: rest.triangles, fault: null } : posedMesh(binding.nodeId, part.fill, rest, contours);
     let triangles = posed.triangles;
     if (folding) warn(FAULTS.reversed);
     else if (posed.fault) warn(posed.fault);

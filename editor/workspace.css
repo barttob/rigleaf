@@ -421,6 +421,12 @@ span.timeline-graph-key-0,span.timeline-graph-key-1,span.timeline-graph-key-2,sp
 [data-influence-handle] { cursor: ew-resize; }
 .ik-target, .ik-gap { fill: none; stroke: var(--color-bone-selected); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .ik-gap { stroke-dasharray: 3 3; }
+.shape-key-list:not(:empty) { display: flex; flex-wrap: wrap; gap: var(--space-px2); margin-block: var(--space-2); }
+.shape-key[aria-pressed="true"], .shape-key[aria-pressed="true"]:hover:not(:disabled) { background: var(--color-accent-bg); color: var(--color-accent); }
+.shape-weight input { width: 100%; min-width: 0; }
+.shape-weight { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 4ch; align-items: center; gap: var(--space-2); }
+.shape-weight span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shape-weight output { text-align: right; }
 .path-outline, .path-handle-line { fill: none; stroke: var(--color-selection); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .path-anchor, .path-handle { fill: var(--color-artboard); stroke: var(--color-selection); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .path-anchor[data-selected="true"] { fill: var(--color-selection); }

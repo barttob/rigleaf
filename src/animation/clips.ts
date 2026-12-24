@@ -17,7 +17,11 @@ export interface ArtworkValues extends TransformValues {
   readonly stroke?: number;
   /** Layers moved forward (positive) or back among siblings; absent means the authored order. */
   readonly order?: number;
+  /** 0–1 for every shape key of the path, by shape ID. */
+  readonly [shape: ShapeProperty]: number;
 }
+export type ShapeProperty = `shape:${string}`;
+export function isShapeProperty(property: string): property is ShapeProperty { return property.startsWith('shape:'); }
 export interface BoneValues extends TransformValues {
   /** Only on the lower bone of an IK limb: 0 shows the bones' rotations, 1 is fully IK. */
   readonly ikMix?: number;
@@ -30,17 +34,21 @@ export function isColorProperty(property: string): property is 'fill' | 'stroke'
   return property === 'fill' || property === 'stroke';
 }
 /** Channels confined to 0–1. */
-export function isUnitProperty(property: string): property is 'opacity' | 'ikMix' {
-  return property === 'opacity' || property === 'ikMix';
+export function isUnitProperty(property: string): property is 'opacity' | 'ikMix' | ShapeProperty {
+  return property === 'opacity' || property === 'ikMix' || isShapeProperty(property);
 }
-/** Opacity, IK blend and colors cannot leave their range, so their curves settle at the key instead of overshooting. */
-export function isSettledProperty(property: string): property is 'opacity' | 'ikMix' | 'fill' | 'stroke' {
+/** Channels with a limited range, as they start a sentence. */
+export function settledName(property: string): string {
+  return property === 'ikMix' ? 'IK blend' : property === 'opacity' ? 'Opacity' : isShapeProperty(property) ? 'Shape key' : 'Color';
+}
+/** Opacity, IK blend, shape keys and colors cannot leave their range, so their curves settle at the key instead of overshooting. */
+export function isSettledProperty(property: string): property is 'opacity' | 'ikMix' | 'fill' | 'stroke' | ShapeProperty {
   return isUnitProperty(property) || isColorProperty(property);
 }
 export const MAX_DRAW_ORDER = 10_000;
 /** Why a finite value cannot be keyed on this channel, or null. */
 export function valueProblem(property: string, value: number): string | null {
-  if (isUnitProperty(property)) return value < 0 || value > 1 ? `${property === 'ikMix' ? 'IK blend' : 'Animation opacity'} must be within 0–1` : null;
+  if (isUnitProperty(property)) return value < 0 || value > 1 ? `${property === 'opacity' ? 'Animation opacity' : settledName(property)} must be within 0–1` : null;
   if (isColorProperty(property)) return Number.isInteger(value) && value >= 0 && value <= 0xffffff ? null : 'Colors must be whole numbers from 0 to 16777215 (0xRRGGBB)';
   if (property === 'order') return Number.isInteger(value) && Math.abs(value) <= MAX_DRAW_ORDER ? null : `Draw order must be a whole number of layers within ±${MAX_DRAW_ORDER}`;
   return null;
@@ -168,7 +176,7 @@ function copyEasing(easing: Easing | undefined, property: string): Easing {
   }
   // Unit ordinates keep interpolation within the key range.
   if (isSettledProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) {
-    throw new Error(`${property === 'ikMix' ? 'IK blend' : property === 'opacity' ? 'Opacity' : 'Color'} easing cannot overshoot; control Y must be within 0–1`);
+    throw new Error(`${settledName(property)} easing cannot overshoot; control Y must be within 0–1`);
   }
   return Object.freeze({ ...easing });
 }
@@ -355,6 +363,8 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
         if (bones.get(track.id)!.ikMix === undefined) throw new Error(`Bone ${track.id} has no IK to blend`);
       } else if (track.target === 'artwork' && isColorProperty(track.property)) {
         if (artwork.get(track.id)![track.property] === undefined) throw new Error(`Artwork ${track.id} has no solid ${track.property} color to animate`);
+      } else if (track.target === 'artwork' && isShapeProperty(track.property)) {
+        if (artwork.get(track.id)![track.property] === undefined) throw new Error(`Artwork ${track.id} has no shape key ${track.property.slice(6)}`);
       } else if (!isTransformProperty(track.property) && !(track.target === 'artwork' && (track.property === 'opacity' || track.property === 'order'))) {
         throw new Error('Unsupported animation property');
       }
@@ -454,7 +464,8 @@ export function blendClipValues(from: ClipValues, to: ClipValues, weight: number
     artwork[id] = { ...trs(a, b), opacity: lerp(a.opacity, b.opacity),
       ...(b.fill === undefined ? {} : { fill: mixColor(a.fill ?? b.fill, b.fill, w) }),
       ...(b.stroke === undefined ? {} : { stroke: mixColor(a.stroke ?? b.stroke, b.stroke, w) }),
-      ...(order === undefined ? {} : { order }) };
+      ...(order === undefined ? {} : { order }),
+      ...Object.fromEntries(Object.keys(b).filter(isShapeProperty).map(property => [property, lerp(a[property] ?? 0, b[property]!)])) };
   }
   return Object.freeze({ time: to.time, bones, artwork });
 }

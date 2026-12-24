@@ -1,8 +1,9 @@
 import { animationDefaults } from '../animation/authoring.ts';
-import { compileAnimation, isPivotProperty, isSettledProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y, valueProblem } from '../animation/clips.ts';
+import { compileAnimation, isPivotProperty, isSettledProperty, isShapeProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y, settledName, valueProblem } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
+import { MAX_SHAPE_KEYS, shapesMatch } from '../geometry/shape-keys.ts';
 import type { PathCommand } from '../import/path.ts';
 import { inverse } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
@@ -13,7 +14,7 @@ import type { RigidBinding } from '../rig/binding.ts';
 import { evaluateWeighted } from '../rig/weighted.ts';
 import type { WeightedBinding, WeightedPart } from '../rig/weighted.ts';
 import { COLOR_NAMES } from '../scene/color.ts';
-import type { GradientCoordinate, GroupNode, PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
+import type { GradientCoordinate, GroupNode, PaintStyle, SceneLinearGradient, SceneNode, ShapeKey, SvgScene } from '../scene/types.ts';
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, PROJECT_FORMAT, PROJECT_VERSION } from './types.ts';
 import type { ProjectArtboard, ProjectEditor, ProjectFile } from './types.ts';
 
@@ -270,11 +271,23 @@ class Reader {
       return { type, x, y, x1, y1, x2: coordinate(obj.x2, `${at}.x2`), y2: coordinate(obj.y2, `${at}.y2`) };
     });
   }
+  outlinesAt(obj: Record<string, unknown>, path: string): { commands: PathCommand[]; shapes?: ShapeKey[] } {
+    const commands = this.commandsAt(obj.commands, `${path}.commands`);
+    if (!Object.hasOwn(obj, 'shapes')) return { commands };
+    const at = `${path}.shapes`, used = new Set<string>();
+    const shapes = array(obj.shapes, at, MAX_SHAPE_KEYS).map((value, i): ShapeKey => {
+      const loc = `${at}[${i}]`, s = fields(value, loc, ['id','name','commands']);
+      return { id: unique(id(s.id, `${loc}.id`), used, `${loc}.id`), name: nonempty(s.name, `${loc}.name`), commands: this.commandsAt(s.commands, `${loc}.commands`) };
+    });
+    if (!shapes.length) fail(at, 'Omit shapes instead of storing an empty list');
+    if (!shapesMatch(commands, shapes)) fail(at, 'Every shape key needs the same M, L, C and Z commands as its path, in the same order');
+    return { commands, shapes };
+  }
   node(value: unknown, path: string, inheritedClip = false): SceneNode {
     this.budget.add('nodes', 1, path, 'scene node');
     const obj = record(value, path), kind = choice(obj.kind, `${path}.kind`, ['group','path']);
     fields(obj, path, ['id','sourceId','name','transform','opacity','visible','locked','paint','clipPath','kind', ...(kind === 'group' ? ['children'] : ['sourceKind','commands'])],
-      kind === 'path' ? ['keepBoundsWhenHidden'] : []);
+      kind === 'path' ? this.legacy ? ['keepBoundsWhenHidden'] : ['keepBoundsWhenHidden', 'shapes'] : []);
     const nodeId = unique(id(obj.id, `${path}.id`), this.allNodeIds, `${path}.id`);
     const base = { id: nodeId, sourceId: obj.sourceId === null ? null : text(obj.sourceId, `${path}.sourceId`), name: text(obj.name, `${path}.name`), transform: matrix(obj.transform, `${path}.transform`), opacity: num(obj.opacity, `${path}.opacity`, 0, 1), visible: bool(obj.visible, `${path}.visible`), locked: bool(obj.locked, `${path}.locked`), paint: paint(obj.paint, `${path}.paint`, this.legacy ? undefined : this.gradients), clipPath: nullableId(obj.clipPath, `${path}.clipPath`) };
     if (base.clipPath !== null) reference(base.clipPath, this.clipPaths, `${path}.clipPath`);
@@ -284,7 +297,7 @@ class Reader {
     const placeholder: GroupNode = { ...base, kind: 'group', children: [] };
     this.nodes.set(nodeId, placeholder);
     const result: SceneNode = kind === 'group' ? { ...base, kind, children: array(obj.children, `${path}.children`, PROJECT_LIMITS.nodes).map((v, i) => this.node(v, `${path}.children[${i}]`, clipped)) }
-      : { ...base, kind, sourceKind: choice(obj.sourceKind, `${path}.sourceKind`, ['path','rect','circle','ellipse','line','polyline','polygon']), commands: this.commandsAt(obj.commands, `${path}.commands`),
+      : { ...base, kind, sourceKind: choice(obj.sourceKind, `${path}.sourceKind`, ['path','rect','circle','ellipse','line','polyline','polygon']), ...this.outlinesAt(obj, path),
         ...(Object.hasOwn(obj, 'keepBoundsWhenHidden') ? { keepBoundsWhenHidden: bool(obj.keepBoundsWhenHidden, `${path}.keepBoundsWhenHidden`) } : {}) };
     this.nodes.set(nodeId, result); return result;
   }
@@ -510,7 +523,9 @@ class Reader {
         const target = choice(t.target, `${loc}.target`, ['bone','artwork']), targetId = id(t.id, `${loc}.id`);
         if (target === 'bone') reference(targetId, this.bones, `${loc}.id`);
         else if (!this.nodes.has(targetId)) fail(`${loc}.id`, `Unknown artwork target ${targetId}`);
-        const property = choice(t.property, `${loc}.property`, target === 'bone' ? ['x','y','rotation','scaleX','scaleY','ikMix'] as const : ['x','y','rotation','scaleX','scaleY','opacity','fill','stroke','order'] as const);
+        const node = target === 'artwork' ? this.nodes.get(targetId) : undefined, shape = typeof t.property === 'string' && isShapeProperty(t.property) ? t.property : null;
+        if (shape && !(node?.kind === 'path' && node.shapes?.some(({ id }) => shape === `shape:${id}`))) fail(`${loc}.property`, 'Unknown shape key');
+        const property = shape ?? choice(t.property, `${loc}.property`, target === 'bone' ? ['x','y','rotation','scaleX','scaleY','ikMix'] as const : ['x','y','rotation','scaleX','scaleY','opacity','fill','stroke','order'] as const);
         unique(`${target}:${targetId}:${property}`, used, loc);
         let previous = -1;
         const keys = array(t.keys, `${loc}.keys`, PROJECT_LIMITS.keys).map((value, k): Keyframe => {
@@ -526,7 +541,7 @@ class Reader {
           else {
             const e = fields(key.easing, `${keyAt}.easing`, ['kind','x1','y1','x2','y2']);
             easing = { kind: choice(e.kind, `${keyAt}.easing.kind`, ['cubic']), x1: num(e.x1, `${keyAt}.easing.x1`, 0, 1), y1: num(e.y1, `${keyAt}.easing.y1`, MIN_EASING_Y, MAX_EASING_Y), x2: num(e.x2, `${keyAt}.easing.x2`, 0, 1), y2: num(e.y2, `${keyAt}.easing.y2`, MIN_EASING_Y, MAX_EASING_Y) };
-            if (isSettledProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, `${property === 'ikMix' ? 'IK blend' : property === 'opacity' ? 'Opacity' : 'Color'} easing cannot overshoot`);
+            if (isSettledProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, `${settledName(property)} easing cannot overshoot`);
           }
           return { time, value: v, easing };
         });
@@ -538,7 +553,7 @@ class Reader {
           return { target, id: targetId, property, keys, pivot: { x: coordinate(point.x, `${at}.x`), y: coordinate(point.y, `${at}.y`) } };
         }
         if (target === 'bone') {
-          if (property === 'opacity' || property === 'fill' || property === 'stroke' || property === 'order') fail(`${loc}.property`, 'Bones have no opacity, color or draw order');
+          if (property === 'opacity' || property === 'fill' || property === 'stroke' || property === 'order' || isShapeProperty(property)) fail(`${loc}.property`, 'Bones have no opacity, color, shape keys or draw order');
           return { target, id: targetId, property, keys };
         }
         if (property === 'ikMix') fail(`${loc}.property`, 'Only bones have an IK blend');

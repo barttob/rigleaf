@@ -130,6 +130,38 @@ test('color and draw-order tracks validate alike in schemas and codecs, and need
   assert.throws(() => decodeRuntimeAsset(JSON.stringify(asset)), /tracks\[0\]\.property: This channel requires runtime version 3/);
 });
 
+test('shape keys validate alike in schemas and codecs', () => {
+  const project = armProject(), board = project.artboards[0]!, { scene } = board.document;
+  const commands = [{ type: 'M' as const, x: 0, y: 0 }, { type: 'L' as const, x: 9, y: 0 }, { type: 'L' as const, x: 9, y: 9 }];
+  const children = scene.root.children.map(node => node.id === 'node-3' && node.kind === 'path' ? { ...node, commands, shapes: [{ id: 's1', name: 'Wide', commands }] } : node);
+  const track = { target: 'artwork' as const, id: 'node-3', property: 'shape:s1' as const, keys: [{ time: 0, value: 0 }, { time: 1, value: 1 }] };
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, scene: { ...scene, root: { ...scene.root, children } },
+    clips: [{ id: 'clip-1', name: 'Look', duration: 2, tracks: [track] }] } }] };
+  const file = JSON.parse(encodeProject(authored)), asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(authored)));
+  for (const [doc, content, validate, decode] of [
+    [file, file.artboards[0].document, validateProject, decodeProject], [asset, asset.artboards[0], validateRuntime, decodeRuntimeAsset],
+  ] as const) {
+    assert.deepEqual(validate(doc), []);
+    decode(JSON.stringify(doc));
+    const node = content.scene.root.children.find((child: Json) => child.id === 'node-3'), valid = node.shapes;
+    for (const shapes of [[], [{ id: 's1', commands }], [{ ...valid[0], name: ' ' }], [{ ...valid[0], extra: 1 }], Array.from({ length: 33 }, (_, i) => ({ ...valid[0], id: `s${i}` }))]) {
+      node.shapes = shapes;
+      assert.ok(validate(doc).length, JSON.stringify(shapes).slice(0, 80));
+      assert.throws(() => decode(JSON.stringify(doc)), /shapes/);
+    }
+    // Only the codecs can compare outlines and IDs.
+    for (const shapes of [[valid[0], valid[0]], [{ ...valid[0], commands: commands.slice(0, 2) }]]) {
+      node.shapes = shapes;
+      assert.throws(() => decode(JSON.stringify(doc)), /shapes/);
+    }
+    node.shapes = valid;
+    content.clips[0].tracks = [{ ...track, keys: [{ time: 0, value: 1.5 }] }];
+    assert.ok(validate(doc).length);
+    assert.throws(() => decode(JSON.stringify(doc)), /Shape key must be within/);
+    content.clips[0].tracks = [track];
+  }
+});
+
 test('both schemas and codecs restrict pivots to bounded artwork rotation and scale centers', () => {
   const project = JSON.parse(encodeProject(armProject())), runtime = JSON.parse(armAssetJson());
   for (const [file, doc, validate, decode] of [

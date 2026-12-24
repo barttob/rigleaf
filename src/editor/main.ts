@@ -4,6 +4,7 @@ import type { SvgScene } from '../scene/types.ts';
 import { ikLimbOf, similarityScale } from '../rig/authoring.ts';
 import type { RigMode, RigSelection } from '../rig/authoring.ts';
 import { PathControls } from './path-controls.ts';
+import { ShapeControls } from './shape-controls.ts';
 import { boneDeletionNote, RigControls } from './rig-controls.ts';
 import { BindingControls } from './binding-controls.ts';
 import { WeightControls } from './weight-controls.ts';
@@ -281,6 +282,7 @@ const timeline = new TimelineControls({
   prepare:() => prepareTimeline(),
   onSelectTarget:target => { if (target.target === 'bone') selectBone({id:target.id,part:'bone'}); else selectNode(target.id); },
 });
+const shapeControls = new ShapeControls(() => model,timeline);
 function enterAnimate(doc: ArtworkDocument): void {
   doc.setAnimating(true);
   setTool('select');
@@ -396,7 +398,9 @@ function topSelection(): readonly SceneNode[] {
 }
 function refreshScene(): void {
   if (!model) return;
-  if (model.scene !== renderedScene) { stage.updateScene(model.scene); renderedScene = model.scene; }
+  // Editing a shape key shows that outline in place of the base.
+  const shaped = pathControls.display(), scene = shaped?.scene ?? model.scene;
+  if (scene !== renderedScene) { stage.updateScene(scene); renderedScene = scene; }
   stage.select(model.selection);
   // Animate always evaluates a clip; without one, a frozen empty clip shows the rest-based defaults
   // rather than the retained manual Pose, so creating the first clip causes no jump.
@@ -410,11 +414,12 @@ function refreshScene(): void {
     stage.setAnimationPreview(frame);
   } else {
     stage.setAnimationPreview(null);
-    stage.setRig(model.rig,model.rigSelection,weightControls.posedPreview ? 'pose' : model.mode,rigVisible,model.bindings,weightControls.candidateBindings() ?? model.weightedBindings);
+    stage.setRig(model.rig,model.rigSelection,weightControls.posedPreview ? 'pose' : model.mode,rigVisible,model.bindings,weightControls.candidateBindings() ?? shaped?.weightedBindings ?? model.weightedBindings);
     stage.setWeightEditing(activeTool === 'weights' || weightControls.candidateBindings() !== null ? weightControls.context() : null);
   }
   stage.setPathEditing(activeTool === 'points' ? pathControls.context() : null);
   stage.setWeightEnvelopes(model.animating ? [] : weightControls.envelopes());
+  shapeControls.sync();
   renderDeformationWarnings();
   element<HTMLButtonElement>('toggle-mesh').disabled = model.weightedBindings.size === 0;
 }
@@ -803,7 +808,7 @@ function renderInspector(): void {
           : ' To switch to rotation keys, key IK blend on “'+limb.name+'”.')));
     }
     if (node || bone) panel.append(make('p','selection-note','Local X and Y are translations relative to the parent, not artboard positions. Moving this in Setup moves its keys along.'));
-    inspector.replaceChildren(panel);
+    inspector.replaceChildren(panel,...shapeControls.inspector());
     return;
   }
   const correction = weightControls.inspector();
@@ -897,7 +902,7 @@ function renderInspector(): void {
   const advanced = make('details');
   advanced.append(make('summary','','Advanced transform and source'),matrix,source);
   const points = pathControls.inspector();
-  inspector.replaceChildren(identity,...(points && activeTool === 'points' ? [points] : []),placement,...(points && activeTool !== 'points' ? [points] : []),...controls,appearance,advanced);
+  inspector.replaceChildren(identity,...(activeTool === 'points' ? [...points,placement] : [placement,...points]),...controls,appearance,advanced);
 }
 function nudgeTimeline(phase: 'start'|'preview'|'commit'|'cancel',bone: RigSelection|null,delta: Affine): boolean {
   return bone ? timeline.boneGesture(phase,bone,{kind:'delta',delta}) : timeline.artworkGesture(phase,delta);

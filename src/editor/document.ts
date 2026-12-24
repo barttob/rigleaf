@@ -5,7 +5,7 @@ import { animationDefaults, keyChannel, movedTime, sortMovedKeys } from '../anim
 import type { KeyReference } from '../animation/authoring.ts';
 import { boneRestChanges, shiftWithRest } from '../animation/rest-shift.ts';
 import type { RestChange } from '../animation/rest-shift.ts';
-import { compileAnimation, easingFor, isColorProperty, isTransformProperty, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
+import { compileAnimation, easingFor, isColorProperty, isShapeProperty, isTransformProperty, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ChannelProperty, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { IDENTITY, inverse, multiply } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
@@ -25,9 +25,12 @@ import { automaticWeightSettings, automaticWeightedBinding, createFittedWeighted
 import type { AutomaticWeightSettings, WeightedBinding, WeightedBindings, WeightedEvaluation } from '../rig/weighted.ts';
 import { applyWeightStroke, setWeightedVertexWeight } from '../rig/weight-edit.ts';
 import type { WeightBrush, WeightVertex } from '../rig/weight-edit.ts';
-import type { PathCommand } from '../import/path.ts';
+import { shapeWeighted } from '../rig/weighted-shapes.ts';
+import { editablePaths, pathCommands } from '../geometry/path-edit.ts';
+import { MAX_SHAPE_KEYS, shapesMatch } from '../geometry/shape-keys.ts';
+import { pathData, type PathCommand } from '../import/path.ts';
 import { solidColor } from '../scene/color.ts';
-import type { GroupNode, PathNode, SceneNode, SvgScene } from '../scene/types.ts';
+import type { GroupNode, PathNode, SceneNode, ShapeKey, SvgScene } from '../scene/types.ts';
 
 type Direction = 'forward' | 'backward' | 'front' | 'back';
 interface Snapshot {
@@ -122,6 +125,11 @@ interface WeightGesture {
   readonly before: Snapshot;
   readonly nodeId: string;
   readonly boneId: string;
+}
+/** Artwork as it looks with one shape key at full strength. */
+export interface ShapeView {
+  readonly scene: SvgScene;
+  readonly weightedBindings: WeightedBindings;
 }
 interface PathGesture {
   readonly kind: 'path';
@@ -1424,25 +1432,44 @@ export class ArtworkDocument {
     this.gesture = { kind: 'path', label, before: this.snapshot(), node, world: evaluateRigid(this.scene, this.rig, this.bindings, 'setup').world(id) };
   }
 
-  /** Throws without changing the current preview when the outline cannot carry the shape's weights. */
-  previewPath(commands: readonly PathCommand[]): void {
+  /** Throws without changing the current preview when the outline cannot carry the shape's weights. Shape keys left out
+   * of `shapes` are deleted together with their animation keys. */
+  previewPath(commands: readonly PathCommand[], shapes?: readonly ShapeKey[]): void {
     const gesture = this.gesture;
     if (!gesture || gesture.kind !== 'path') throw new Error('No path gesture is active');
     const { before, node, world } = gesture;
-    if (commands === node.commands) { this.restore(before); return; }
+    if (commands === node.commands && shapes === node.shapes) { this.restore(before); return; }
+    if (shapes && (shapes.length > MAX_SHAPE_KEYS || !shapesMatch(commands, shapes))) {
+      throw new Error(shapes.length > MAX_SHAPE_KEYS ? `A shape can have up to ${MAX_SHAPE_KEYS} shape keys` : 'Shape keys must have the same points as their base shape');
+    }
+    const copy = (source: readonly PathCommand[]): readonly PathCommand[] => Object.isFrozen(source) ? source : Object.freeze(source.map(command => Object.freeze({ ...command })));
+    const { shapes: _, ...rest } = node;
     // An edited rectangle or circle is just a path from here on.
-    const next: PathNode = { ...node, sourceKind: 'path', commands: Object.freeze(commands.map(command => Object.freeze({ ...command }))) };
+    const next: PathNode = { ...rest, sourceKind: 'path', commands: copy(commands),
+      ...(shapes?.length ? { shapes: Object.freeze(shapes.map(shape => Object.freeze({ ...shape, commands: copy(shape.commands) }))) } : {}) };
     const scene = this.rewrite(before.scene, new Map([[node.id, [next]]]), this.ancestorsOf([node.id]));
     const binding = before.weightedBindings.get(node.id);
-    const weighted = binding ? new Map(before.weightedBindings).set(node.id, resampleWeightedBinding(binding, next, world, before.rig, scene)) : before.weightedBindings;
+    // Adding a shape key can store the same outline with other command types, which needs no new samples.
+    const moved = (): boolean => pathData(pathCommands(editablePaths(node.commands))) !== pathData(pathCommands(editablePaths(next.commands)));
+    const weighted = binding && moved() ? new Map(before.weightedBindings).set(node.id, resampleWeightedBinding(binding, next, world, before.rig, scene)) : before.weightedBindings;
     this.install(scene);
     this.currentWeightedBindings = weighted;
+    this.currentClips = before.clips;
+    this.pruneClips();
   }
 
-  setPath(id: string, commands: readonly PathCommand[], label = 'Edit path'): boolean {
+  setPath(id: string, commands: readonly PathCommand[], label = 'Edit path', shapes?: readonly ShapeKey[]): boolean {
     this.beginPathGesture(id, label);
-    try { this.previewPath(commands); return this.commitGesture(); }
+    try { this.previewPath(commands, shapes); return this.commitGesture(); }
     catch (error) { this.cancelGesture(); throw error; }
+  }
+
+  /** The Setup view while one shape key is being edited: the path shows that shape at full strength. */
+  showingShape(id: string, shapeId: string): ShapeView {
+    const node = this.node(id) as PathNode, shape = node.shapes!.find(candidate => candidate.id === shapeId)!, binding = this.weightedBindings.get(id);
+    return { scene: this.rewrite(this.scene, new Map([[id, [{ ...node, commands: shape.commands }]]]), this.ancestorsOf([id])),
+      weightedBindings: binding ? new Map(this.weightedBindings).set(id, shapeWeighted(binding, node,
+        () => evaluateRigid(this.scene, this.rig, this.bindings, 'setup').world(id), node.shapes!.map(candidate => Number(candidate === shape)))) : this.weightedBindings };
   }
 
   /** Whether deleting the selected artwork also deletes animation keys. */
@@ -1672,7 +1699,7 @@ export class ArtworkDocument {
     if (target === 'bone') {
       rigLocal(this.rig, id, 'setup');
       if (property === 'opacity') throw new Error('Bones do not have animation opacity');
-      if (isColorProperty(property) || property === 'order') throw new Error('Only artwork has colors and draw order');
+      if (isColorProperty(property) || isShapeProperty(property) || property === 'order') throw new Error('Only artwork has colors, shape keys and draw order');
       if (property === 'ikMix') this.boneIk(id);
       return;
     }
@@ -1688,6 +1715,9 @@ export class ArtworkDocument {
     if (isColorProperty(property) && (node.kind !== 'path' || !solidColor(node.paint[property]))) {
       throw new Error(node.kind === 'group' ? `“${node.name}” is a group. Select the shapes inside it to animate color.`
         : `“${node.name}” has no solid ${property} color to animate.`);
+    }
+    if (isShapeProperty(property) && !(node.kind === 'path' && node.shapes?.some(shape => property === `shape:${shape.id}`))) {
+      throw new Error(`“${node.name}” does not have this shape key.`);
     }
     if (isTransformProperty(property) && node.kind === 'group') checkDescendants(node);
   }
@@ -1717,12 +1747,17 @@ export class ArtworkDocument {
     return true;
   }
 
+  private hasChannel(id: string, property: ChannelProperty): boolean {
+    const node = this.nodeIndex.get(id);
+    return !!node && (!isShapeProperty(property) || (node.kind === 'path' && !!node.shapes?.some(shape => property === `shape:${shape.id}`)));
+  }
+
   private pruneClips(): void {
     if (!this.clips.length) return;
     const bones = new Set(this.rig.bones.map(bone => bone.id)), limbs = new Set(this.rig.bones.flatMap(bone => bone.ik ? [bone.id] : []));
     let changed = false;
     const clips = this.clips.map(clip => {
-      const tracks = clip.tracks.filter(track => track.target === 'bone' ? (track.property === 'ikMix' ? limbs : bones).has(track.id) : this.nodeIndex.has(track.id));
+      const tracks = clip.tracks.filter(track => track.target === 'bone' ? (track.property === 'ikMix' ? limbs : bones).has(track.id) : this.hasChannel(track.id, track.property));
       if (tracks.length === clip.tracks.length) return clip;
       changed = true;
       return Object.freeze({ ...clip, tracks: Object.freeze(tracks) });

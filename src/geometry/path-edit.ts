@@ -100,6 +100,72 @@ export function pathCommands(paths: readonly EditablePath[]): PathCommand[] {
   });
 }
 
+/** Which segments bend in any of several outlines with the same points. Those are cubic curves in all of them. */
+export function curvedSegments(outlines: readonly (readonly EditablePath[])[]): readonly (readonly boolean[])[] {
+  return outlines[0]!.map((path, p) => Array.from({ length: segments(path) }, (_, index) => outlines.some(outline => {
+    const [from, to] = segment(outline[p]!, index);
+    return !!from.out || !!to.in;
+  })));
+}
+
+/** Commands of the same types for every outline, so they can be blended number by number. */
+export function outlineCommands(outlines: readonly (readonly EditablePath[])[]): PathCommand[][] {
+  const base = outlines[0]!, curved = curvedSegments(outlines);
+  if (outlines.some(outline => outline.length !== base.length || outline.some((path, p) => path.closed !== base[p]!.closed || path.anchors.length !== base[p]!.anchors.length))) {
+    throw new Error('Shape keys must have the same points as their base shape');
+  }
+  return outlines.map(outline => outline.flatMap((path, p) => {
+    const first = path.anchors[0]!, commands: PathCommand[] = [{ type: 'M', x: first.x, y: first.y }];
+    // The closing segment is always written out: whether it bends or has length may differ between the outlines.
+    curved[p]!.forEach((bends, index) => {
+      const [from, to] = segment(path, index), a = from.out ?? from, b = to.in ?? to;
+      commands.push(bends ? { type: 'C', x1: a.x, y1: a.y, x2: b.x, y2: b.y, x: to.x, y: to.y } : { type: 'L', x: to.x, y: to.y });
+    });
+    if (path.closed) commands.push({ type: 'Z' });
+    return commands;
+  }));
+}
+
+/** Move a shape key's points as far as its base's points moved, keeping what sets the shape apart. */
+export function followBase(before: readonly EditablePath[], after: readonly EditablePath[], shape: readonly EditablePath[]): readonly EditablePath[] {
+  return shape.map((path, p) => before[p] === after[p] ? path : { ...path, anchors: path.anchors.map((item, index) => {
+    const from = before[p]!.anchors[index]!, to = after[p]!.anchors[index]!;
+    if (from === to) return item;
+    const shifted = (point: Point, a: Point, b: Point): Point => ({ x: point.x + b.x - a.x, y: point.y + b.y - a.y });
+    return anchor(shifted(item, from, to), shifted(item.in ?? item, from.in ?? from, to.in ?? to), shifted(item.out ?? item, from.out ?? from, to.out ?? to));
+  }) });
+}
+
+/** The same place as `position` for outlines whose segment bends in another one. A straight line written as a cubic
+ * curve with both handles at its ends does not advance evenly. */
+export function matchingPosition(shown: readonly EditablePath[], curved: readonly (readonly boolean[])[], position: PathPosition): PathPosition {
+  const [from, to] = segment(shown[position.path]!, position.segment);
+  if (from.out || to.in || !curved[position.path]![position.segment]) return position;
+  return { ...position, t: 0.5 - Math.sin(Math.asin(1 - 2 * position.t) / 3) };
+}
+/** A place found with `matchingPosition`; `curved` tells how the segment is stored. */
+export function outlinePoint(paths: readonly EditablePath[], { path, segment: index, t }: PathPosition, curved: boolean): Point {
+  const [from, to] = segment(paths[path]!, index);
+  return curved ? cubicPoint(from, to, t) : pointOn(from, to, t);
+}
+/** Unit direction of the outline there, halfway between both sides at a corner. Null where it has none. */
+export function outlineDirection(paths: readonly EditablePath[], { path: p, segment: index, t }: PathPosition): Point | null {
+  const path = paths[p]!, count = segments(path);
+  const direction = (at: number, place: number): Point => {
+    const [from, to] = segment(path, at), a = cubicPoint(from, to, Math.max(0, place - 1e-3)), b = cubicPoint(from, to, Math.min(1, place + 1e-3));
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    return length ? { x: (b.x - a.x) / length, y: (b.y - a.y) / length } : { x: 0, y: 0 };
+  };
+  let result = direction(index, t);
+  const neighbor = t < 1e-3 ? index - 1 : t > 1 - 1e-3 ? index + 1 : null;
+  if (neighbor !== null && (path.closed || (neighbor >= 0 && neighbor < count))) {
+    const other = direction((neighbor + count) % count, neighbor < index ? 1 : 0);
+    result = { x: result.x + other.x, y: result.y + other.y };
+  }
+  const length = Math.hypot(result.x, result.y);
+  return length > 1e-6 ? { x: result.x / length, y: result.y / length } : null;
+}
+
 export function transformPaths(paths: readonly EditablePath[], matrix: Affine): readonly EditablePath[] {
   return paths.map(path => ({ closed: path.closed, anchors: path.anchors.map(item => ({ ...transformPoint(matrix, item),
     ...(item.in ? { in: transformPoint(matrix, item.in) } : {}), ...(item.out ? { out: transformPoint(matrix, item.out) } : {}) })) }));
@@ -176,12 +242,12 @@ function segment(path: EditablePath, index: number): readonly [PathAnchor, PathA
   return [path.anchors[index]!, path.anchors[(index + 1) % path.anchors.length]!];
 }
 
-/** Add an anchor without changing the outline. */
-export function insertAnchor(paths: readonly EditablePath[], { path: p, segment: index, t }: PathPosition): readonly EditablePath[] {
+/** Add an anchor without changing the outline. `curved` splits a straight segment as the cubic curve it is stored as. */
+export function insertAnchor(paths: readonly EditablePath[], { path: p, segment: index, t }: PathPosition, curved = false): readonly EditablePath[] {
   return paths.map((path, i) => {
     if (i !== p) return path;
     const [from, to] = segment(path, index), anchors = [...path.anchors], next = (index + 1) % anchors.length;
-    if (!from.out && !to.in) anchors.splice(index + 1, 0, mix(from, to, t));
+    if (!curved && !from.out && !to.in) anchors.splice(index + 1, 0, mix(from, to, t));
     else {
       const a = from.out ?? from, b = to.in ?? to;
       const first = mix(from, a, t), middle = mix(a, b, t), last = mix(b, to, t);
@@ -196,7 +262,9 @@ export function insertAnchor(paths: readonly EditablePath[], { path: p, segment:
 }
 
 function pointOn(from: PathAnchor, to: PathAnchor, t: number): Point {
-  if (!from.out && !to.in) return mix(from, to, t);
+  return from.out || to.in ? cubicPoint(from, to, t) : mix(from, to, t);
+}
+function cubicPoint(from: PathAnchor, to: PathAnchor, t: number): Point {
   const a = from.out ?? from, b = to.in ?? to, u = 1 - t;
   return { x: u * u * u * from.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * to.x,
     y: u * u * u * from.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * to.y };
@@ -208,6 +276,10 @@ export function nearestOnPaths(paths: readonly EditablePath[], point: Point): Pa
   const STEPS = 24;
   for (const [p, path] of paths.entries()) for (let index = 0; index < segments(path); index++) {
     const [from, to] = segment(path, index);
+    // A segment stays within the box around its ends and handles.
+    const box = [from, to, from.out ?? from, to.in ?? to], xs = box.map(item => item.x), ys = box.map(item => item.y);
+    if (nearest && Math.hypot(Math.max(0, Math.min(...xs) - point.x, point.x - Math.max(...xs)),
+      Math.max(0, Math.min(...ys) - point.y, point.y - Math.max(...ys))) >= nearest.distance) continue;
     const distance = (t: number): number => { const { x, y } = pointOn(from, to, t); return Math.hypot(x - point.x, y - point.y); };
     let best = 0;
     for (let i = 1; i <= STEPS; i++) if (distance(i / STEPS) < distance(best)) best = i / STEPS;
@@ -216,7 +288,10 @@ export function nearestOnPaths(paths: readonly EditablePath[], point: Point): Pa
       const a = low + (high - low) / 3, b = high - (high - low) / 3;
       if (distance(a) <= distance(b)) high = b; else low = a;
     }
-    const t = (low + high) / 2, reach = distance(t);
+    // The search only closes in on an end; a point on an anchor belongs exactly there.
+    let t = (low + high) / 2;
+    for (const end of [0, 1]) if (distance(end) <= distance(t) + 1e-6) t = end;
+    const reach = distance(t);
     if (!nearest || reach < nearest.distance) nearest = { path: p, segment: index, t, distance: reach };
   }
   return nearest;

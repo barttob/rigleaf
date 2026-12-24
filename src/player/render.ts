@@ -17,7 +17,7 @@ interface Index {
   readonly rest: ReadonlyMap<string, readonly (readonly (readonly Point[])[])[]>;
 }
 const indexes = new WeakMap<RuntimeArtboard, Index>();
-const paths = new WeakMap<object, Path2D>();
+const paths = new WeakMap<RuntimePath['commands'], Path2D>();
 
 function index(board: RuntimeArtboard): Index {
   let cached = indexes.get(board);
@@ -32,9 +32,9 @@ function index(board: RuntimeArtboard): Index {
   }
   return cached;
 }
-function commandsPath(owner: { readonly commands: RuntimePath['commands'] }): Path2D {
-  let path = paths.get(owner);
-  if (!path) { path = new Path2D(pathData(owner.commands)); paths.set(owner, path); }
+function commandsPath(commands: RuntimePath['commands']): Path2D {
+  let path = paths.get(commands);
+  if (!path) { path = new Path2D(pathData(commands)); paths.set(commands, path); }
   return path;
 }
 /** Artwork that did not move keeps its evaluated parts, so its outline is built once. */
@@ -133,7 +133,7 @@ export class CanvasRenderer {
     if (clipFrame && shapes.length === 1) {
       const shape = shapes[0]!;
       setTransform(ctx, multiply(clipFrame, shape.transform));
-      ctx.clip(commandsPath(shape), shape.clipRule);
+      ctx.clip(commandsPath(shape.commands), shape.clipRule);
     }
     const target = isolated ? this.layer(depth) : ctx;
     const inner = isolated ? 1 : alpha * opacity;
@@ -153,7 +153,7 @@ export class CanvasRenderer {
     if (node.kind === 'path') {
       const weighted = this.frame!.weightedLocal.get(node.id);
       if (!weighted) {
-        const b = pathGeometryBounds(node.commands);
+        const b = pathGeometryBounds(this.outline(node));
         return Number.isFinite(b.x) ? b : null;
       }
       return union(weighted.parts.flatMap(part => part.contours.flat()));
@@ -187,7 +187,7 @@ export class CanvasRenderer {
     mask.fillStyle = '#000';
     for (const shape of shapes) {
       setTransform(mask, multiply(frame, shape.transform));
-      mask.fill(commandsPath(shape), shape.clipRule);
+      mask.fill(commandsPath(shape.commands), shape.clipRule);
     }
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -197,8 +197,10 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private outline(node: RuntimePath): RuntimePath['commands'] { return this.frame!.artwork.get(node.id)?.commands ?? node.commands; }
+
   private path(ctx: Context, node: RuntimePath, world: Affine, alpha: number): void {
-    const path = commandsPath(node), style = node.paint, look = this.frame!.artwork.get(node.id);
+    const path = commandsPath(this.outline(node)), style = node.paint, look = this.frame!.artwork.get(node.id);
     if (style.fill !== null && style.fillOpacity > 0) this.paint(ctx, node, world, path, look?.fill ?? style.fill, alpha * style.fillOpacity, null);
     if (style.stroke !== null && style.strokeOpacity > 0 && style.strokeWidth > 0) {
       this.paint(ctx, node, world, path, look?.stroke ?? style.stroke, alpha * style.strokeOpacity, style);
@@ -253,7 +255,7 @@ export class CanvasRenderer {
     const scene = this.board!.scene;
     let frame = definition.transform;
     if (definition.units === 'objectBoundingBox') {
-      const b = pathGeometryBounds(node.commands);
+      const b = pathGeometryBounds(this.outline(node));
       if (!(b.width > 0 && b.height > 0)) return null;
       frame = multiply([b.width, 0, 0, b.height, b.x, b.y], frame);
     }

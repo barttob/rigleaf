@@ -34,12 +34,21 @@ export interface GroupNode extends NodeBase {
   readonly kind: 'group';
   readonly children: readonly SceneNode[];
 }
+/** Another position for every point of a path, blended in by a 0–1 animation channel named after `id`. */
+export interface ShapeKey {
+  /** Unique within its path. */
+  readonly id: string;
+  readonly name: string;
+  readonly commands: readonly PathCommand[];
+}
 export interface PathNode extends NodeBase {
   readonly kind: 'path';
   /** SVG visibility:hidden retains geometry for ancestor bounds; display:none does not. */
   readonly keepBoundsWhenHidden?: boolean;
   readonly sourceKind: string;
   readonly commands: readonly PathCommand[];
+  /** Same command types and count as `commands`, which are then only M, L, C and Z. */
+  readonly shapes?: readonly ShapeKey[];
 }
 export type SceneNode = GroupNode | PathNode;
 export interface ClipShape {

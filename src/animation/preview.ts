@@ -2,8 +2,11 @@ import { IDENTITY, inverse, multiply, transform, type Affine } from '../math/aff
 import type { RigState } from '../rig/authoring.ts';
 import { evaluateRigid, type RigidBindings } from '../rig/binding.ts';
 import { evaluateWeighted, transformWeightedEvaluation, type WeightedBindings, type WeightedEvaluation } from '../rig/weighted.ts';
+import { blendShapes } from '../geometry/shape-keys.ts';
+import type { PathCommand } from '../import/path.ts';
+import { shapeWeighted } from '../rig/weighted-shapes.ts';
 import { recolor, solidColor } from '../scene/color.ts';
-import type { SceneNode, SvgScene } from '../scene/types.ts';
+import type { PathNode, SceneNode, SvgScene } from '../scene/types.ts';
 import { animationDefaults, decomposeTransform } from './authoring.ts';
 import { compileAnimation, type AnimationClip, type ClipEvaluator, type ClipValues } from './clips.ts';
 
@@ -17,6 +20,8 @@ export interface PreviewArtwork {
   readonly stroke?: string;
   /** Nonzero layers forward or back among siblings; see `drawOrder`. */
   readonly order?: number;
+  /** The outline while shape keys change it; weighted artwork carries it in its contours instead. */
+  readonly commands?: readonly PathCommand[];
 }
 /** Children back to front for this frame. `children` itself is returned when nothing moved. A moved layer passes
  * exactly that many authored positions, landing beyond the layer it ties with. */
@@ -119,7 +124,7 @@ export function evaluateAnimationValues(
   // An unchanged color keeps the authored paint text, so untouched artwork renders exactly as imported.
   const sample = { time: values.time, artwork: Object.fromEntries(cache.nodes.map(({ node, fill, stroke }) => {
     const v = values.artwork[node.id], transform = matrixOf(v, node.id);
-    return [node.id, { transform, opacity: v!.opacity, look: {
+    return [node.id, { transform, opacity: v!.opacity, shape: (id: string) => v![`shape:${id}`] ?? 0, look: {
       ...(v!.fill === undefined || v!.fill === fill ? {} : { fill: recolor(node.paint.fill!, v!.fill) }),
       ...(v!.stroke === undefined || v!.stroke === stroke ? {} : { stroke: recolor(node.paint.stroke!, v!.stroke) }),
       ...(v!.order ? { order: v!.order } : {}) } }];
@@ -151,12 +156,15 @@ export function evaluateAnimationValues(
     // conversion through the animated parent to remove inherited bone transforms.
     const evaluatedLocal = bindings.has(node.id)
       ? multiply(inverse(parentWorld), world) : local;
-    artwork.set(node.id, { transform: evaluatedLocal, world, opacity: values.opacity, ...values.look });
-    warps.set(node.id, warp);
     const binding = weighted.get(node.id);
+    const shapes = node.kind === 'path' ? node.shapes?.map(shape => values.shape(shape.id)) : undefined, shaped = shapes?.some(weight => weight);
+    artwork.set(node.id, { transform: evaluatedLocal, world, opacity: values.opacity, ...values.look,
+      ...(shaped && !binding ? { commands: blendShapes(node as PathNode, shapes!) } : {}) });
+    warps.set(node.id, warp);
     if (binding) {
       if (bindings.has(node.id)) throw new Error(`Invalid weighted artwork layer: ${node.id}`);
-      const skinned = evaluateWeighted(binding, evaluatedRig, 'pose');
+      const source = shaped ? shapeWeighted(binding, node as PathNode, () => evaluateRigid(scene, rig, bindings, 'setup').world(node.id), shapes!) : binding;
+      const skinned = evaluateWeighted(source, evaluatedRig, 'pose');
       weightedFrames.set(node.id, transformWeightedEvaluation(skinned, warp));
       weightedLocal.set(node.id, transformWeightedEvaluation(skinned, inverse(baseWorld)));
     }
