@@ -568,7 +568,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 183,534 | 55,846 | 64 KiB |
+| Player core (`dist/index.js` + shared chunk) | 183,534 | 55,846 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |

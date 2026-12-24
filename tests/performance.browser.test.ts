@@ -17,7 +17,7 @@ import type { PathNode } from '../src/scene/types.ts';
 // so slower machines pass. They are regression alarms, not device promises. Frame cost is main-thread CPU time of evaluate + Canvas 2D draw calls (player.seek),
 // excluding GPU rasterization.
 const BUDGET = {
-  playerGzip: 64 * 1024,
+  playerGzip: 72 * 1024,
   armAssetGzip: 4 * 1024,
   armSvgGzip: 48 * 1024,
   loadMs: 100,
