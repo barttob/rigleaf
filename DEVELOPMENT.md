@@ -626,7 +626,7 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
 
 - **Import:** radial gradients, masks, filters, images, text, patterns, `<symbol>`, nested `<svg>`, combined or conditional stylesheet selectors, source animation and scripts are blocked, with reports.
 - **Weighted binding:** dashed or clipped art can't be weight-bound. Weighted deformation uses fixed contour samples. The inside of a bend closes to a sharp corner; a limb folded almost flat against itself can still leave a gap there, and the banner warns when it does.
-- **Rigging:** no IK, constraints, Bézier drawing tools, state machines, or animation of fill colours.
+- **Rigging:** IK covers two-bone limbs only; no longer IK chains, other constraints, Bézier drawing tools, state machines, or animation of fill colours.
 - **Baked SVG:** clip events are not represented, and two different exports inlined with the same `idPrefix` collide (step 20).
 - **Verification gaps:** physical phones, Safari itself and Firefox for Android are not verified. Performance is measured on one desktop.
 - **Player size:** about half of the player is Clipper.

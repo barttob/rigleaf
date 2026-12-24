@@ -1,0 +1,40 @@
+{
+  "name": "Ada",
+  "bones": [
+    { "name": "root", "parent": null, "start": [237, 326], "end": [237, 267] },
+    { "name": "spine", "parent": "root", "start": [237, 267], "end": [237, 207] },
+    { "name": "neck", "parent": "spine", "start": [237, 207], "end": [237, 181] },
+    { "name": "head", "parent": "neck", "start": [237, 181], "end": [237, 100] },
+    { "name": "left-upper-arm", "parent": "spine", "start": [175, 224], "end": [147, 291] },
+    { "name": "left-forearm", "parent": "left-upper-arm", "start": [147, 291], "end": [136, 355] },
+    { "name": "left-hand", "parent": "left-forearm", "start": [136, 355], "end": [136, 375] },
+    { "name": "right-upper-arm", "parent": "spine", "start": [298, 224], "end": [324, 291] },
+    { "name": "right-forearm", "parent": "right-upper-arm", "start": [324, 291], "end": [334, 355] },
+    { "name": "right-hand", "parent": "right-forearm", "start": [334, 355], "end": [334, 375] },
+    { "name": "left-thigh", "parent": "root", "start": [211, 333], "end": [205, 401] },
+    { "name": "left-shin", "parent": "left-thigh", "start": [205, 401], "end": [202, 470] },
+    { "name": "left-foot", "parent": "left-shin", "start": [202, 470], "end": [221, 474] },
+    { "name": "right-thigh", "parent": "root", "start": [265, 333], "end": [274, 401] },
+    { "name": "right-shin", "parent": "right-thigh", "start": [274, 401], "end": [282, 470] },
+    { "name": "right-foot", "parent": "right-shin", "start": [282, 470], "end": [305, 477] }
+  ],
+  "ik": [
+    { "bone": "left-shin", "target": "left-foot-target", "bend": "counterclockwise" },
+    { "bone": "right-shin", "target": "right-foot-target", "bend": "clockwise" }
+  ],
+  "attach": [
+    { "bone": "spine", "layers": ["torso"] },
+    { "bone": "neck", "layers": ["neck"] },
+    { "bone": "head", "layers": ["head"] },
+    { "bone": "left-hand", "layers": ["left-hand"] },
+    { "bone": "right-hand", "layers": ["right-hand"] },
+    { "bone": "left-foot", "layers": ["left-shoe"] },
+    { "bone": "right-foot", "layers": ["right-shoe"] }
+  ],
+  "bend": [
+    { "bones": ["left-upper-arm", "left-forearm"], "layers": ["left-arm"] },
+    { "bones": ["right-upper-arm", "right-forearm"], "layers": ["right-arm"] },
+    { "bones": ["left-thigh", "left-shin"], "layers": ["left-leg"] },
+    { "bones": ["right-thigh", "right-shin"], "layers": ["right-leg"] }
+  ]
+}

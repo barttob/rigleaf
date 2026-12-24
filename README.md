@@ -76,6 +76,7 @@ Both exports (JSON player and baked SVG) support solid paint, opacity, static li
 | `npm run test:browser` | Browser tests with Playwright |
 | `npm run player` | Serve the standalone player and examples on port 2138 |
 | `npm run package:player` | Build `packages/player/dist` and `types` |
+| `npm run ai` | Inspect, rig or animate from the command line (see [ai/RIGGING.md](ai/RIGGING.md)) |
 | `npm run demo:assets` | Regenerate `examples/assets/` (arm demos) |
 | `npm run demo:characters` | Rebuild the Example characters project (needs Chromium) |
 | `npm run check` | Typecheck, unit tests and browser tests |
@@ -103,6 +104,7 @@ fixtures/    Sample SVG files
 ## Documentation
 
 - [DEVELOPMENT.md](DEVELOPMENT.md): detailed behavior, coordinate contracts, limits and test methods
+- [ai/RIGGING.md](ai/RIGGING.md) and [ai/ANIMATION.md](ai/ANIMATION.md): instructions to give an AI assistant so it can rig and animate an SVG into a project you open here
 - [docs.md](docs.md): product requirements
 - [roadmap.md](roadmap.md): planned steps and exit criteria
 - [AGENTS.md](AGENTS.md): guidelines for contributors and coding agents
