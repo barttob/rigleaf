@@ -248,6 +248,18 @@ Focused correction acceptance: `node --test tests/weight-edit.test.ts tests/edit
 - Play-once clamps to `[0, duration]`, retaining the final pose. Looping wraps into `[0, duration)`, including negative pre-roll; an exact multiple returns time zero. No terminal key, hold, or seam blending is inserted. Author matching first/last values for a seamless loop; mismatches deliberately jump.
 - Compilation rejects missing targets, duplicate property tracks, duplicate clip IDs/names per artboard, nonfinite values, invalid opacity/easing, and unordered/out-of-range keys. Results and compiled snapshots do not mutate authored defaults, keys, rest bones, or earlier evaluations.
 
+### Color and draw-order channels
+
+Select a layer in Animate, choose **Fill color**, **Stroke color** or **Draw order** as the channel, set the value and use **Key channel**.
+
+- Color works on shapes whose authored fill or stroke is a solid color, including weighted shapes. Groups, gradients and missing paints are rejected. Opacity written into the original color stays as authored. Colors mix per sRGB channel, and their curves cannot overshoot.
+- Draw order counts layers forward (positive) or back among the layer's siblings: 1 puts it in front of the next layer. Layers without keys keep their order. It always switches at its key, and crossfades switch halfway. To move a whole limb, key the group that holds it. Layers in different groups cannot pass each other. A layer with draw-order keys cannot be grouped or ungrouped until those keys are removed.
+- Keys store numbers: color tracks (`fill`, `stroke`) use `0xRRGGBB` as a whole number, and `order` uses whole layers with stepped easing. Older editors and players reject these channels.
+- `src/scene/color.ts` reads and mixes solid paints. `evaluateAnimationValues` adds `fill`, `stroke` and `order` to a frame only where they differ from the artwork, and `drawOrder` (`src/animation/preview.ts`) sorts siblings for the stage, player and exporter.
+- SVG cannot restack elements over time, so animated SVG exports contain one copy of a moving layer for each place it visits and show one at a time. Files grow with the size of that layer and the number of places.
+
+Focused acceptance: `node --test tests/look-tracks.test.ts tests/look-tracks.browser.test.ts`.
+
 Focused evaluator acceptance: `node --test tests/clips.test.ts` covers channel interpolation, existing FK consumption, intentional full turns, cubic/stepped easing, sparse keys, deterministic seeking, snapshot isolation, and loop/play-once endpoints.
 
 ## Timeline authoring (step 11)
@@ -342,7 +354,7 @@ Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.br
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
 - `evaluateRuntimeClip(asset, artboardId, clipId | null, seconds, loop?)` (null = rest pose) returns the same `AnimationPreview` as the editor, through the shared `evaluateAnimationPreview`.
 
-Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 when bones use IK. All versions use the same scene and track fields.
+Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, color or draw-order tracks. All versions use the same scene and track fields.
 
 ```text
 { format, version, name, artboards: [ {
@@ -353,7 +365,7 @@ Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the low
     rig: { bones: [{id, name, parentId, length, restLocal, ik?: {targetId, bend: 1|-1, mix?: 0–1}}] },
     bindings: [{nodeId, boneId, inverseBind, bindWorld}],
     weightedBindings: [{nodeId, boneIds, inverseBinds, parts:[{fill, opacity, layer?, gradient?, contours:[[{point{x,y}, influences:[{bone, weight}]}]]}]}],
-    clips: [{id, name, duration, tracks:[{target: "bone"|"artwork", id, property, keys:[{time, value, easing?}]}], // property "ikMix" (0–1) needs a bone with ik
+    clips: [{id, name, duration, tracks:[{target: "bone"|"artwork", id, property, keys:[{time, value, easing?}]}], // also "ikMix" (0–1, bones with ik), "fill"/"stroke" (0xRRGGBB) and "order" (whole layers, stepped) on artwork
              events?: [{time, name}]}] } ] }
 Node = { id, name, kind: "group"|"path", transform, opacity, visible, paint, clipPath, children | commands }
 ```
@@ -402,7 +414,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > blend > clip > rest, per bone property, applied before skinning.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
 - **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
-- The core bundle measures 181,668 bytes minified and 55,176 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
+- The core bundle measures 114,210 bytes minified and 42,244 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
 - **Example asset:** the arm asset now has two clips, **Bend** and **Raise**, and bones named `upper` and `forearm`.
 
 Focused acceptance: `node --test tests/clips.test.ts` covers blend endpoints, midpoint, unwrapped turns, clamping and mismatched targets. `node --test tests/player-integration.browser.test.ts` runs the plain HTML example built against `dist/`:
@@ -575,7 +587,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 | Arm poster SVG | 2,064 | 766 | — |
 | 17-arm stress JSON (16 extra weighted arms) | 70,643 | 1,944 | — |
 
-About half of the minified player is Clipper (≈99.5 KB of 183.5 KB, before gzip), which the shared geometry code pulls in for stroke-outline unions. The project codec's validators add ≈26 KB. These are the obvious places to save size later. This step does not change them.
+The player build drops Clipper (≈99.5 KB minified), which the shared geometry code imports for stroke-outline unions that playback never runs. The project codec's validators add ≈26 KB and are the obvious place to save size later.
 
 **Load and frame cost** (640×480 canvas; load = `AnimationPlayer.load` from a blob URL; frame = mean of 240 `seek` calls across Bend after warm-up, main-thread CPU for evaluation + Canvas 2D calls, GPU raster excluded; p95 in parentheses):
 

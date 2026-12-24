@@ -1,10 +1,11 @@
 import { decomposeTransform, keyChannel, movedTime, sortMovedKeys } from '../animation/authoring.ts';
 import { numberedName } from './names.ts';
 import type { KeyReference } from '../animation/authoring.ts';
-import { insertSample, isPivotProperty, isUnitProperty, MAX_EASING_Y, MIN_EASING_Y, sameKeyTime, sampleTrack, stepSignChanges } from '../animation/clips.ts';
+import { insertSample, isColorProperty, isPivotProperty, isSettledProperty, isTransformProperty, isUnitProperty, MAX_EASING_Y, MIN_EASING_Y, sameKeyTime, sampleTrack, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ChannelProperty, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { captureTransformKeys, localPivot, setPivot, stageArtworkKeys, stageBoneKeys } from '../animation/stage-authoring.ts';
 import type { Affine, Point } from '../math/affine.ts';
+import { hexColor, solidColor } from '../scene/color.ts';
 import type { BoneEdit, RigSelection } from '../rig/authoring.ts';
 import type { ProjectTimeline } from '../project/types.ts';
 import type { ArtworkDocument } from './document.ts';
@@ -37,6 +38,8 @@ const EASING_PRESETS: Readonly<Record<string, readonly [number, number, number, 
 
 type Target = { readonly target: 'bone' | 'artwork'; readonly id: string };
 type Property = ChannelProperty;
+/** Channels whose stored name would puzzle a reader. */
+const CHANNEL_NAMES: Partial<Record<Property, string>> = { ikMix: 'IK blend', fill: 'fill color', stroke: 'stroke color', order: 'draw order' };
 interface SelectedKey { readonly track: Track; readonly key: Keyframe; readonly ref: KeyReference }
 /** What the channel field edits. `value: null` records each target's own sampled value. */
 interface ChannelEdit {
@@ -95,6 +98,8 @@ export class TimelineControls {
   /** Imported artwork usually has its origin at the artboard corner, so new tracks turn and scale about the center. */
   private defaultPivot = 'center';
   private readonly value = element<HTMLInputElement>('timeline-key-value');
+  /** Picker for color channels. The number field stays the one value every command reads. */
+  private readonly color = element<HTMLInputElement>('timeline-key-color');
   private readonly tracks = element('timeline-tracks');
   private readonly keyFrame = element<HTMLInputElement>('timeline-key-frame');
   private readonly keyTime = element<HTMLInputElement>('timeline-key-time');
@@ -308,6 +313,10 @@ export class TimelineControls {
       this.renderOverride();
       this.options.onPreview();
     }), { signal });
+    this.color.addEventListener('input', () => {
+      this.value.value = String(parseInt(this.color.value.slice(1), 16));
+      this.value.dispatchEvent(new Event('input'));
+    }, { signal });
     const applyKeys = (): void => {
       const id = this.clipId, keys = this.selectedKeys();
       if (!id || !keys.length) return;
@@ -315,8 +324,10 @@ export class TimelineControls {
       const property = keys[0]!.track.property;
       const change = this.pending && keys.every(entry => entry.track.property === property)
         ? { value: authoredValue(property, this.readNumber(this.value)), easing } : { easing };
-      const held = typeof easing === 'object' && [easing.y1, easing.y2].some(y => y < 0 || y > 1) && keys.some(entry => isUnitProperty(entry.track.property));
-      this.command(held ? 'Keys updated. Opacity and IK blend cannot overshoot, so they settle at their keys.' : 'Keys updated.',
+      const held = typeof easing === 'object' && [easing.y1, easing.y2].some(y => y < 0 || y > 1) && keys.some(entry => isSettledProperty(entry.track.property));
+      const switched = easing !== 'stepped' && keys.some(entry => entry.track.property === 'order');
+      this.command(held ? 'Keys updated. Opacity, color and IK blend cannot overshoot, so they settle at their keys.'
+        : switched ? 'Keys updated. Draw order always changes at its key.' : 'Keys updated.',
         doc => doc.updateKeys(id, keys.map(entry => entry.ref), change), () => this.resetValue(), !this.staged);
     };
     on('timeline-apply-keys', applyKeys);
@@ -338,7 +349,7 @@ export class TimelineControls {
       });
     }, { signal });
     // Enter commits like every number field: to the selected keys, or as a key at the playhead.
-    this.value.addEventListener('keydown', event => {
+    for (const field of [this.value, this.color]) field.addEventListener('keydown', event => {
       if (event.key !== 'Enter' || !this.pending) return;
       event.preventDefault();
       this.guard(() => {
@@ -648,7 +659,7 @@ export class TimelineControls {
     const doc = this.options.getDocument()!, { property } = edit;
     for (const target of edit.targets) {
       const track = clip.tracks.find(candidate => matchesTrack(candidate, target, property));
-      const value = edit.value ?? (track ? sampleTrack(track.keys, time) : this.restValue(target, property));
+      const value = edit.value ?? (track ? sampleTrack(track.keys, time, false, property) : this.restValue(target, property));
       const easing = track?.keys.find(key => sameKeyTime(key.time, time))?.easing ?? this.readEasing();
       clip = keyChannel(doc.scene, doc.rig, clip, target.target, target.id, property, { time, value, easing });
       const point = !track && this.defaultPivot === 'center' ? edit.pivots.get(target.id) : undefined;
@@ -840,6 +851,11 @@ export class TimelineControls {
     opacity.disabled = target?.target !== 'artwork';
     const blend = this.property.querySelector<HTMLOptionElement>('option[value="ikMix"]')!;
     blend.disabled = target?.target !== 'bone' || !doc.rig.bones.find(bone => bone.id === target.id)?.ik;
+    const shape = target?.target === 'artwork' ? doc.nodes.get(target.id) : undefined;
+    for (const paint of ['fill', 'stroke'] as const) {
+      this.property.querySelector<HTMLOptionElement>(`option[value="${paint}"]`)!.disabled = shape?.kind !== 'path' || !solidColor(shape.paint[paint]);
+    }
+    this.property.querySelector<HTMLOptionElement>('option[value="order"]')!.disabled = !shape || shape.id === doc.scene.root.id;
     if (this.property.selectedOptions[0]?.disabled) this.property.value = 'x';
     this.property.disabled = !target;
     element('timeline-locate').hidden = target?.target !== 'artwork';
@@ -862,7 +878,7 @@ export class TimelineControls {
     const owners = new Set(keys.map(({track}) => `${track.target}|${track.id}`));
     const first = keys[0];
     element('timeline-selected-count').textContent = !first ? 'No keys selected' : keys.length === 1
-      ? `1 key selected · ${first.track.property === 'ikMix' ? 'IK blend' : first.track.property} at ${number(first.key.time)} s`
+      ? `1 key selected · ${CHANNEL_NAMES[first.track.property] ?? first.track.property} at ${number(first.key.time)} s`
       : `${keys.length} keys selected${owners.size > 1 ? ` across ${owners.size} objects` : ''}`;
     for (const id of ['timeline-move-keys', 'timeline-duplicate-keys', 'timeline-delete-keys', 'timeline-apply-keys']) {
       element<HTMLButtonElement>(id).disabled = !keys.length;
@@ -887,6 +903,9 @@ export class TimelineControls {
     const scrubbed = keys[0]?.track.property ?? this.property.value;
     this.value.dataset.scrubStep = scrubbed === 'scaleX' || scrubbed === 'scaleY' || isUnitProperty(scrubbed) ? '0.01' : '1';
     this.value.disabled = (!target && !keys.length) || keys.some(entry => entry.track.property !== keys[0]?.track.property);
+    this.color.disabled = this.value.disabled;
+    element('timeline-color-row').hidden = !isColorProperty(scrubbed);
+    this.value.closest('label')!.hidden = isColorProperty(scrubbed);
     this.renderEasing();
   }
 
@@ -920,6 +939,8 @@ export class TimelineControls {
     const doc = this.options.getDocument()!, node = target.target === 'artwork' ? doc.nodes.get(target.id) : null;
     if (property === 'opacity') return node?.opacity ?? 1;
     if (property === 'ikMix') return doc.rig.bones.find(bone => bone.id === target.id)?.ik?.mix ?? 1;
+    if (isColorProperty(property)) return solidColor(node?.paint[property] ?? null)?.rgb ?? 0;
+    if (!isTransformProperty(property)) return 0;
     const local = node?.transform ?? doc.rig.bones.find(bone => bone.id === target.id)?.restLocal;
     return local ? decomposeTransform(local).values[property] : 0;
   }
@@ -1013,17 +1034,25 @@ export class TimelineControls {
   }
   private displayChannel(): void {
     const values = new Set(this.channels.map(({ track, rest }) =>
-      number(displayValue(this.property.value as Property, track ? sampleTrack(track.keys, this.playhead) : rest))));
+      number(displayValue(this.property.value as Property, track ? sampleTrack(track.keys, this.playhead, false, track.property) : rest))));
     // Layers that differ show no single value; typing one applies it to all of them.
     this.value.value = values.size === 1 ? [...values][0]! : '';
     this.value.placeholder = values.size > 1 ? 'Mixed' : '';
     this.value.removeAttribute('aria-invalid');
+    this.syncColor();
+  }
+
+  /** Layers with different colors keep the last swatch. */
+  private syncColor(): void {
+    const packed = this.value.valueAsNumber;
+    if (Number.isInteger(packed) && packed >= 0 && packed <= 0xffffff) this.color.value = hexColor(packed);
   }
 
   private renderOverride(): void {
     const note = element('timeline-override');
     note.hidden = !this.pending;
     this.value.classList.toggle('is-modified', !!this.pending);
+    this.syncColor();
     if (this.pending) {
       const { time: from, error, property, value } = this.pending, time = this.recordingTime();
       this.value.setAttribute('aria-invalid', String(error !== null));
@@ -1095,7 +1124,7 @@ export class TimelineControls {
     const doc = this.options.getDocument();
     const label = (target: Track['target'], id: string): string => (target === 'bone'
       ? doc?.rig.bones.find(bone => bone.id === id)?.name : doc?.nodes.get(id)?.name) ?? id;
-    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rotation °', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend' };
+    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rotation °', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend', fill: 'Fill', stroke: 'Stroke', order: 'Draw order' };
     const groups = new Map<string, { target: Track['target']; id: string; tracks: { track: Track; index: number }[] }>();
     clip?.tracks.forEach((track, index) => {
       const key = `${track.target}|${track.id}`;
@@ -1155,7 +1184,7 @@ export class TimelineControls {
           button.dataset.keyTime = String(key.time);
           button.textContent = '◆';
           button.style.left = `${key.time * this.pixelsPerSecond}px`;
-          button.title = `${full}, frame ${number(key.time * this.fps)}, ${number(key.time)} s, value ${number(displayValue(track.property, key.value))}`;
+          button.title = `${full}, frame ${number(key.time * this.fps)}, ${number(key.time)} s, value ${isColorProperty(track.property) ? hexColor(key.value) : number(displayValue(track.property, key.value))}`;
           button.setAttribute('aria-label', button.title);
           button.setAttribute('aria-pressed', String(this.selected.has(button.dataset.key)));
           keys.append(button);
@@ -1187,13 +1216,14 @@ export class TimelineControls {
     if (!selectedTracks.size) clip.tracks.forEach((track, index) => {
       if (targets.some(target => matchesTrack(track, target, property))) selectedTracks.add(index);
     });
-    const shown = [...selectedTracks].map(index => ({ index, track: clip.tracks[index]! }));
+    // A packed color is not a height; colors only mix between their keys.
+    const shown = [...selectedTracks].map(index => ({ index, track: clip.tracks[index]! })).filter(({ track }) => !isColorProperty(track.property));
     const width = Math.max(1, clip.duration * this.pixelsPerSecond), height = 180, pad = 14;
     const row = document.createElement('div'); row.className = 'timeline-track timeline-graph-row';
     const legend = document.createElement('span'); legend.className = 'timeline-track-name timeline-graph-legend';
     const lane = document.createElement('div'); lane.className = 'timeline-track-keys timeline-graph-lane'; lane.style.width = `${width}px`;
     row.append(legend, lane); this.tracks.append(row);
-    if (!shown.length) { legend.textContent = 'Graph · select keys or a keyed channel'; return; }
+    if (!shown.length) { legend.textContent = selectedTracks.size ? 'Graph · colors have no value curve' : 'Graph · select keys or a keyed channel'; return; }
     // Overshoot leaves the range of the keys, so measure the drawn curve and any visible handles too.
     let min = Infinity, max = -Infinity;
     const include = (value: number): void => { min = Math.min(min, value); max = Math.max(max, value); };
@@ -1241,7 +1271,7 @@ export class TimelineControls {
       const text = make('text', { x: '2', y: String(y(value) - 2), class: 'timeline-graph-value' }); text.textContent = number(Number(value.toFixed(2))); svg.append(text);
     }
     svg.append(make('line', { x1: String(x(this.playhead)), x2: String(x(this.playhead)), y1: '0', y2: String(height), class: 'timeline-graph-playhead' }));
-    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rot°', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend' };
+    const channel: Record<string, string> = { x: 'X', y: 'Y', rotation: 'Rot°', scaleX: 'Scale X', scaleY: 'Scale Y', opacity: 'Opacity', ikMix: 'IK blend', order: 'Draw order' };
     const doc = this.options.getDocument(), owners = new Set(shown.map(({ track }) => `${track.target}|${track.id}`));
     legend.replaceChildren(...shown.map(({ track }, order) => {
       const item = document.createElement('span'); item.className = `timeline-graph-key-${order % 5}`;
@@ -1321,7 +1351,8 @@ export class TimelineControls {
       keys = track.keys.map((candidate, index) => index === keyIndex ? { ...candidate, easing } : candidate);
     } else {
       const time = Math.max(0, Math.min(edit.clip.duration, this.snapped(edit.time + (event.clientX - edit.x) / this.pixelsPerSecond)));
-      const value = authoredValue(track.property, edit.value - (event.clientY - edit.y) * edit.scale);
+      const dragged = authoredValue(track.property, edit.value - (event.clientY - edit.y) * edit.scale);
+      const value = track.property === 'order' ? Math.round(dragged) : dragged;
       if (track.keys.some((candidate, index) => index !== keyIndex && sameKeyTime(candidate.time,time))) {
         this.options.onError(new Error('A key already exists at this time. Drop on a free frame.'));
         return;
@@ -1690,7 +1721,7 @@ export class TimelineControls {
         const at = movedTime(key.time, first, time, clip.duration);
         const index = tracks.findIndex(other => other.target === track.target && other.id === track.id && other.property === track.property);
         const old = tracks[index];
-        const next = { ...(old ?? track), keys: stepSignChanges(track.property, insertSample(old?.keys ?? [], { ...key, time: at })) } as Track;
+        const next = { ...(old ?? track), keys: stepSignChanges(track.property, insertSample(old?.keys ?? [], { ...key, time: at }, track.property)) } as Track;
         if (old) tracks[index] = next; else tracks.push(next);
         pasted.add(identity(track, at));
       }

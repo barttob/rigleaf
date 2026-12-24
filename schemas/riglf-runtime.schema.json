@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:riglf:schema:riglf-runtime",
   "title": "Riglf runtime asset",
-  "description": "Playback-only Riglf asset (`format: \"riglf-runtime\"`), compiled from a project: no editor state, history, authoring metadata or original SVG source. The compiler writes the lowest version that fits: 1, 2 when clips have events, or 3 when bones use IK; the runtime reads all three. This schema describes structure, types, enums and per-value bounds only. `src/runtime/asset.ts` (`decodeRuntimeAsset`, which reuses the project codec's playback validator) is authoritative and additionally enforces what JSON Schema cannot: ID uniqueness and every cross-reference (parents, bindings, clip paths, gradients, track targets), acyclic bone hierarchies, matrix invertibility, normalized influences (sum to 1 within 1e-10), strictly increasing key times and ordered events within each clip duration, evaluable rigs/bindings/clips, simple disjoint weighted topology, the exact solid-color grammar, prototype-pollution names, and the cumulative project budgets (32 MiB / 16M characters, depth 96, 1000000 JSON values, 10000 nodes, 100000 path commands, 256 bones and clips, 8192 tracks, 100000 keys, 4096 events, 10000 bindings, 16384 samples). A document can validate against this schema and still be rejected by the decoder.",
+  "description": "Playback-only Riglf asset (`format: \"riglf-runtime\"`), compiled from a project: no editor state, history, authoring metadata or original SVG source. The compiler writes the lowest version that fits: 1, 2 when clips have events, or 3 when it uses IK, color or draw-order tracks; the runtime reads all three. This schema describes structure, types, enums and per-value bounds only. `src/runtime/asset.ts` (`decodeRuntimeAsset`, which reuses the project codec's playback validator) is authoritative and additionally enforces what JSON Schema cannot: ID uniqueness and every cross-reference (parents, bindings, clip paths, gradients, track targets), acyclic bone hierarchies, matrix invertibility, normalized influences (sum to 1 within 1e-10), strictly increasing key times and ordered events within each clip duration, evaluable rigs/bindings/clips, simple disjoint weighted topology, the exact solid-color grammar, prototype-pollution names, and the cumulative project budgets (32 MiB / 16M characters, depth 96, 1000000 JSON values, 10000 nodes, 100000 path commands, 256 bones and clips, 8192 tracks, 100000 keys, 4096 events, 10000 bindings, 16384 samples). A document can validate against this schema and still be rejected by the decoder.",
   "oneOf": [
     {
       "$ref": "#/$defs/assetV3"
@@ -624,6 +624,53 @@
       ],
       "additionalProperties": false
     },
+    "colorKeyframe": {
+      "description": "0xRRGGBB as a whole number; colors mix per sRGB channel and their easing cannot overshoot.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "easing": {
+          "$ref": "#/$defs/easing"
+        }
+      },
+      "required": [
+        "time",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "orderKeyframe": {
+      "description": "Layers change places at the key, so easing is always stepped.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "easing": {
+          "const": "stepped"
+        }
+      },
+      "required": [
+        "time",
+        "value",
+        "easing"
+      ],
+      "additionalProperties": false
+    },
     "opacityKeyframe": {
       "type": "object",
       "properties": {
@@ -840,6 +887,69 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/opacityKeyframe"
+              },
+              "minItems": 1,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "target",
+            "id",
+            "property",
+            "keys"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Fill or stroke color; the decoder requires an authored solid color. Requires version 3.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "const": "artwork"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "property": {
+              "enum": [
+                "fill",
+                "stroke"
+              ]
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/colorKeyframe"
+              },
+              "minItems": 1,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "target",
+            "id",
+            "property",
+            "keys"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Draw order: whole layers forward (positive) or back among siblings. Requires version 3.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "const": "artwork"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "property": {
+              "const": "order"
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/orderKeyframe"
               },
               "minItems": 1,
               "maxItems": 100000
@@ -1619,7 +1729,7 @@
     },
     "assetV3": {
       "title": "Riglf runtime asset version 3",
-      "description": "Written for projects with IK; identical to version 2 plus optional bone IK.",
+      "description": "Written for projects with IK, color or draw-order tracks; identical to version 2 plus those.",
       "type": "object",
       "properties": {
         "format": {

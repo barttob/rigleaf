@@ -1,4 +1,4 @@
-import type { AnimationPreview } from '../animation/preview.ts';
+import { drawOrder, type AnimationPreview } from '../animation/preview.ts';
 import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-gradient.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { pathData } from '../import/path.ts';
@@ -137,7 +137,7 @@ export class CanvasRenderer {
     }
     const target = isolated ? this.layer(depth) : ctx;
     const inner = isolated ? 1 : alpha * opacity;
-    if (node.kind === 'group') for (const child of node.children) this.node(target, child, world, inner, depth + 1);
+    if (node.kind === 'group') for (const child of drawOrder(node.children, this.frame!.artwork)) this.node(target, child, world, inner, depth + 1);
     else if (weighted) this.weighted(target, node, world, inner, weighted.parts);
     else this.path(target, node, world, inner);
     if (isolated) {
@@ -198,10 +198,10 @@ export class CanvasRenderer {
   }
 
   private path(ctx: Context, node: RuntimePath, world: Affine, alpha: number): void {
-    const path = commandsPath(node), style = node.paint;
-    if (style.fill !== null && style.fillOpacity > 0) this.paint(ctx, node, world, path, style.fill, alpha * style.fillOpacity, null);
+    const path = commandsPath(node), style = node.paint, look = this.frame!.artwork.get(node.id);
+    if (style.fill !== null && style.fillOpacity > 0) this.paint(ctx, node, world, path, look?.fill ?? style.fill, alpha * style.fillOpacity, null);
     if (style.stroke !== null && style.strokeOpacity > 0 && style.strokeWidth > 0) {
-      this.paint(ctx, node, world, path, style.stroke, alpha * style.strokeOpacity, style);
+      this.paint(ctx, node, world, path, look?.stroke ?? style.stroke, alpha * style.strokeOpacity, style);
     }
   }
 
@@ -315,7 +315,7 @@ export class CanvasRenderer {
 
   /** Same smoothed outline and material patches as the editor stage, from the shared frame. */
   private weighted(ctx: Context, node: RuntimePath, world: Affine, alpha: number, parts: readonly EvaluatedWeightedPart[]): void {
-    const rest = index(this.board!).rest.get(node.id)!;
+    const rest = index(this.board!).rest.get(node.id)!, look = this.frame!.artwork.get(node.id);
     for (const [i, part] of parts.entries()) {
       const base = rest[i]!;
       let outline = outlines.get(part);
@@ -324,7 +324,7 @@ export class CanvasRenderer {
       ctx.globalAlpha = alpha * part.opacity;
       setTransform(ctx, world);
       if (!part.gradient) {
-        ctx.fillStyle = part.fill;
+        ctx.fillStyle = look?.[part.layer ?? 'fill'] ?? part.fill;
         ctx.fill(outline, 'evenodd');
         ctx.restore();
         continue;

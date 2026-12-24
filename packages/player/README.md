@@ -54,6 +54,8 @@ The wrapper loads on mount and whenever `src`/`source`/`asset`/`artboard` change
 
 **Inverse kinematics:** Version 3 assets can include two-bone IK. It is solved after overrides, so moving a target with `setBoneOverride` makes the limb reach for it. An `ikMix` override of 0 on the limb's lower bone returns the limb to its rotations.
 
+**Color and draw order:** Version 3 assets can also animate solid fill and stroke colors and the order of sibling layers. A crossfade mixes colors and switches draw order halfway.
+
 **Clip markers:** Assets from version 2 on can include named markers. Forward playback emits markers as their times are crossed, in time order. Starting or restarting a clip includes its zero-time markers. A loop emits end markers and then start markers at the wrap. If one render step spans several loops, each marker is delivered at most once that frame. Seeking emits no markers. During a crossfade, markers come from the incoming clip.
 
 **Hidden and offscreen:** when the canvas leaves the viewport (`IntersectionObserver`) or the page is hidden, the clock is suspended. `playing` stays true, `suspended` becomes true, and time does not advance; playback resumes from the same time. A single frame step is capped at 0.1 s, so long tasks do not jump ahead. `seek` and overrides still redraw while suspended.

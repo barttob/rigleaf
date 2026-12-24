@@ -5,7 +5,7 @@ import { animationDefaults, keyChannel, movedTime, sortMovedKeys } from '../anim
 import type { KeyReference } from '../animation/authoring.ts';
 import { boneRestChanges, shiftWithRest } from '../animation/rest-shift.ts';
 import type { RestChange } from '../animation/rest-shift.ts';
-import { compileAnimation, easingFor, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
+import { compileAnimation, easingFor, isColorProperty, isTransformProperty, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ChannelProperty, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { IDENTITY, inverse, multiply } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
@@ -25,6 +25,7 @@ import { automaticWeightSettings, automaticWeightedBinding, createFittedWeighted
 import type { AutomaticWeightSettings, WeightedBinding, WeightedBindings, WeightedEvaluation } from '../rig/weighted.ts';
 import { applyWeightStroke, setWeightedVertexWeight } from '../rig/weight-edit.ts';
 import type { WeightBrush, WeightVertex } from '../rig/weight-edit.ts';
+import { solidColor } from '../scene/color.ts';
 import type { GroupNode, PathNode, SceneNode, SvgScene } from '../scene/types.ts';
 
 type Direction = 'forward' | 'backward' | 'front' | 'back';
@@ -1443,6 +1444,7 @@ export class ArtworkDocument {
     const parent = this.groupNode(parentId!);
     const selected = new Set(roots.map(node => node.id));
     const children = parent.children.filter(node => selected.has(node.id));
+    this.requireNoOrderKeys(children, 'group');
     const group: GroupNode = {
       id: this.freshId(), sourceId: null, name: 'Group', kind: 'group',
       transform: IDENTITY, opacity: 1, visible: true, locked: false,
@@ -1470,7 +1472,7 @@ export class ArtworkDocument {
     const animated = new Map<string, boolean>();
     for (const clip of this.clips) {
       for (const track of clip.tracks) {
-        if (track.target === 'artwork') animated.set(track.id, track.property !== 'opacity' || animated.get(track.id) === true);
+        if (track.target === 'artwork') animated.set(track.id, isTransformProperty(track.property) || animated.get(track.id) === true);
       }
     }
     for (const node of roots) {
@@ -1479,6 +1481,7 @@ export class ArtworkDocument {
       if (node.opacity !== 1 || node.clipPath !== null) {
         throw new Error('Cannot ungroup artwork with group opacity or a clip without changing compositing');
       }
+      this.requireNoOrderKeys(node.children, 'ungroup');
       const parent = this.parents.get(node.id);
       const parentInverse = inverse(parent == null ? IDENTITY : evaluation.world(parent));
       const groupLocal = evaluation.local(node.id);
@@ -1505,6 +1508,12 @@ export class ArtworkDocument {
       replacements.set(node.id, children);
     }
     return this.replace('Ungroup artwork', replacements, selection, bindings);
+  }
+
+  /** Draw-order keys count siblings, so they mean something else under another parent. */
+  private requireNoOrderKeys(nodes: readonly SceneNode[], action: string): void {
+    const keyed = nodes.find(node => this.clips.some(clip => clip.tracks.some(track => track.property === 'order' && track.id === node.id)));
+    if (keyed) throw new Error(`Cannot ${action} “${keyed.name}” without changing its draw-order animation. Remove its draw-order keys first.`);
   }
 
   reorder(direction: Direction): boolean {
@@ -1624,6 +1633,7 @@ export class ArtworkDocument {
     if (target === 'bone') {
       rigLocal(this.rig, id, 'setup');
       if (property === 'opacity') throw new Error('Bones do not have animation opacity');
+      if (isColorProperty(property) || property === 'order') throw new Error('Only artwork has colors and draw order');
       if (property === 'ikMix') this.boneIk(id);
       return;
     }
@@ -1636,7 +1646,11 @@ export class ArtworkDocument {
       if (candidate.locked) throw new Error(`Artwork layer is locked: ${candidate.name}`);
       if (candidate.kind === 'group') for (const child of candidate.children) checkDescendants(child);
     };
-    if (property !== 'opacity' && node.kind === 'group') checkDescendants(node);
+    if (isColorProperty(property) && (node.kind !== 'path' || !solidColor(node.paint[property]))) {
+      throw new Error(node.kind === 'group' ? `“${node.name}” is a group. Select the shapes inside it to animate color.`
+        : `“${node.name}” has no solid ${property} color to animate.`);
+    }
+    if (isTransformProperty(property) && node.kind === 'group') checkDescendants(node);
   }
 
   private replaceClip(label: string, clip: AnimationClip): boolean {

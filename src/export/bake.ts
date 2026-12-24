@@ -1,4 +1,4 @@
-import type { AnimationPreview } from '../animation/preview.ts';
+import { drawOrder, type AnimationPreview } from '../animation/preview.ts';
 import { sampleTrack, type AnimationClip } from '../animation/clips.ts';
 import { decomposeTransform } from '../animation/authoring.ts';
 import { pathGeometryBounds } from '../geometry/material-gradient.ts';
@@ -7,6 +7,7 @@ import { pathData } from '../import/path.ts';
 import { IDENTITY, multiply, transform, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import type { EvaluatedWeightedPart } from '../rig/weighted.ts';
 import { evaluateRuntimeClip, type RuntimeArtboard, type RuntimeAsset, type RuntimeNode, type RuntimeWeightedBinding } from '../runtime/asset.ts';
+import { hexColor, solidColor } from '../scene/color.ts';
 import type { PaintStyle } from '../scene/types.ts';
 
 /** Output framing shared by animations and posters. Defaults: the artboard size and `0 0 width height`. */
@@ -158,6 +159,27 @@ function fitAffine(from: readonly Point[], to: readonly Point[]): Affine {
   return [a, b, c, d, e, f];
 }
 
+/** Shortest list containing both lists as subsequences. */
+function mergeOrders(a: readonly string[], b: readonly string[]): string[] {
+  const common = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+    common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+  }
+  const merged: string[] = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { merged.push(a[i]!); i++; j++; }
+    else if (common[i + 1]![j]! >= common[i]![j + 1]!) merged.push(a[i++]!);
+    else merged.push(b[j++]!);
+  }
+  return [...merged, ...a.slice(i), ...b.slice(j)];
+}
+
+interface PaintSamples {
+  /** `#rrggbb` per sample. */
+  readonly hex: readonly string[];
+  readonly alpha: number;
+}
 class Baker {
   private readonly defs: string[] = [];
   private readonly ids = new Map<string, string>();
@@ -241,6 +263,46 @@ class Baker {
     }
     return parts.join('');
   }
+  /** CSS colors per sample when animation changes this paint, else null. */
+  private colors(node: RuntimeNode, property: 'fill' | 'stroke'): PaintSamples | null {
+    const values = this.frames.map(frame => frame.artwork.get(node.id)?.[property]), rest = node.paint[property];
+    if (rest === null || values.every(value => value === undefined)) return null;
+    // Opacity written into the authored color never animates; keep it out of the interpolated value.
+    return { hex: values.map(value => hexColor(solidColor(value ?? rest)!.rgb)), alpha: solidColor(rest)!.alpha };
+  }
+  /** SVG cannot restack elements over time. Layers that never move keep one element; a moving layer gets one copy in
+   * each place it visits, and only the copy for the current order is displayed. */
+  private children(children: readonly RuntimeNode[]): string {
+    const moving = new Set(children.filter(child => this.frames.some(frame => frame.artwork.get(child.id)?.order)).map(child => child.id));
+    if (!moving.size) return children.map(child => this.node(child)).join('');
+    const still = children.filter(child => !moving.has(child.id)), markup = new Map(children.map(child => [child.id, this.node(child)]));
+    // Per frame, the moving layers found before each still layer (and after the last one).
+    const frames = this.frames.map(frame => {
+      const gaps: string[][] = [[]];
+      for (const { id } of drawOrder(children, frame.artwork)) if (moving.has(id)) gaps.at(-1)!.push(id); else gaps.push([]);
+      return gaps;
+    });
+    const times = this.keyTimes.split(';');
+    let body = '';
+    for (let gap = 0; gap <= still.length; gap++) {
+      let slots: string[] = [];
+      for (const frame of new Map(frames.map(gaps => [gaps[gap]!.join(' '), gaps[gap]!])).values()) slots = mergeOrders(slots, frame);
+      const shown = frames.map(gaps => {
+        let next = 0;
+        return slots.map(id => { const hit = gaps[gap]![next] === id; if (hit) next++; return hit; });
+      });
+      slots.forEach((id, slot) => {
+        const states = shown.map(frame => frame[slot] ? 'inline' : 'none');
+        const changes = states.flatMap((state, i) => i === 0 || state !== states[i - 1] ? [i] : []);
+        if (changes.length === 1 && states[0] === 'inline') { body += markup.get(id)!; return; }
+        body += `<g${states[0] === 'none' ? ' display="none"' : ''}>`
+          + (changes.length === 1 ? '' : `<animate attributeName="display" values="${changes.map(i => states[i]).join(';')}" keyTimes="${changes.map(i => times[i]).join(';')}" calcMode="discrete"${this.timing}/>`)
+          + `${markup.get(id)!}</g>`;
+      });
+      if (gap < still.length) body += markup.get(still[gap]!.id)!;
+    }
+    return body;
+  }
   /** One value per sample; a single unchanging value is emitted statically. */
   private animate(attribute: string, values: readonly string[]): string {
     if (values.every(v => v === values[0])) return '';
@@ -272,21 +334,30 @@ class Baker {
     if (node.clipPath !== null) attributes += ` clip-path="url(#${this.id(`clip:${node.clipPath}`)})"`;
     let children = this.animateMatrix('transform', samples.map(s => s.transform),this.pivots?.get(node.id))
       + this.animate('opacity', samples.map(s => scalar(s.opacity)));
-    if (node.kind === 'group') children += node.children.map(child => this.node(child)).join('');
-    else if (weighted) children += this.weightedParts(node.id);
-    else attributes += this.paint(node.paint) + ` d="${xml(this.path(node.commands))}"`;
+    if (node.kind === 'group') children += this.children(node.children);
+    else {
+      const fill = this.colors(node, 'fill'), stroke = this.colors(node, 'stroke');
+      if (weighted) children += this.weightedParts(node.id, { fill, stroke });
+      else {
+        const style = { ...node.paint, ...(fill ? { fill: fill.hex[0]!, fillOpacity: node.paint.fillOpacity * fill.alpha } : {}),
+          ...(stroke ? { stroke: stroke.hex[0]!, strokeOpacity: node.paint.strokeOpacity * stroke.alpha } : {}) };
+        attributes += this.paint(style) + ` d="${xml(this.path(node.commands))}"`;
+        children += (fill ? this.animate('fill', fill.hex) : '') + (stroke ? this.animate('stroke', stroke.hex) : '');
+      }
+    }
     return children ? `<${tag}${attributes}>${children}</${tag}>` : `<${tag}${attributes}/>`;
   }
 
   /** Deforming outlines: fixed M/C…/Z topology per part across every sample, so values interpolate. */
-  private weightedParts(nodeId: string): string {
+  private weightedParts(nodeId: string, colors: Readonly<Record<'fill' | 'stroke', PaintSamples | null>>): string {
     const binding = this.weighted.get(nodeId)!;
     const evaluations = this.frames.map(frame => frame.weightedLocal.get(nodeId)!.parts);
     return binding.parts.map((part, index) => {
       const rest = part.contours.map(ring => ring.map(sample => sample.point));
       const posed = evaluations.map(parts => parts[index]!);
       const values = posed.map(p => smoothPath(p.contours, rest).replace(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi, n => this.num(Number(n))));
-      let fill = xml(part.fill);
+      const color = part.gradient ? null : colors[part.layer ?? 'fill'], opacity = part.opacity * (color?.alpha ?? 1);
+      let fill = color ? color.hex[0]! : xml(part.fill);
       if (part.gradient) {
         const gradient = part.gradient, id = this.id(`material:${nodeId}:${index}`), points = rest.flat();
         const frames = posed.map((p: EvaluatedWeightedPart) => multiply(fitAffine(points, p.contours.flat()), gradient.transform));
@@ -294,7 +365,7 @@ class Baker {
           + ` x2="${scalar(gradient.x2)}" y2="${scalar(gradient.y2)}">${this.stops(gradient.stops)}${this.animateMatrix('gradientTransform', frames)}</linearGradient>`);
         fill = `url(#${id})`;
       }
-      return `<path fill="${fill}" fill-rule="evenodd"${part.opacity === 1 ? '' : ` fill-opacity="${scalar(part.opacity)}"`} stroke="none" d="${xml(values[0]!)}">${this.animate('d', values)}</path>`;
+      return `<path fill="${fill}" fill-rule="evenodd"${opacity === 1 ? '' : ` fill-opacity="${scalar(opacity)}"`} stroke="none" d="${xml(values[0]!)}">${this.animate('d', values)}${color ? this.animate('fill', color.hex) : ''}</path>`;
     }).join('');
   }
 }
@@ -334,13 +405,13 @@ function timeline(asset: RuntimeAsset, options: BakeOptions): BakeTimeline {
   return { board, clip, start, end, anchors: [...keys].sort((a, b) => a - b), jumps, fixedTimes: [...fixedTimes].sort((a, b) => a - b) };
 }
 
-interface Deviation { readonly geometry: number; readonly opacity: number }
+interface Deviation { readonly geometry: number; readonly opacity: number; readonly color: number }
 /** What SVG interpolation shows at weight `w` between frames `a` and `b`, versus the exact frame: rigid nodes
  * interpolate their decomposed components (composed through interpolated parents), weighted outlines their
  * points; geometry is the largest artboard-unit distance (rigid-path bbox corners, every outline sample),
- * opacity the largest local opacity difference. */
+ * opacity the largest local opacity difference, color the largest channel difference (0–255). */
 function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots: ReadonlyMap<string,Point>, a: AnimationPreview, b: AnimationPreview, w: number, exact: AnimationPreview): Deviation {
-  let geometry = 0, opacity = 0;
+  let geometry = 0, opacity = 0, color = 0;
   const lerp = (p: number, q: number) => p + (q - p) * w;
   const measure = (points: readonly Point[], interpolated: Affine, reference: Affine, exactPoints: readonly Point[] = points) => {
     for (let k = 0; k < points.length; k++) {
@@ -352,6 +423,10 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
     if (!node.visible) return;
     const va = a.artwork.get(node.id)!, vb = b.artwork.get(node.id)!, ve = exact.artwork.get(node.id)!;
     opacity = Math.max(opacity, Math.abs(lerp(va.opacity, vb.opacity) - ve.opacity));
+    for (const property of ['fill', 'stroke'] as const) if (va[property] !== undefined || vb[property] !== undefined || ve[property] !== undefined) {
+      const [p, q, r] = [va, vb, ve].map(value => solidColor(value[property] ?? node.paint[property])!.rgb) as [number, number, number];
+      for (const shift of [16, 8, 0]) color = Math.max(color, Math.abs(lerp(p >> shift & 255, q >> shift & 255) - (r >> shift & 255)));
+    }
     const pivot = pivots.get(node.id);
     const [p, q] = rigidParts([va.transform, vb.transform],pivot) as [RigidParts, RigidParts];
     const local = composeRigid({ x: lerp(p.x, q.x), y: lerp(p.y, q.y), rotation: lerp(p.rotation, q.rotation),
@@ -370,10 +445,12 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
     measure([{ x: box.x, y: box.y }, { x: box.x + box.width, y: box.y }, { x: box.x, y: box.y + box.height }, { x: box.x + box.width, y: box.y + box.height }], world, reference);
   };
   visit(board.scene.root, IDENTITY);
-  return { geometry, opacity };
+  return { geometry, opacity, color };
 }
 
 const CHECKS_PER_INTERVAL = 8;
+/** Adaptive samples may miss a color by this many of 255 levels; rounding alone can account for one. */
+const COLOR_TOLERANCE = 2;
 const MAX_SUBDIVISION = 4;
 /** A straight IK limb starts to bend infinitely fast (as √t), which needs far shorter spans just there. */
 const MAX_IK_SUBDIVISION = 12;
@@ -413,7 +490,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
       if (!Number.isFinite(d.geometry) || !Number.isFinite(d.opacity)) throw new Error('Could not measure SVG fidelity for this clip');
       if (d.geometry > geometry) { geometry = d.geometry; time = t; }
       opacity = Math.max(opacity, d.opacity);
-      if (options.tolerance !== undefined && (geometry > tolerance || opacity > opacityTolerance)) return false;
+      if (options.tolerance !== undefined && (geometry > tolerance || opacity > opacityTolerance || d.color > COLOR_TOLERANCE)) return false;
     }
     if (geometry > maxDeviation) { maxDeviation = geometry; worst = time; }
     maxOpacityDeviation = Math.max(maxOpacityDeviation, opacity);
@@ -452,7 +529,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
       retain(b);
     } else {
       // No track crosses a key inside this span. Equal endpoints then prove a held pose.
-      const held = clip.tracks.every(track => sampleTrack(track.keys, a.time) === sampleTrack(track.keys, time, jump));
+      const held = clip.tracks.every(track => sampleTrack(track.keys, a.time, false, track.property) === sampleTrack(track.keys, time, jump, track.property));
       if (held) retain({ time, frame: a.frame });
       else split(a, at(time, jump), Math.max(1, Math.ceil((time - a.time) * (options.fps ?? 30))));
     }

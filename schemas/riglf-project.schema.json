@@ -627,6 +627,53 @@
       ],
       "additionalProperties": false
     },
+    "colorKeyframe": {
+      "description": "0xRRGGBB as a whole number; colors mix per sRGB channel and their easing cannot overshoot.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "easing": {
+          "$ref": "#/$defs/easing"
+        }
+      },
+      "required": [
+        "time",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "orderKeyframe": {
+      "description": "Layers change places at the key, so easing is always stepped.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "easing": {
+          "const": "stepped"
+        }
+      },
+      "required": [
+        "time",
+        "value",
+        "easing"
+      ],
+      "additionalProperties": false
+    },
     "opacityKeyframe": {
       "type": "object",
       "properties": {
@@ -822,6 +869,69 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/opacityKeyframe"
+              },
+              "minItems": 1,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "target",
+            "id",
+            "property",
+            "keys"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Fill or stroke color; the codec requires an authored solid color.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "const": "artwork"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "property": {
+              "enum": [
+                "fill",
+                "stroke"
+              ]
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/colorKeyframe"
+              },
+              "minItems": 1,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "target",
+            "id",
+            "property",
+            "keys"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Draw order: whole layers forward (positive) or back among siblings.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "const": "artwork"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "property": {
+              "const": "order"
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/orderKeyframe"
               },
               "minItems": 1,
               "maxItems": 100000

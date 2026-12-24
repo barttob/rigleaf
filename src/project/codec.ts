@@ -1,5 +1,5 @@
 import { animationDefaults } from '../animation/authoring.ts';
-import { compileAnimation, isPivotProperty, isUnitProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y } from '../animation/clips.ts';
+import { compileAnimation, isPivotProperty, isSettledProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y, valueProblem } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
@@ -12,6 +12,7 @@ import { evaluateRigid } from '../rig/binding.ts';
 import type { RigidBinding } from '../rig/binding.ts';
 import { evaluateWeighted } from '../rig/weighted.ts';
 import type { WeightedBinding, WeightedPart } from '../rig/weighted.ts';
+import { COLOR_NAMES } from '../scene/color.ts';
 import type { GradientCoordinate, GroupNode, PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, PROJECT_FORMAT, PROJECT_VERSION } from './types.ts';
 import type { ProjectArtboard, ProjectEditor, ProjectFile } from './types.ts';
@@ -27,7 +28,6 @@ export const PROJECT_LIMITS = Object.freeze({
   topologyWork: 8_388_608, reservations: 50_000, coordinate: 1_000_000_000,
 });
 const FORBIDDEN: Readonly<Record<string, true>> = { ['__proto__']: true, prototype: true, constructor: true } as const;
-const NAMES = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgrey darkgreen darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray grey green greenyellow honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent').split(' '));
 function fail(path: string, message: string): never { throw new Error(`${path}: ${message}`); }
 function checked<T>(path: string, run: () => T): T {
   try { return run(); } catch (error) { return fail(path, error instanceof Error ? error.message : String(error)); }
@@ -180,7 +180,7 @@ function freeze<T>(value: T): T {
 /** Restricted solid grammar, independent of DOM/CSS parsers; never accepts resource syntax. */
 function solid(value: unknown, path: string): string {
   const raw = text(value, path, 256), lower = raw.toLowerCase();
-  if (NAMES.has(lower) || /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(raw)) return raw;
+  if (COLOR_NAMES.has(lower) || /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(raw)) return raw;
   const match = /^(rgb|rgba|hsl|hsla)\(([\d\s.,%+eE/\-a-z]+)\)$/i.exec(raw);
   if (!match) fail(path, 'Expected a safe solid hex, named, rgb/rgba or hsl/hsla paint; resources, variables, escapes and context paints are forbidden');
   const body = match[2]!.trim();
@@ -510,13 +510,14 @@ class Reader {
         const target = choice(t.target, `${loc}.target`, ['bone','artwork']), targetId = id(t.id, `${loc}.id`);
         if (target === 'bone') reference(targetId, this.bones, `${loc}.id`);
         else if (!this.nodes.has(targetId)) fail(`${loc}.id`, `Unknown artwork target ${targetId}`);
-        const property = choice(t.property, `${loc}.property`, target === 'bone' ? ['x','y','rotation','scaleX','scaleY','ikMix'] as const : ['x','y','rotation','scaleX','scaleY','opacity'] as const);
+        const property = choice(t.property, `${loc}.property`, target === 'bone' ? ['x','y','rotation','scaleX','scaleY','ikMix'] as const : ['x','y','rotation','scaleX','scaleY','opacity','fill','stroke','order'] as const);
         unique(`${target}:${targetId}:${property}`, used, loc);
         let previous = -1;
         const keys = array(t.keys, `${loc}.keys`, PROJECT_LIMITS.keys).map((value, k): Keyframe => {
           const keyAt = `${loc}.keys[${k}]`, key = fields(value, keyAt, ['time','value'], ['easing']);
           this.budget.add('keys', 1, keyAt, 'animation key');
-          const time = num(key.time, `${keyAt}.time`, 0, duration), v = num(key.value, `${keyAt}.value`, isUnitProperty(property) ? 0 : -Infinity, isUnitProperty(property) ? 1 : Infinity);
+          const time = num(key.time, `${keyAt}.time`, 0, duration), v = num(key.value, `${keyAt}.value`), problem = valueProblem(property, v);
+          if (problem) fail(`${keyAt}.value`, problem);
           if (time <= previous) fail(`${keyAt}.time`, 'Key times must increase strictly');
           previous = time;
           if (!Object.hasOwn(key, 'easing')) return { time, value: v };
@@ -525,7 +526,7 @@ class Reader {
           else {
             const e = fields(key.easing, `${keyAt}.easing`, ['kind','x1','y1','x2','y2']);
             easing = { kind: choice(e.kind, `${keyAt}.easing.kind`, ['cubic']), x1: num(e.x1, `${keyAt}.easing.x1`, 0, 1), y1: num(e.y1, `${keyAt}.easing.y1`, MIN_EASING_Y, MAX_EASING_Y), x2: num(e.x2, `${keyAt}.easing.x2`, 0, 1), y2: num(e.y2, `${keyAt}.easing.y2`, MIN_EASING_Y, MAX_EASING_Y) };
-            if (isUnitProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, `${property === 'ikMix' ? 'IK blend' : 'Opacity'} easing cannot overshoot`);
+            if (isSettledProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) fail(`${keyAt}.easing`, `${property === 'ikMix' ? 'IK blend' : property === 'opacity' ? 'Opacity' : 'Color'} easing cannot overshoot`);
           }
           return { time, value: v, easing };
         });
@@ -537,7 +538,7 @@ class Reader {
           return { target, id: targetId, property, keys, pivot: { x: coordinate(point.x, `${at}.x`), y: coordinate(point.y, `${at}.y`) } };
         }
         if (target === 'bone') {
-          if (property === 'opacity') fail(`${loc}.property`, 'Bones do not have opacity');
+          if (property === 'opacity' || property === 'fill' || property === 'stroke' || property === 'order') fail(`${loc}.property`, 'Bones have no opacity, color or draw order');
           return { target, id: targetId, property, keys };
         }
         if (property === 'ikMix') fail(`${loc}.property`, 'Only bones have an IK blend');

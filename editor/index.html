@@ -161,8 +161,9 @@
               <button type="button" id="timeline-locate" title="Frame the selected artwork bounds, even outside the artboard">Locate</button>
             </div>
             <div class="timeline-row">
-              <label>Channel <select id="timeline-property"><option value="x">Local X</option><option value="y">Local Y</option><option value="rotation">Rotation (degrees)</option><option value="scaleX">Scale X</option><option value="scaleY">Scale Y</option><option value="opacity">Opacity</option><option value="ikMix">IK blend (0–1)</option></select></label>
+              <label>Channel <select id="timeline-property"><option value="x">Local X</option><option value="y">Local Y</option><option value="rotation">Rotation (degrees)</option><option value="scaleX">Scale X</option><option value="scaleY">Scale Y</option><option value="opacity">Opacity</option><option value="fill">Fill color</option><option value="stroke">Stroke color</option><option value="order">Draw order (layers forward)</option><option value="ikMix">IK blend (0–1)</option></select></label>
               <label>Value <input id="timeline-key-value" type="number" step="any" value="0" aria-label="Key value" aria-describedby="timeline-value-note timeline-override"></label>
+              <label id="timeline-color-row" hidden>Color <input id="timeline-key-color" type="color" aria-label="Key color" aria-describedby="timeline-override"></label>
               <button id="timeline-insert-key" type="button" title="Record only this channel at the playhead. Type a value to override the current motion.">Key channel</button>
               <span id="timeline-insertion-frame"></span>
             </div>

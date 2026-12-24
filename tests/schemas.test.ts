@@ -98,6 +98,38 @@ test('IK validates in project files and only in version 3 player assets', () => 
   assert.throws(() => decodeRuntimeAsset(JSON.stringify(asset)), /bones\[1\]\.ik: IK requires runtime version 3/);
 });
 
+test('color and draw-order tracks validate alike in schemas and codecs, and need a version 3 player asset', () => {
+  const project = armProject(), board = project.artboards[0]!;
+  const tracks = [
+    { target: 'artwork' as const, id: 'node-1', property: 'fill' as const, keys: [{ time: 0, value: 0 }, { time: 1, value: 0xffffff }] },
+    { target: 'artwork' as const, id: 'node-2', property: 'order' as const, keys: [{ time: 0, value: -2, easing: 'stepped' as const }] },
+  ];
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, clips: [{ id: 'clip-1', name: 'Look', duration: 2, tracks }] } }] };
+  const file = JSON.parse(encodeProject(authored)), asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(authored)));
+  assert.equal(asset.version, 3);
+  for (const [doc, clip, validate, decode] of [
+    [file, file.artboards[0].document.clips[0], validateProject, decodeProject], [asset, asset.artboards[0].clips[0], validateRuntime, decodeRuntimeAsset],
+  ] as const) {
+    assert.deepEqual(validate(doc), []);
+    decode(JSON.stringify(doc));
+    const valid = clip.tracks;
+    for (const [track, message] of [
+      [{ ...valid[0], keys: [{ time: 0, value: 0x1000000 }] }, /keys\[0\]\.value: Colors/], [{ ...valid[0], keys: [{ time: 0, value: 1.5 }] }, /keys\[0\]\.value: Colors/],
+      [{ ...valid[1], keys: [{ time: 0, value: 0.5, easing: 'stepped' }] }, /keys\[0\]\.value: Draw order/], [{ ...valid[1], keys: [{ time: 0, value: 1 }] }, /stepped easing/],
+      [{ ...valid[1], target: 'bone', id: 'bone-1' }, /property/],
+    ] as const) {
+      clip.tracks = [track];
+      assert.ok(validate(doc).length, JSON.stringify(track));
+      assert.throws(() => decode(JSON.stringify(doc)), message);
+    }
+    clip.tracks = [{ ...valid[0], id: 'node-2' }];
+    assert.throws(() => decode(JSON.stringify(doc)), /no solid fill color/, 'The hand is painted with a gradient');
+    clip.tracks = valid;
+  }
+  asset.version = 2;
+  assert.throws(() => decodeRuntimeAsset(JSON.stringify(asset)), /tracks\[0\]\.property: This channel requires runtime version 3/);
+});
+
 test('both schemas and codecs restrict pivots to bounded artwork rotation and scale centers', () => {
   const project = JSON.parse(encodeProject(armProject())), runtime = JSON.parse(armAssetJson());
   for (const [file, doc, validate, decode] of [

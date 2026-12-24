@@ -1,5 +1,6 @@
 import { transform } from '../math/affine.ts';
 import type { Affine, Point } from '../math/affine.ts';
+import { mixColor } from '../scene/color.ts';
 
 /** Absolute parent-local TRS values. Rotation is unwrapped radians, never shortest-path. */
 export interface TransformValues {
@@ -9,15 +10,40 @@ export interface TransformValues {
   readonly scaleX: number;
   readonly scaleY: number;
 }
-export interface ArtworkValues extends TransformValues { readonly opacity: number }
+export interface ArtworkValues extends TransformValues {
+  readonly opacity: number;
+  /** 0xRRGGBB; only on shapes whose authored fill/stroke is a solid color. */
+  readonly fill?: number;
+  readonly stroke?: number;
+  /** Layers moved forward (positive) or back among siblings; absent means the authored order. */
+  readonly order?: number;
+}
 export interface BoneValues extends TransformValues {
   /** Only on the lower bone of an IK limb: 0 shows the bones' rotations, 1 is fully IK. */
   readonly ikMix?: number;
 }
 export type ChannelProperty = keyof ArtworkValues | keyof BoneValues;
-/** Channels confined to 0–1, including while easing. */
+export function isTransformProperty(property: string): property is keyof TransformValues {
+  return properties.includes(property);
+}
+export function isColorProperty(property: string): property is 'fill' | 'stroke' {
+  return property === 'fill' || property === 'stroke';
+}
+/** Channels confined to 0–1. */
 export function isUnitProperty(property: string): property is 'opacity' | 'ikMix' {
   return property === 'opacity' || property === 'ikMix';
+}
+/** Opacity, IK blend and colors cannot leave their range, so their curves settle at the key instead of overshooting. */
+export function isSettledProperty(property: string): property is 'opacity' | 'ikMix' | 'fill' | 'stroke' {
+  return isUnitProperty(property) || isColorProperty(property);
+}
+export const MAX_DRAW_ORDER = 10_000;
+/** Why a finite value cannot be keyed on this channel, or null. */
+export function valueProblem(property: string, value: number): string | null {
+  if (isUnitProperty(property)) return value < 0 || value > 1 ? `${property === 'ikMix' ? 'IK blend' : 'Animation opacity'} must be within 0–1` : null;
+  if (isColorProperty(property)) return Number.isInteger(value) && value >= 0 && value <= 0xffffff ? null : 'Colors must be whole numbers from 0 to 16777215 (0xRRGGBB)';
+  if (property === 'order') return Number.isInteger(value) && Math.abs(value) <= MAX_DRAW_ORDER ? null : `Draw order must be a whole number of layers within ±${MAX_DRAW_ORDER}`;
+  return null;
 }
 /** Baselines are explicit, not the editor's transient Pose state. */
 export interface AnimationDefaults {
@@ -113,7 +139,8 @@ function finite(value: number): void {
 }
 function validValue(property: string, value: number): void {
   finite(value);
-  if (isUnitProperty(property) && (value < 0 || value > 1)) throw new Error(`${property === 'ikMix' ? 'IK blend' : 'Animation opacity'} must be within 0–1`);
+  const problem = valueProblem(property, value);
+  if (problem) throw new Error(problem);
 }
 function copyValues<T extends TransformValues>(values: T): T {
   for (const property of properties) finite(values[property as keyof TransformValues]);
@@ -122,13 +149,15 @@ function copyValues<T extends TransformValues>(values: T): T {
 /** Curve heights below 0 dip before moving and above 1 overshoot; elapsed time always stays within 0–1. */
 export const MIN_EASING_Y = -1;
 export const MAX_EASING_Y = 2;
-/** Opacity and IK blend cannot leave 0–100%, so their curves settle at the key instead of overshooting. */
+/** The closest easing a channel supports: layers change places at a key, never in between. */
 export function easingFor(property: ChannelProperty, easing: Easing): Easing {
-  if (!isUnitProperty(property) || typeof easing === 'string') return easing;
+  if (property === 'order') return 'stepped';
+  if (!isSettledProperty(property) || typeof easing === 'string') return easing;
   const unit = (value: number): number => Math.max(0, Math.min(1, value));
   return { ...easing, y1: unit(easing.y1), y2: unit(easing.y2) };
 }
 function copyEasing(easing: Easing | undefined, property: string): Easing {
+  if (property === 'order' && easing !== 'stepped') throw new Error('Draw order keys must use stepped easing');
   if (easing === undefined || easing === 'linear') return 'linear';
   if (easing === 'stepped') return easing;
   if (easing.kind !== 'cubic') throw new Error('Unknown animation easing');
@@ -138,8 +167,8 @@ function copyEasing(easing: Easing | undefined, property: string): Easing {
     throw new Error(`Cubic easing control Y must be within ${MIN_EASING_Y}–${MAX_EASING_Y}`);
   }
   // Unit ordinates keep interpolation within the key range.
-  if (isUnitProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) {
-    throw new Error(`${property === 'ikMix' ? 'IK blend' : 'Opacity'} easing cannot overshoot; control Y must be within 0–1`);
+  if (isSettledProperty(property) && [easing.y1, easing.y2].some(value => value < 0 || value > 1)) {
+    throw new Error(`${property === 'ikMix' ? 'IK blend' : property === 'opacity' ? 'Opacity' : 'Color'} easing cannot overshoot; control Y must be within 0–1`);
   }
   return Object.freeze({ ...easing });
 }
@@ -198,8 +227,9 @@ export function sameKeyTime(a: number, b: number): boolean {
   return Math.abs(a - b) <= 1e-9;
 }
 
-/** A mirrored scale has no continuous path through zero, so it switches at its key. */
+/** A mirrored scale has no continuous path through zero, so it switches at its key. Draw order always does. */
 export function stepSignChanges(property: ChannelProperty, keys: readonly Keyframe[]): Keyframe[] {
+  if (property === 'order') return keys.map(key => key.easing === 'stepped' ? key : { ...key, easing: 'stepped' });
   if (property !== 'scaleX' && property !== 'scaleY') return [...keys];
   return keys.map((key, i) => {
     const next = keys[i + 1];
@@ -208,7 +238,8 @@ export function stepSignChanges(property: ChannelProperty, keys: readonly Keyfra
 }
 
 /** Preserve the segment when recording an unchanged playback sample. */
-export function insertSample(keys: readonly Keyframe[], key: Keyframe): Keyframe[] {
+export function insertSample(keys: readonly Keyframe[], key: Keyframe, property?: ChannelProperty): Keyframe[] {
+  const color = property !== undefined && isColorProperty(property);
   const result = [...keys];
   let index = result.findIndex(item => item.time >= key.time || sameKeyTime(item.time, key.time));
   if (index < 0) index = result.length;
@@ -221,7 +252,7 @@ export function insertSample(keys: readonly Keyframe[], key: Keyframe): Keyframe
     return result;
   }
   if (before && after && before.easing && before.easing !== 'linear'
-      && key.value === sample(keys, key.time)) {
+      && key.value === sample(keys, key.time, false, color)) {
     const curve = before.easing;
     if (curve === 'stepped') key = { ...key, easing: curve };
     else {
@@ -239,7 +270,7 @@ export function insertSample(keys: readonly Keyframe[], key: Keyframe): Keyframe
       const cuts = [{ u: t, time: key.time, value: key.value }];
       if (!fits) for (const u of [...(free ? turningPoints(curve) : []), 0.5]) {
         const at = time(u);
-        if (![before.time, after.time, ...cuts.map(cut => cut.time)].some(other => sameKeyTime(other, at))) cuts.push({ u, time: at, value: sample(keys, at) });
+        if (![before.time, after.time, ...cuts.map(cut => cut.time)].some(other => sameKeyTime(other, at))) cuts.push({ u, time: at, value: sample(keys, at, false, color) });
       }
       if (cuts.length > 1) {
         cuts.sort((a, b) => a.u - b.u);
@@ -259,7 +290,7 @@ export function insertSample(keys: readonly Keyframe[], key: Keyframe): Keyframe
   result.splice(index, 0, key);
   return result;
 }
-function sample(keys: readonly Keyframe[], time: number, beforeKey = false): number {
+function sample(keys: readonly Keyframe[], time: number, beforeKey = false, color = false): number {
   const first = keys[0]!, last = keys[keys.length - 1]!;
   if (time <= first.time) return first.value;
   if (time > last.time || (time === last.time && !beforeKey)) return last.value;
@@ -273,13 +304,14 @@ function sample(keys: readonly Keyframe[], time: number, beforeKey = false): num
   const a = keys[low]!, b = keys[high]!;
   if (time === b.time) return a.easing === 'stepped' ? a.value : b.value;
   const progress = ease((time - a.time) / (b.time - a.time), a.easing);
-  return (1 - progress) * a.value + progress * b.value;
+  return color ? mixColor(a.value, b.value, progress) : (1 - progress) * a.value + progress * b.value;
 }
 
-/** The exact per-track interpolation playback uses, for editors that draw value curves. Keys must be sorted. */
-export function sampleTrack(keys: readonly Keyframe[], time: number, beforeKey = false): number {
+/** The exact per-track interpolation playback uses, for editors that draw value curves. Keys must be sorted.
+ * Color tracks need their `property`, because packed colors mix per channel. */
+export function sampleTrack(keys: readonly Keyframe[], time: number, beforeKey = false, property?: ChannelProperty): number {
   if (!keys.length) throw new Error('A track needs at least one key');
-  return sample(keys, time, beforeKey);
+  return sample(keys, time, beforeKey, property !== undefined && isColorProperty(property));
 }
 
 /** Validate/copy once; seeking never mutates authored keys, defaults or prior results. */
@@ -290,7 +322,7 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
     return [id, copyValues(value)] as const;
   }));
   const artwork = new Map(Object.entries(animation.defaults.artwork).map(([id, value]) => {
-    validValue('opacity', value.opacity);
+    for (const property of ['opacity', 'fill', 'stroke', 'order'] as const) if (value[property] !== undefined) validValue(property, value[property]);
     return [id, copyValues(value)] as const;
   }));
   const ids = new Set<string>();
@@ -321,7 +353,9 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
       if (!targets.has(track.id)) throw new Error(`Unknown ${track.target} animation target: ${track.id}`);
       if (track.target === 'bone' && track.property === 'ikMix') {
         if (bones.get(track.id)!.ikMix === undefined) throw new Error(`Bone ${track.id} has no IK to blend`);
-      } else if (!properties.includes(track.property) && !(track.target === 'artwork' && track.property === 'opacity')) {
+      } else if (track.target === 'artwork' && isColorProperty(track.property)) {
+        if (artwork.get(track.id)![track.property] === undefined) throw new Error(`Artwork ${track.id} has no solid ${track.property} color to animate`);
+      } else if (!isTransformProperty(track.property) && !(track.target === 'artwork' && (track.property === 'opacity' || track.property === 'order'))) {
         throw new Error('Unsupported animation property');
       }
       if ('pivot' in track) {
@@ -364,11 +398,11 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
       const time = loop ? (remainder < 0 ? remainder + duration : remainder === 0 ? 0 : remainder)
         : Math.max(0, Math.min(duration, seconds));
       const boneValues: Record<string, { -readonly [K in keyof BoneValues]: BoneValues[K] }> = Object.create(null);
-      const artValues: Record<string, { -readonly [K in keyof ArtworkValues]: number }> = Object.create(null);
+      const artValues: Record<string, { -readonly [K in keyof ArtworkValues]: ArtworkValues[K] }> = Object.create(null);
       for (const [id, value] of bones) boneValues[id] = { ...value };
       for (const [id, value] of artwork) artValues[id] = { ...value };
       for (const track of tracks) {
-        const value = sample(track.keys, time, beforeKey);
+        const value = sample(track.keys, time, beforeKey, isColorProperty(track.property));
         if (track.target === 'bone') boneValues[track.id]![track.property] = value;
         else artValues[track.id]![track.property] = value;
       }
@@ -394,7 +428,7 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
   }));
 }
 
-/** Blend absolute values. Rotation follows authored turns and reflections switch at the midpoint.
+/** Blend absolute values. Rotation follows authored turns; reflections and draw order switch at the midpoint.
  * `weight` 0 = `from`, 1 = `to`; time is `to`'s. */
 export function blendClipValues(from: ClipValues, to: ClipValues, weight: number): ClipValues {
   finite(weight);
@@ -416,7 +450,11 @@ export function blendClipValues(from: ClipValues, to: ClipValues, weight: number
   }
   for (const [id, b] of Object.entries(to.artwork)) {
     const a = source(from.artwork, id);
-    artwork[id] = { ...trs(a, b), opacity: lerp(a.opacity, b.opacity) };
+    const order = (w < 0.5 ? a : b).order;
+    artwork[id] = { ...trs(a, b), opacity: lerp(a.opacity, b.opacity),
+      ...(b.fill === undefined ? {} : { fill: mixColor(a.fill ?? b.fill, b.fill, w) }),
+      ...(b.stroke === undefined ? {} : { stroke: mixColor(a.stroke ?? b.stroke, b.stroke, w) }),
+      ...(order === undefined ? {} : { order }) };
   }
   return Object.freeze({ time: to.time, bones, artwork });
 }

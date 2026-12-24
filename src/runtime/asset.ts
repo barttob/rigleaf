@@ -12,6 +12,7 @@ import type { GradientCoordinate, PaintStyle, SceneNode } from '../scene/types.t
 
 export const RUNTIME_FORMAT = 'riglf-runtime';
 export const RUNTIME_VERSION = 3;
+const VERSION_3_CHANNELS: readonly unknown[] = ['ikMix', 'fill', 'stroke', 'order'];
 
 interface RuntimeNodeBase {
   readonly id: string;
@@ -85,7 +86,7 @@ export interface RuntimeArtboard {
 /** Playback-only asset: no editor state, history, authoring metadata or original SVG source. */
 export interface RuntimeAsset {
   readonly format: typeof RUNTIME_FORMAT;
-  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK. */
+  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK, color and draw-order tracks. */
   readonly version: 1 | 2 | typeof RUNTIME_VERSION;
   readonly name: string;
   readonly artboards: readonly RuntimeArtboard[];
@@ -204,6 +205,11 @@ function validate(value: unknown): RuntimeAsset {
     if (version < RUNTIME_VERSION && isRecord(board.rig) && Array.isArray(board.rig.bones)) for (const [index, bone] of board.rig.bones.entries()) {
       if (isRecord(bone) && Object.hasOwn(bone, 'ik')) fail(`${path}.rig.bones[${index}].ik`, `IK requires runtime version ${RUNTIME_VERSION}`);
     }
+    if (version < RUNTIME_VERSION && Array.isArray(board.clips)) for (const [i, clip] of board.clips.entries()) {
+      if (isRecord(clip) && Array.isArray(clip.tracks)) for (const [j, track] of clip.tracks.entries()) {
+        if (isRecord(track) && VERSION_3_CHANNELS.includes(track.property)) fail(`${path}.clips[${i}].tracks[${j}].property`, `This channel requires runtime version ${RUNTIME_VERSION}`);
+      }
+    }
     if (typeof board.name !== 'string' || !board.name.trim() || board.name.length > 65_536) fail(`${path}.name`, 'Expected a nonempty name');
     const doc = check(hydrate(board, path), path), result = runtimeArtboard(board.id, board.name, doc);
     boards.set(result, doc);
@@ -217,7 +223,8 @@ function validate(value: unknown): RuntimeAsset {
 /** Compile a validated project into a playback asset. The project is read, never mutated;
  * the result shares no mutable structure with it. */
 export function compileRuntimeAsset(project: ProjectFile): RuntimeAsset {
-  const version = project.artboards.some(board => board.document.rig.bones.some(bone => bone.ik)) ? RUNTIME_VERSION
+  const version = project.artboards.some(({ document }) => document.rig.bones.some(bone => bone.ik)
+    || document.clips.some(clip => clip.tracks.some(track => VERSION_3_CHANNELS.includes(track.property)))) ? RUNTIME_VERSION
     : project.artboards.some(board => board.document.clips.some(clip => clip.events !== undefined)) ? 2 : 1;
   return validate(JSON.parse(stringifyBounded({ format: RUNTIME_FORMAT, version, name: project.name,
     artboards: project.artboards.map(board => runtimeArtboard(board.id, board.name, board.document)) })));

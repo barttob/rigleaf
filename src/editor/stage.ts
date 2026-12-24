@@ -1,4 +1,4 @@
-import type { AnimationPreview } from '../animation/preview.ts';
+import { drawOrder, type AnimationPreview, type PreviewArtwork } from '../animation/preview.ts';
 import { parsePath, pathData } from '../import/path.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { gradientTrianglePaths, pathGeometryBounds } from '../geometry/material-gradient.ts';
@@ -111,7 +111,8 @@ function gradientElement(document: Document, definition: SceneLinearGradient, id
 }
 
 const previewImages = new WeakMap<SvgScene, Map<string, string>>();
-const drawnFrames = new WeakMap<SVGGElement, WeightedEvaluation>();
+type Tint = Pick<PreviewArtwork, 'fill' | 'stroke'>;
+const drawnFrames = new WeakMap<SVGGElement, { readonly frame: WeightedEvaluation; readonly fill: string | undefined; readonly stroke: string | undefined }>();
 const restPoints = new WeakMap<WeightedPart, readonly (readonly Point[])[]>();
 function restRings(part: WeightedPart): readonly (readonly Point[])[] {
   let rings = restPoints.get(part);
@@ -168,6 +169,9 @@ function sceneImage(scene: SvgScene, background: string): string {
 }
 
 interface StageNode {
+  /** Authored paint as rendered, restored when an animated color ends. */
+  readonly fill: string;
+  readonly stroke: string;
   element: SVGGraphicsElement;
   readonly visible: boolean;
   readonly locked: boolean;
@@ -271,6 +275,9 @@ export class ArtworkStage {
   private meshVisible = false;
   private weightedFrames = new Map<string, WeightedEvaluation>();
   private animationPreview: AnimationPreview | null = null;
+  /** Layers and groups whose elements currently differ from the authored colors or order. */
+  private readonly tinted = new Set<string>();
+  private readonly restacked = new Set<string>();
   private readonly originalPaths = new Map<string, SVGGraphicsElement>();
   private readonly observer: ResizeObserver;
   private readonly window: Window & typeof globalThis;
@@ -530,7 +537,9 @@ export class ArtworkStage {
         for (const [id, node] of this.nodes) {
           transform(node.element, artwork.local(id), id);
           node.element.setAttribute('opacity', String(node.opacity));
+          this.tint(id, node, {});
         }
+        this.restack(new Map());
       }
     } else {
       if (previous === null && (this.drag || this.weightStroke)) {
@@ -542,19 +551,43 @@ export class ArtworkStage {
         if (!node) throw new Error(`Unknown animation artwork layer: ${id}`);
         transform(node.element, value.transform, id);
         node.element.setAttribute('opacity', String(value.opacity));
+        this.tint(id, node, value);
       }
+      this.restack(frame.artwork);
       for (const [id, evaluation] of frame.weightedLocal) {
         const element = this.nodes.get(id)?.element;
         if (!element || element.dataset.weighted !== 'true' || element.children.length !== evaluation.parts.length) {
           throw new Error(`Invalid animation weighted layer: ${id}`);
         }
-        this.renderWeightedParts(element as SVGGElement, evaluation, this.weighted.get(id)!);
+        this.renderWeightedParts(element as SVGGElement, evaluation, this.weighted.get(id)!, frame.artwork.get(id));
       }
       this.weightedFrames = new Map(frame.weighted);
     }
     this.renderMesh();
     this.renderSelection();
     this.renderCursor();
+  }
+
+  /** Weighted layers paint their own parts; see `renderWeightedParts`. */
+  private tint(id: string, node: StageNode, look: Tint): void {
+    if (!node.path || node.element.dataset.weighted === 'true' || !(look.fill || look.stroke || this.tinted.has(id))) return;
+    node.element.setAttribute('fill', look.fill ?? node.fill);
+    node.element.setAttribute('stroke', look.stroke ?? node.stroke);
+    if (look.fill || look.stroke) this.tinted.add(id); else this.tinted.delete(id);
+  }
+
+  private restack(artwork: AnimationPreview['artwork']): void {
+    const visit = (group: SceneNode): void => {
+      if (group.kind !== 'group') return;
+      const children = drawOrder(group.children, artwork), moved = children !== group.children;
+      if (moved || this.restacked.has(group.id)) {
+        const parent = this.nodes.get(group.id)!.element, elements = children.map(child => this.nodes.get(child.id)!.element);
+        if (elements.some((element, index) => parent.children[index] !== element)) parent.append(...elements);
+        if (moved) this.restacked.add(group.id); else this.restacked.delete(group.id);
+      }
+      group.children.forEach(visit);
+    };
+    if (this.scene) visit(this.scene.root);
   }
 
   /** Layers whose current pose deforms badly. Bind-time notes stay beside the binding controls. */
@@ -718,9 +751,10 @@ export class ArtworkStage {
 
   /** Definitions live inside their owning override, so unbind, replacement, scene
    * reset and disposal remove every patch/clip ID without a second resource registry. */
-  private renderWeightedParts(group: SVGGElement, frame: WeightedEvaluation, binding: WeightedBinding): void {
+  private renderWeightedParts(group: SVGGElement, frame: WeightedEvaluation, binding: WeightedBinding, look: Tint = {}): void {
     // Artwork that did not move comes back as the same frame.
-    if (drawnFrames.get(group) === frame) return;
+    const drawn = drawnFrames.get(group);
+    if (drawn?.frame === frame && drawn.fill === look.fill && drawn.stroke === look.stroke) return;
     drawnFrames.delete(group);
     const document = this.svg.ownerDocument;
     const elements: SVGElement[] = [];
@@ -731,7 +765,7 @@ export class ArtworkStage {
       if (!part.gradient) {
         const path = svgElement(document, 'path');
         path.setAttribute('d', data);
-        path.setAttribute('fill', part.fill);
+        path.setAttribute('fill', look[part.layer ?? 'fill'] ?? part.fill);
         path.setAttribute('fill-rule', 'evenodd');
         path.setAttribute('fill-opacity', String(part.opacity));
         path.setAttribute('stroke', 'none');
@@ -911,7 +945,7 @@ export class ArtworkStage {
       elements.push(layer);
     }
     group.replaceChildren(...elements);
-    drawnFrames.set(group, frame);
+    drawnFrames.set(group, { frame, fill: look.fill, stroke: look.stroke });
   }
 
 
@@ -1039,7 +1073,8 @@ export class ArtworkStage {
       const locked = parentLocked || node.locked;
       if (locked) element.setAttribute('pointer-events', 'none');
       const clipped = parentClipped || node.clipPath !== null;
-      nodes.set(node.id, { element, visible, locked, parentId, transform: node.transform, opacity: node.opacity, path: node.kind === 'path', clipped });
+      nodes.set(node.id, { element, visible, locked, parentId, transform: node.transform, opacity: node.opacity, path: node.kind === 'path', clipped,
+        fill: element.getAttribute('fill')!, stroke: element.getAttribute('stroke')! });
       if (node.kind === 'group') {
         for (const child of node.children) element.append(build(child, visible, locked, node.id, clipped));
       } else {
@@ -1069,6 +1104,8 @@ export class ArtworkStage {
     const replacedCanvas = this.fitted && this.scene && this.scene.root.children !== scene.root.children &&
       (this.scene.width !== scene.width || this.scene.height !== scene.height);
     this.clearLocateGhost();
+    this.tinted.clear();
+    this.restacked.clear();
     this.scene = scene;
     this.animationPreview = null;
     this.selectedIds = reset ? [] : this.selectedIds.filter(id => nodes.has(id));

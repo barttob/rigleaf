@@ -68,4 +68,4 @@ To start, prompt **“Implement roadmap step 01 only.”** After each step, stop
 
 ## After the first release
 
-Two-bone IK with a target, bend direction and keyable IK/rotation blend is implemented. Later features include other constraints, improved automatic weights, Bézier editing and other drawing tools, fill animation once both exporters agree, and eventually state machines. Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats do not block the first release.
+Two-bone IK with a target, bend direction and keyable IK/rotation blend, and fill/stroke color and draw-order tracks are implemented. Later features include other constraints, improved automatic weights, Bézier editing and other drawing tools, gradient animation, and eventually state machines. Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats do not block the first release.

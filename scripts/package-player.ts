@@ -1,8 +1,9 @@
-import { build } from 'esbuild';
+import { build, type Plugin } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 async function filesIn(directory: string): Promise<string[]> {
@@ -23,12 +24,18 @@ async function publish(directory: string, files: ReadonlyMap<string, Uint8Array>
   for (const name of await filesIn(directory)) if (!files.has(name) && !name.endsWith('.tmp')) await rm(join(directory, name), { force: true });
 }
 
+/** Playback reads stored outlines and never unions strokes, but Clipper is CommonJS, so esbuild keeps it in case loading
+ * it has side effects. It has none; marking that drops it unless playback code starts to call it. */
+const dropUnusedClipper: Plugin = { name: 'drop-unused-clipper', setup(bundle) {
+  bundle.onResolve({ filter: /^clipper-lib$/ }, () => ({ path: fileURLToPath(import.meta.resolve('clipper-lib')), sideEffects: false }));
+} };
+
 /** Builds packages/player: minified ESM (shared chunk, React external) plus declarations. */
 export async function packagePlayer(): Promise<{ readonly bytes: number; readonly gzip: number }> {
   const dist = resolve('packages/player/dist');
   const output = await build({ entryPoints: { index: 'src/player/index.ts', react: 'src/player/react.ts' }, bundle: true, splitting: true,
     format: 'esm', target: 'es2023', minify: true, sourcemap: true, external: ['react'], outdir: dist, write: false,
-    chunkNames: 'chunks/[name]-[hash]', logLevel: 'warning', legalComments: 'none' });
+    chunkNames: 'chunks/[name]-[hash]', logLevel: 'warning', legalComments: 'none', plugins: [dropUnusedClipper] });
   await publish(dist, new Map(output.outputFiles.map(file => [relative(dist, file.path), file.contents])));
   const types = await mkdtemp(join(tmpdir(), 'riglf-types-'));
   try {
@@ -40,7 +47,7 @@ export async function packagePlayer(): Promise<{ readonly bytes: number; readonl
   // The examples consume the built package exactly as an app would (no .ts-extension imports).
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'examples'], { stdio: 'inherit' });
   // Size of everything a plain-HTML page loads: index.js plus its shared chunk.
-  const meta = await build({ entryPoints: ['src/player/index.ts'], bundle: true, format: 'esm', target: 'es2023', minify: true, write: false, legalComments: 'none' });
+  const meta = await build({ entryPoints: ['src/player/index.ts'], bundle: true, format: 'esm', target: 'es2023', minify: true, write: false, legalComments: 'none', plugins: [dropUnusedClipper] });
   const code = meta.outputFiles[0]!.contents;
   return { bytes: code.byteLength, gzip: gzipSync(code).byteLength };
 }

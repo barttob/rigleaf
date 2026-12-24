@@ -2,6 +2,7 @@ import { IDENTITY, inverse, multiply, transform, type Affine } from '../math/aff
 import type { RigState } from '../rig/authoring.ts';
 import { evaluateRigid, type RigidBindings } from '../rig/binding.ts';
 import { evaluateWeighted, transformWeightedEvaluation, type WeightedBindings, type WeightedEvaluation } from '../rig/weighted.ts';
+import { recolor, solidColor } from '../scene/color.ts';
 import type { SceneNode, SvgScene } from '../scene/types.ts';
 import { animationDefaults, decomposeTransform } from './authoring.ts';
 import { compileAnimation, type AnimationClip, type ClipEvaluator, type ClipValues } from './clips.ts';
@@ -11,6 +12,19 @@ export interface PreviewArtwork {
   readonly transform: Affine;
   readonly world: Affine;
   readonly opacity: number;
+  /** CSS colors, present only while animation changes the authored solid paint. */
+  readonly fill?: string;
+  readonly stroke?: string;
+  /** Nonzero layers forward or back among siblings; see `drawOrder`. */
+  readonly order?: number;
+}
+/** Children back to front for this frame. `children` itself is returned when nothing moved. A moved layer passes
+ * exactly that many authored positions, landing beyond the layer it ties with. */
+export function drawOrder<T extends { readonly id: string }>(children: readonly T[], artwork: AnimationPreview['artwork']): readonly T[] {
+  if (!children.some(child => artwork.get(child.id)?.order)) return children;
+  return children.map((child, index) => { const shift = artwork.get(child.id)?.order ?? 0; return { child, index, shift }; })
+    .sort((a, b) => a.index + a.shift - b.index - b.shift || Math.sign(a.shift) - Math.sign(b.shift) || a.index - b.index)
+    .map(({ child }) => child);
 }
 export interface AnimationPreview {
   readonly time: number;
@@ -31,6 +45,9 @@ interface IndexedNode {
   readonly node: SceneNode;
   readonly parent: string | null;
   readonly baseline: Baseline;
+  /** Authored solid colors, to recognize a sampled color that changes nothing. */
+  readonly fill: number | undefined;
+  readonly stroke: number | undefined;
 }
 interface CompiledRest {
   readonly bones: ReadonlyMap<string, Baseline>;
@@ -50,7 +67,7 @@ function compileRest(scene: SvgScene, rig: RigState): CompiledRest {
   if (cached) return cached;
   const nodes: IndexedNode[] = [];
   const visit = (node: SceneNode, parent: string | null): void => {
-    nodes.push({ node, parent, baseline: baseline(node.transform) });
+    nodes.push({ node, parent, baseline: baseline(node.transform), fill: solidColor(node.paint.fill)?.rgb, stroke: solidColor(node.paint.stroke)?.rgb });
     if (node.kind === 'group') for (const child of node.children) visit(child, node.id);
   };
   visit(scene.root, null);
@@ -99,9 +116,13 @@ export function evaluateAnimationValues(
     if (!v) throw new Error(`Missing animation values for ${label}`);
     return transform(v.x, v.y, v.rotation, v.scaleX, v.scaleY);
   };
-  const sample = { time: values.time, artwork: Object.fromEntries(cache.nodes.map(({ node }) => {
-    const v = values.artwork[node.id];
-    return [node.id, { transform: matrixOf(v, node.id), opacity: v!.opacity }];
+  // An unchanged color keeps the authored paint text, so untouched artwork renders exactly as imported.
+  const sample = { time: values.time, artwork: Object.fromEntries(cache.nodes.map(({ node, fill, stroke }) => {
+    const v = values.artwork[node.id], transform = matrixOf(v, node.id);
+    return [node.id, { transform, opacity: v!.opacity, look: {
+      ...(v!.fill === undefined || v!.fill === fill ? {} : { fill: recolor(node.paint.fill!, v!.fill) }),
+      ...(v!.stroke === undefined || v!.stroke === stroke ? {} : { stroke: recolor(node.paint.stroke!, v!.stroke) }),
+      ...(v!.order ? { order: v!.order } : {}) } }];
   })) };
   const pose: Record<string, Affine> = Object.create(null);
   const ikMix: Record<string, number> = Object.create(null);
@@ -130,7 +151,7 @@ export function evaluateAnimationValues(
     // conversion through the animated parent to remove inherited bone transforms.
     const evaluatedLocal = bindings.has(node.id)
       ? multiply(inverse(parentWorld), world) : local;
-    artwork.set(node.id, { transform: evaluatedLocal, world, opacity: values.opacity });
+    artwork.set(node.id, { transform: evaluatedLocal, world, opacity: values.opacity, ...values.look });
     warps.set(node.id, warp);
     const binding = weighted.get(node.id);
     if (binding) {
