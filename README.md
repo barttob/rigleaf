@@ -125,7 +125,7 @@ fixtures/    Sample SVG files
 
 ## Built with
 
-[TypeScript](https://www.typescriptlang.org/), [earcut](https://github.com/mapbox/earcut) for triangulation, [Clipper](https://sourceforge.net/projects/jsclipper/) for stroke outlines, [esbuild](https://esbuild.github.io/) and [Playwright](https://playwright.dev/). The editor uses plain DOM modules, no UI framework; React is only an optional peer of the `@riglf/player/react` wrapper (and a dev dependency for its example).
+[TypeScript](https://www.typescriptlang.org/), [earcut](https://github.com/mapbox/earcut) for triangulation, [Clipper](https://sourceforge.net/projects/jsclipper/) for stroke outlines, [Inter](https://rsms.me/inter/) for the editor's type, [esbuild](https://esbuild.github.io/) and [Playwright](https://playwright.dev/). The editor uses plain DOM modules, no UI framework; React is only an optional peer of the `@riglf/player/react` wrapper (and a dev dependency for its example).
 
 ## License
 

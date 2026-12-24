@@ -4,7 +4,7 @@ Riglf implements **roadmap steps 01–16**, from the deformation proof and SVG e
 
 ## Setup and checks
 
-Use Node.js 24.x and npm. Dependencies are locked in `package-lock.json`. Earcut (ISC) triangulates polygons; Clipper (Boost Software License 1.0) unions vector stroke outlines. esbuild (MIT), Playwright (Apache-2.0), and Clipper typings are development-only tools.
+Use Node.js 24.x and npm. Dependencies are locked in `package-lock.json`. Earcut (ISC) triangulates polygons; Clipper (Boost Software License 1.0) unions vector stroke outlines. The editor bundles the Inter variable font (OFL 1.1) in `editor/fonts/`. esbuild (MIT), Playwright (Apache-2.0), and Clipper typings are development-only tools.
 
 ```sh
 npm ci
@@ -30,7 +30,7 @@ Open `http://127.0.0.1:2137/editor/`, create an empty artboard or click **Import
 
 The editor uses plain TypeScript DOM modules with no framework dependency. `src/editor/document.ts` owns immutable scene edits, selection, and bounded history; `main.ts` coordinates controls/tree state; `stage.ts` safely renders normalized artwork with camera and capture-preserving edit refresh; `panels.ts` owns editor-only layout. Imported source remains unchanged and separate. SVG is used here for authoring; the deformation proof still defines future shared runtime/baking geometry.
 
-`editor/theme.css` centralizes the neutral dark palette (blue accent), typography, spacing, component sizes, radii, icon size, and panel dimensions/limits; `editor/workspace.css` consumes those tokens and lays out the shell. The top bar holds the logo, stage tools, Setup/Pose/Animate modes, history and file actions; one contextual bar above the canvas holds artwork actions, rig toggles and zoom; the timeline splits into tracks and a key editor when it is wide enough. Breakpoints (1280px icon-only file buttons, 1100px narrower panels, 760px short-window timeline limit, 680px timeline container split) stay literal in `workspace.css` because CSS custom properties cannot be used in media/container queries (they are recorded in `theme.css`). Desktop authoring starts at 900px wide; no mobile-authoring support is claimed. No nonfunctional edit, rig, timeline, or export controls are shown.
+`editor/theme.css` centralizes the layered near-black palette (leaf-green accent, blue canvas selection), typography (bundled Inter), spacing, component sizes, radii, icon size, and panel dimensions/limits; `editor/workspace.css` consumes those tokens and lays out the shell. The top bar holds the logo, stage tools, Setup/Pose/Animate modes, history and file actions; one contextual bar above the canvas holds artwork actions, rig toggles and zoom; the timeline splits into tracks and a key editor when it is wide enough. Breakpoints (1280px icon-only file buttons, 1100px narrower panels, 760px short-window timeline limit, 680px timeline container split) stay literal in `workspace.css` because CSS custom properties cannot be used in media/container queries (they are recorded in `theme.css`). Desktop authoring starts at 900px wide; no mobile-authoring support is claimed. No nonfunctional edit, rig, timeline, or export controls are shown.
 
 ### Artboard management
 

@@ -1,22 +1,30 @@
+/* Bundled so the editor looks the same everywhere and stays offline (OFL, fonts/Inter-LICENSE.txt). */
+@font-face { font-family: Inter; src: url("./fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+
 :root {
   color-scheme: dark;
-  /* Neutral surfaces (Figma-like dark UI). */
-  --color-bg: #1e1e1e;
-  --color-panel: #2c2c2c;
-  --color-raised: #383838;
-  --color-hover: #3a3a3a;
-  --color-stage: #1e1e1e;
-  --color-grid: #333333;
-  --color-border: #444444;
-  --color-border-soft: #3a3a3a;
-  --color-fg: #f5f5f5;
-  --color-muted: #b3b3b3;
-  --color-subtle: #8a8a8a;
-  --color-accent: #0d99ff;
-  --color-accent-hover: #3aabff;
-  --color-accent-bg: #0d99ff33;
-  --color-accent-ink: #ffffff;
-  --color-selection: #0d99ff;
+  /* Surfaces, back to front: wells, window chrome, canvas card/dialogs, raised controls. */
+  --color-bg: #0e0f11;
+  --color-chrome: #131417;
+  --color-panel: #1a1b1f;
+  --color-raised: #2a2c31;
+  --color-stage: #0c0d0f;
+  --color-grid: #24262b;
+  /* Translucent so they sit correctly on every surface above. */
+  --color-field: #ffffff0f;
+  --color-field-hover: #ffffff17;
+  --color-hover: #ffffff12;
+  --color-border: #ffffff24;
+  --color-border-soft: #ffffff12;
+  --color-fg: #f2f3f5;
+  --color-muted: #b4b7bf;
+  --color-subtle: #8d919b;
+  /* Accent is the leaf green of the logo; canvas selection stays blue to read on white artboards. */
+  --color-accent: #3ecb6c;
+  --color-accent-hover: #5bd985;
+  --color-accent-bg: #3ecb6c24;
+  --color-accent-ink: #05180b;
+  --color-selection: #1f8fff;
   --color-error: #f87171;
   --color-success: #4ade80;
   --color-warning: #fbbf24;
@@ -36,22 +44,26 @@
   --color-bone-influenced: #c8a9ec;
   --color-bone-joint: #24202b;
   --color-bone-draft: #f7d99b;
-  --color-mode-active: #0d99ff33;
-  --color-mode-ink: #7cc4ff;
+  --color-mode-active: #3ecb6c24;
+  --color-mode-ink: #7fe3a0;
   --color-artboard: #ffffff;
-  --color-backdrop: #000000a6;
+  --color-backdrop: #050607b8;
 
-  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* Glyphs for controls drawn without the native appearance. */
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238d919b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.500 3 3 3-3'/%3E%3C/svg%3E");
+  --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2305180b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.500 6.300 2.300 2.300 4.700-5'/%3E%3C/svg%3E");
+
+  --font-ui: Inter, "Segoe UI Variable Text", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
   --font-micro: 9px;
-  --font-tiny: 10px;
+  --font-tiny: 11px;
   --font-xs: 11px;
-  --font-sm: 11px;
+  --font-sm: 12px;
   --font-code: 11px;
-  --font-body: 12px;
-  --font-title: 13px;
-  --font-heading: 16px;
-  --font-display: 18px;
+  --font-body: 13px;
+  --font-title: 14px;
+  --font-heading: 18px;
+  --font-display: 24px;
 
   --space-px2: 2px;
   --space-px3: 3px;
@@ -63,10 +75,10 @@
   --space-5: 24px;
 
   --radius-xs: 2px;
-  --radius-xxs: 3px;
-  --radius-sm: 5px;
-  --radius-md: 6px;
-  --radius-lg: 12px;
+  --radius-xxs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 14px;
 
   /* Panels: read by src/editor/panels.ts (must stay positive px). */
   --layers-width: 240px;
@@ -77,18 +89,22 @@
   --inspector-max-width: 420px;
   --stage-min-width: 320px;
   --panel-resize-step: 16px;
-  --separator-width: 5px;
+  --separator-width: 8px;
 
   --desktop-min-width: 640px;
   --desktop-min-height: 560px;
-  --toolbar-height: 48px;
+  --toolbar-height: 52px;
   --stagebar-height: 40px;
-  --statusbar-height: 26px;
+  --statusbar-height: 28px;
   --control-height: 28px;
   --control-height-sm: 24px;
   --icon-button-size: 28px;
   --icon-size: 16px;
   --brand-mark-size: 24px;
+  --check-size: 14px;
+  --range-track-size: 4px;
+  --range-thumb-size: 14px;
+  --status-dot-size: 6px;
   --grid-spacing: 20px;
   --grid-dot-size: 1px;
 
@@ -114,9 +130,9 @@
   --swatch-size: 14px;
   --property-label-min-width: 64px;
   --selection-symbol-size: 28px;
-  --empty-artboard-size: 72px;
+  --empty-artboard-size: 64px;
   --dialog-max-width: 640px;
-  --project-tile-min-width: 200px;
+  --project-tile-min-width: 170px;
   --export-dialog-max-width: 760px;
   --confirm-dialog-max-width: 420px;
   --context-menu-min-width: 200px;
@@ -129,8 +145,10 @@
   --export-option-min-width: 160px;
   --divider-height: 16px;
   --history-status-max-width: 200px;
-  --shadow-dialog: 0 16px 48px #0009;
-  --shadow-float: 0 2px 8px #0006;
+  --shadow-dialog: 0 24px 64px #000000a6, 0 4px 12px #00000059;
+  --shadow-float: 0 1px 2px #00000073, inset 0 1px #ffffff0f;
+  --motion-fast: 120ms ease-out;
+  --motion-enter: 160ms cubic-bezier(.2,.8,.2,1);
 
   --bone-stroke-width: 1.5px;
   --bone-selected-stroke-width: 2px;
@@ -138,7 +156,8 @@
   --focus-ring-width: 2px;
   --focus-ring-offset: -2px;
   --border-accent-width: 2px;
-  --tracking-display: -.01em;
+  --tracking-display: -.02em;
+  --tracking-heading: -.01em;
 
   --timeline-min-height: 160px;
   --timeline-default-height: 460px;
@@ -147,8 +166,10 @@
   --timeline-divider-height: 10px;
   --timeline-tracks-height: 220px;
   --timeline-graph-height: 180px;
-  --timeline-side-width: 300px;
+  --timeline-side-width: 340px;
+  --timeline-property-width: 150px;
   --timeline-field-width: 64px;
+  --timeline-frame-width: 56px;
   --timeline-name-width: 120px;
   --timeline-clip-width: 120px;
   --timeline-track-label-width: 140px;

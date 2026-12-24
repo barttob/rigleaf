@@ -99,7 +99,8 @@ let projectId: string = crypto.randomUUID();
 const stage = new ArtworkStage(element('stage-host'),{
   onSelect:(id,additive) => selectNode(id,additive ? 'toggle' : 'replace'),
   onCameraChange:camera => {
-    element<HTMLOutputElement>('zoom-value').value = format(camera.zoom*100)+'%';
+    const zoom = camera.zoom*100;
+    element<HTMLOutputElement>('zoom-value').value = (zoom < 10 ? format(zoom) : Math.round(zoom))+'%';
     queueMicrotask(scheduleCompletedAutosave);
   },
   onTransform:(phase,delta,turn) => {

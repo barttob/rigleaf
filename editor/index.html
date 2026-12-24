@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Riglf · SVG workspace</title>
   <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./theme.css">
   <link rel="stylesheet" href="./workspace.css">
   <script type="module" src="/.proof/editor.js"></script>
@@ -225,7 +226,7 @@
   </main>
   <footer class="statusbar"><p id="status" role="status">No SVG imported.</p><span id="tool-hint" class="tool-hint">Select / move · Shift / Ctrl / Cmd-click adds layers</span><span id="artboard-size">SVG artwork</span><span id="history-status">No artwork edits</span><output id="autosave-status" class="autosave-status" role="status" data-state="idle" title="Autosaves in this browser. Save project downloads a backup file.">Checking local autosave…</output></footer>
   <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title">
-    <div class="report-heading"><div><span class="section-label">EXPORT</span><h2 id="export-title">Export animation</h2></div><button id="close-export" class="icon-button" type="button" aria-label="Close export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="report-heading"><h2 id="export-title">Export animation</h2><button id="close-export" class="icon-button" type="button" aria-label="Close export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <fieldset class="export-formats">
       <legend>Format</legend>
       <label><input type="radio" name="export-format" value="json" checked> <strong>Interactive JSON</strong> <small>for the <code>@riglf/player</code> runtime</small></label>
@@ -235,13 +236,12 @@
     <div id="export-warnings" class="geometry-warning" role="status" hidden></div>
     <div id="export-svg-options" class="export-options" hidden>
       <label>Clip <select id="export-clip"></select></label>
-      <button id="export-reset" class="quiet-button" type="button">Reset settings</button>
       <label>Playback <select id="export-playback"><option value="loop">Loop</option><option value="once">Play once (holds the last frame)</option></select></label>
       <label>Geometry quality <select id="export-quality"><option value="1">Draft (0.1 units)</option><option value="2" selected>Standard (0.01 units)</option><option value="3">High (0.001 units)</option></select></label>
+      <label>On a web page <select id="export-sizing" title="Applies when the SVG code is pasted into a page"><option value="shrink">Shrink to fit narrow spaces</option><option value="fixed">Always this size</option></select></label>
       <label>Width <input id="export-width" type="number" min="1" step="1"></label>
       <label>Height <input id="export-height" type="number" min="1" step="1"></label>
       <label class="export-lock"><input id="export-proportions" type="checkbox" checked> Keep proportions</label>
-      <label>On a web page <select id="export-sizing" title="Applies when the SVG code is pasted into a page"><option value="shrink">Shrink to fit narrow spaces</option><option value="fixed">Always this size</option></select></label>
       <label>Poster time (s) <input id="export-poster-time" type="number" min="0" step="any" value="0"></label>
       <details id="export-advanced">
         <summary>Advanced: clip range, sampling and viewBox</summary>
@@ -254,6 +254,7 @@
           <label class="export-wide">viewBox <input id="export-viewbox" type="text" spellcheck="false" aria-describedby="export-viewbox-help"><small id="export-viewbox-help">x y width height in artboard units</small></label>
         </div>
       </details>
+      <button id="export-reset" class="quiet-button" type="button">Reset settings</button>
     </div>
     <div class="export-result">
       <div class="export-previews"><img id="export-preview" alt="Export preview"><figure id="export-poster-figure" hidden><img id="export-poster-preview" alt="Poster preview"><figcaption>Poster</figcaption></figure></div>
@@ -279,7 +280,7 @@
     <ul id="projects-recent" class="projects-recent" aria-label="Recent projects"></ul>
     <p class="report-help">Recent projects are kept in this browser (the latest 12). Use Save project to keep a backup file.</p>
   </dialog>
-  <dialog id="import-report" aria-labelledby="report-title" aria-describedby="report-summary"><div class="report-heading"><div><span class="section-label">SVG IMPORT</span><h2 id="report-title">Import report</h2></div><button id="close-report" class="quiet-button" type="button">Close report</button></div><p id="report-summary"></p><ol id="report-list"></ol><p class="report-help">Fix the reported features in the source SVG, then import it again. Unsupported artwork is never silently removed.</p></dialog>
+  <dialog id="import-report" aria-labelledby="report-title" aria-describedby="report-summary"><div class="report-heading"><h2 id="report-title">Import report</h2><button id="close-report" class="quiet-button" type="button">Close report</button></div><p id="report-summary"></p><ol id="report-list"></ol><p class="report-help">Fix the reported features in the source SVG, then import it again. Unsupported artwork is never silently removed.</p></dialog>
   <dialog id="project-error" aria-labelledby="project-error-title"><div class="report-heading"><h2 id="project-error-title">Project could not be opened or saved</h2><button id="close-project-error" class="quiet-button" type="button">Close</button></div><p id="project-error-message" class="report-help"></p><p class="report-help">Your current project is unchanged.</p></dialog>
   <dialog id="preview-dialog" class="confirm-dialog" aria-labelledby="preview-title" aria-describedby="preview-message">
     <form method="dialog"><h2 id="preview-title">Keep your preview?</h2>

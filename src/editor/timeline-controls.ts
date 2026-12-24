@@ -388,7 +388,11 @@ export class TimelineControls {
       this.graphVisible = !this.graphVisible;
       this.trackContext = '';
       this.render();
-      if (this.graphVisible) this.tracks.querySelector('.timeline-graph-row')?.scrollIntoView({block:'center', inline:'nearest'});
+      const graph = this.graphVisible ? this.tracks.querySelector('.timeline-graph-row') : null;
+      if (!graph) return;
+      // With room to spare keep the clip controls in view; a cramped panel centres the graph instead.
+      const roomy = this.tracks.closest('.timeline-content')!.clientHeight >= 1.5 * graph.clientHeight;
+      graph.scrollIntoView({block:roomy ? 'nearest' : 'center', inline:'nearest'});
     }, { signal });
     // Ctrl / Cmd + wheel zooms time around the pointer; plain wheel keeps native scrolling.
     this.tracks.parentElement!.addEventListener('wheel', event => {

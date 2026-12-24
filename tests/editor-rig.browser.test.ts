@@ -155,7 +155,8 @@ test('the keyboard can build a chain, rename without moving anything, and keep i
     await el('new-root-bone').focus(); await press('Enter'); await waitBones(page,1);
     assert.match((await el('status').textContent())!,/^Root bone placed/); assert.equal(await focused(),'Bone 1');
     const root = (await boneIds(page))[0]!,start = await point(page,root,'joint'),end = await point(page,root,'tip');
-    assert.ok(end.x > start.x && Math.abs(end.y-start.y) < 1e-6);
+    // Measured through float32 screen matrices, so the rounding depends on where the stage sits.
+    assert.ok(end.x > start.x && Math.abs(end.y-start.y) < 1e-4);
     await el('add-child-bone').focus(); await press('Enter'); await waitBones(page,2); assert.equal(await focused(),'Bone 2');
     const child = (await boneIds(page))[1]!; near(await point(page,child,'joint'),end); near(await point(page,child,'tip'),{x:2*end.x-start.x,y:end.y});
 
