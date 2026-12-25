@@ -29,7 +29,7 @@ export function serializePath(contours: readonly (readonly Point[])[]): string {
 const SMOOTH_CORNER_ANGLE = Math.PI / 5;
 const restCorners = new WeakMap<readonly Point[], readonly boolean[]>();
 /** Which samples of a rest ring are corners. Rest rings never change, so every pose shares one answer. */
-function cornersOf(ring: readonly Point[]): readonly boolean[] {
+export function ringCorners(ring: readonly Point[]): readonly boolean[] {
   let corners = restCorners.get(ring);
   if (!corners) {
     const n = ring.length;
@@ -43,6 +43,16 @@ function cornersOf(ring: readonly Point[]): readonly boolean[] {
   return corners;
 }
 
+/** Handle length at each sample: the cubic between two samples has its handles at `p + t` and `q - s`. Zero at corners. */
+export function ringTangents(ring: readonly Point[], rest: readonly Point[]): readonly Point[] {
+  const n = ring.length, corners = ringCorners(rest);
+  return ring.map((_, index) => {
+    if (corners[index]) return { x: 0, y: 0 };
+    const a = ring[(index - 1 + n) % n]!, b = ring[(index + 1) % n]!;
+    return { x: (b.x - a.x) / 6, y: (b.y - a.y) / 6 };
+  });
+}
+
 /** Smooth closed contours with uniform Catmull-Rom cubics through every sample.
  * Fixed command topology: one M, one C per sample, then Z. Corners come from `rest`
  * (same ring/sample counts) so they cannot pop between poses. */
@@ -53,16 +63,10 @@ export function smoothPath(contours: readonly (readonly Point[])[], rest: readon
     const n = ring.length, base = rest[r]!;
     if (n < 3) throw new Error('A contour requires at least 3 points');
     if (base.length !== n) throw new Error('Rest contours must match evaluated contours');
-    const at = (points: readonly Point[], index: number): Point => points[(index + n) % n]!;
-    const corner = cornersOf(base);
-    const tangent = (index: number): Point => {
-      if (corner[(index + n) % n]) return { x: 0, y: 0 };
-      const a = at(ring, index - 1), b = at(ring, index + 1);
-      return { x: (b.x - a.x) / 6, y: (b.y - a.y) / 6 };
-    };
+    const tangents = ringTangents(ring, base);
     let d = `M${coordinate(ring[0]!.x)} ${coordinate(ring[0]!.y)}`;
     for (let index = 0; index < n; index++) {
-      const p = ring[index]!, q = at(ring, index + 1), t0 = tangent(index), t1 = tangent(index + 1);
+      const next = (index + 1) % n, p = ring[index]!, q = ring[next]!, t0 = tangents[index]!, t1 = tangents[next]!;
       d += ` C${coordinate(p.x + t0.x)} ${coordinate(p.y + t0.y)} ${coordinate(q.x - t1.x)} ${coordinate(q.y - t1.y)} ${coordinate(q.x)} ${coordinate(q.y)}`;
     }
     return d + ' Z';

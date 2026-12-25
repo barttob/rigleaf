@@ -2,6 +2,7 @@ import { drawOrder, type AnimationPreview } from '../animation/preview.ts';
 import { sampleTrack, type AnimationClip } from '../animation/clips.ts';
 import { decomposeTransform } from '../animation/authoring.ts';
 import { pathGeometryBounds } from '../geometry/material-gradient.ts';
+import { fitRing, fittedPath } from '../geometry/outline-fit.ts';
 import { smoothPath } from '../geometry/svg.ts';
 import { pathData, type PathCommand } from '../import/path.ts';
 import { IDENTITY, multiply, transform, transformPoint, type Affine, type Point } from '../math/affine.ts';
@@ -38,6 +39,9 @@ export interface BakeOptions extends FrameOptions {
   readonly loop?: boolean;
   /** Decimal places for coordinates (default 3). */
   readonly precision?: number;
+  /** Write a compact file: bending artwork gets fewer curves, which stay this close to its full outline in artboard
+   * units, and repeated values are left out. Omitted keeps every outline sample, for files many times larger. */
+  readonly outlineTolerance?: number;
   /** Prefix of every generated ID, so several baked SVGs can be inlined in one document (default "riglf"). */
   readonly idPrefix?: string;
 }
@@ -48,6 +52,7 @@ export interface PosterOptions extends FrameOptions {
   /** Clip seconds (play-once clamped); default 0. */
   readonly time?: number;
   readonly precision?: number;
+  readonly outlineTolerance?: number;
   readonly idPrefix?: string;
 }
 /** Interpolation error of the baked samples, in artboard units, against the exact evaluator between samples. */
@@ -59,6 +64,8 @@ export interface BakeFidelity {
   readonly samples: number;
   /** Samples the fixed-rate output at the same rate would use. */
   readonly fixedSamples: number;
+  /** Largest distance between simplified and full outlines, including coordinate rounding; 0 without `outlineTolerance`. */
+  readonly outlineDeviation: number;
 }
 
 /** Uniform 1/fps samples over [0,duration], always ending exactly on the duration. */
@@ -184,10 +191,18 @@ function mergeOrders(a: readonly string[], b: readonly string[]): string[] {
   return [...merged, ...a.slice(i), ...b.slice(j)];
 }
 
+const exactScalar = scalar;
 interface PaintSamples {
   /** `#rrggbb` per sample. */
   readonly hex: readonly string[];
   readonly alpha: number;
+}
+interface OutlineBudget {
+  /** Artboard units. */
+  readonly tolerance: number;
+  /** Artboard units per unit of the board being baked. */
+  readonly scale: number;
+  readonly report: (deviation: number) => void;
 }
 class Baker {
   private readonly defs: string[] = [];
@@ -207,8 +222,9 @@ class Baker {
   private readonly framing: Required<FrameOptions>;
 
   private readonly pivots: ReadonlyMap<string,Point> | undefined;
-  constructor(board: RuntimeArtboard, frames: readonly AnimationPreview[], keyTimes: string, timing: string, digits: number, prefix: string, framing: Required<FrameOptions>, pivots?: ReadonlyMap<string,Point>) {
-    this.pivots = pivots;
+  private readonly outline: OutlineBudget | undefined;
+  constructor(board: RuntimeArtboard, frames: readonly AnimationPreview[], keyTimes: string, timing: string, digits: number, prefix: string, framing: Required<FrameOptions>, pivots?: ReadonlyMap<string,Point>, outline?: OutlineBudget) {
+    this.pivots = pivots; this.outline = outline;
     this.board = board; this.frames = frames; this.keyTimes = keyTimes; this.timing = timing; this.digits = digits; this.prefix = prefix; this.framing = framing;
     this.weighted = new Map(board.weightedBindings.map(b => [b.nodeId, b]));
   }
@@ -317,19 +333,31 @@ class Baker {
     }
     return body;
   }
+  /** `values` and `keyTimes`. Compact files leave out samples inside a held value; what plays stays the same. */
+  private samples(values: readonly string[]): string {
+    if (!this.outline) return `values="${xml(values.join(';'))}" keyTimes="${this.keyTimes}"`;
+    const kept = values.flatMap((value, i) => i > 0 && i < values.length - 1 && value === values[i - 1] && value === values[i + 1] ? [] : [i]), times = this.keyTimes.split(';');
+    return `values="${xml(kept.map(i => values[i]).join(';'))}" keyTimes="${kept.map(i => times[i]).join(';')}"`;
+  }
   /** One value per sample; a single unchanging value is emitted statically. */
   private animate(attribute: string, values: readonly string[]): string {
     if (values.every(v => v === values[0])) return '';
-    return `<animate attributeName="${attribute}" values="${xml(values.join(';'))}" keyTimes="${this.keyTimes}" calcMode="linear"${this.timing}/>`;
+    return `<animate attributeName="${attribute}" ${this.samples(values)} calcMode="linear"${this.timing}/>`;
   }
   /** Rigid motion as translate·rotate·scale·skewX (exact at every sample; rotation unwrapped between samples). */
   private animateMatrix(attribute: string, matrices: readonly Affine[], pivot?: Point): string {
     const first = matrices[0]!;
     if (matrices.every(m => m === first || m.every((v, i) => v === first[i]))) return '';
     const parts = rigidParts(matrices,pivot);
-    const deg = (r: number) => scalar(r * 180 / Math.PI);
-    const component = (type: string, values: readonly string[], additive: boolean) =>
-      `<animateTransform attributeName="${attribute}" type="${type}" values="${values.join(';')}" keyTimes="${this.keyTimes}" calcMode="linear"${additive ? ' additive="sum"' : ''}${this.timing}/>`;
+    // Nine significant digits stay exact enough at any scale, unlike a fixed number of decimals.
+    const scalar = this.outline ? (value: number): string => exactScalar(Number(value.toPrecision(9))) : exactScalar;
+    // Decomposing leaves angles like 1e-17 where there is no turn at all.
+    const deg = (r: number) => scalar(this.outline && Math.abs(r) < 1e-12 ? 0 : r * 180 / Math.PI);
+    const component = (type: string, values: readonly string[], additive: boolean) => {
+      const neutral = type === 'scale' ? '1 1' : '0';
+      if (this.outline && additive && values.every(value => value === neutral)) return '';
+      return `<animateTransform attributeName="${attribute}" type="${type}" ${this.samples(values)} calcMode="linear"${additive ? ' additive="sum"' : ''}${this.timing}/>`;
+    };
     return component('translate', parts.map(p => `${scalar(p.x)} ${scalar(p.y)}`), false)
       + component('rotate', parts.map(p => deg(p.rotation)), true)
       + component('scale', parts.map(p => `${scalar(p.scaleX)} ${scalar(p.scaleY)}`), true)
@@ -370,8 +398,31 @@ class Baker {
     const frames = this.frames.map(frame => frame.components!.get(node.id)!), { board } = frames[0]!, { width, height } = board.scene;
     const edge = this.id(`edge:${width}x${height}`);
     if (!this.edges.has(edge)) { this.edges.add(edge); this.defs.push(`<clipPath id="${edge}"><rect width="${this.num(width)}" height="${this.num(height)}"/></clipPath>`); }
-    return `<g clip-path="url(#${edge})">${new Baker(board, frames.map(({ frame }) => frame), this.keyTimes, this.timing, this.digits,
-      `${this.prefix}-${this.counter++}`, this.framing, componentPivots(board, node)).content()}</g>`;
+    // Inside, the budget is in the placed artboard's own units; a copy shown enlarged needs a finer one.
+    const outline = this.outline && { ...this.outline, scale: this.outline.scale * this.largestScale(node.id) };
+    const content = new Baker(board, frames.map(({ frame }) => frame), this.keyTimes, this.timing, this.digits,
+      `${this.prefix}-${this.counter++}`, this.framing, componentPivots(board, node), outline).content();
+    return `<g clip-path="url(#${edge})">${content}</g>`;
+  }
+
+  /** How much a node's own units are enlarged at most on the artboard. */
+  private largestScale(id: string): number {
+    return Math.max(...this.frames.map(frame => {
+      const [a, b, c, d] = frame.artwork.get(id)!.world;
+      return (Math.hypot(a + d, b - c) + Math.hypot(a - d, b + c)) / 2;
+    }));
+  }
+  /** Path data per sample, with the same commands in each. */
+  private outlines(nodeId: string, posed: readonly EvaluatedWeightedPart[], rest: readonly (readonly Point[])[]): readonly string[] {
+    const { outline } = this;
+    if (!outline) return posed.map(p => smoothPath(p.contours, rest).replace(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi, n => this.num(Number(n))));
+    const scale = outline.scale * this.largestScale(nodeId), tolerance = outline.tolerance / scale;
+    // Rounding moves a point by up to half a step each way. It gets at most a third of the tolerance and the curves the
+    // rest, except where the chosen precision itself is coarser than that.
+    const digits = Math.min(this.digits, Math.max(0, Math.ceil(-Math.log10(tolerance / 3 * Math.SQRT2)))), rounding = Math.SQRT1_2 * 10 ** -digits;
+    const rings = rest.map((ring, r) => fitRing(posed.map(p => p.contours[r]!), ring, tolerance - Math.min(rounding, tolerance / 3)));
+    outline.report((Math.max(...rings.map(ring => ring.deviation)) + rounding) * scale);
+    return posed.map((_, f) => fittedPath(rings.map(ring => ring.poses[f]!), digits));
   }
 
   /** Deforming outlines: fixed M/C…/Z topology per part across every sample, so values interpolate. */
@@ -381,7 +432,7 @@ class Baker {
     return binding.parts.map((part, index) => {
       const rest = part.contours.map(ring => ring.map(sample => sample.point));
       const posed = evaluations.map(parts => parts[index]!);
-      const values = posed.map(p => smoothPath(p.contours, rest).replace(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi, n => this.num(Number(n))));
+      const values = this.outlines(nodeId, posed, rest);
       const color = part.gradient ? null : colors[part.layer ?? 'fill'], opacity = part.opacity * (color?.alpha ?? 1);
       let fill = color ? color.hex[0]! : xml(part.fill);
       if (part.gradient) {
@@ -401,6 +452,12 @@ function settings(options: { readonly precision?: number; readonly idPrefix?: st
   if (!Number.isInteger(digits) || digits < 0 || digits > 8) throw new Error('Precision must be an integer within 0–8');
   if (!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(prefix)) throw new Error('ID prefix must be a safe XML name (letters, digits, _, -)');
   return { digits, prefix };
+}
+
+function outlineBudget({ outlineTolerance: tolerance }: { readonly outlineTolerance?: number }, report: (deviation: number) => void = () => undefined): OutlineBudget | undefined {
+  if (tolerance === undefined) return undefined;
+  if (!Number.isFinite(tolerance) || tolerance <= 0) throw new Error('Outline tolerance must be a positive number of artboard units');
+  return { tolerance, scale: 1, report };
 }
 
 interface BakeTimeline {
@@ -596,19 +653,19 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
     // SMIL skips the zero-length interval at a step's shared keyTime.
     if (jump) retain(at(time));
   }
-  const fidelity: BakeFidelity = { maxDeviation, maxOpacityDeviation, at: worst, samples: samples.length,
+  const fidelity: Omit<BakeFidelity, 'outlineDeviation'> = { maxDeviation, maxOpacityDeviation, at: worst, samples: samples.length,
     fixedSamples: fixedTimes.length + jumps.size };
   return { board, start, end, samples, fidelity, pivots };
 }
 
-function renderPlan({ board, start, end, samples, pivots }: ReturnType<typeof plan>, options: BakeOptions): string {
+function renderPlan({ board, start, end, samples, pivots }: ReturnType<typeof plan>, options: BakeOptions, report?: (deviation: number) => void): string {
   const { digits, prefix } = settings(options);
   const duration = end - start;
   // Unwrapped evaluation: the last sample is the pose AT the range end. Looping SMIL then restarts
   // at the first value, matching the runtime's half-open [0,duration) wrap.
   const keyTimes = samples.map(({ time }) => (time - start) / duration).join(';');
   const timing = ` begin="0s" dur="${duration}s" ${options.loop ?? true ? 'repeatCount="indefinite"' : 'fill="freeze"'}`;
-  return new Baker(board, samples.map(sample => sample.frame), keyTimes, timing, digits, prefix, frameHeader(board, options),pivots).document();
+  return new Baker(board, samples.map(sample => sample.frame), keyTimes, timing, digits, prefix, frameHeader(board, options),pivots,outlineBudget(options, report)).document();
 }
 
 /** Self-contained SMIL SVG of one clip range. Static attributes hold the first frame. */
@@ -619,7 +676,9 @@ export function bakeAnimatedSvg(asset: RuntimeAsset, options: BakeOptions): stri
 /** Produces the SVG and its interpolation measurements from the same evaluated samples. */
 export function bakeSvgWithFidelity(asset: RuntimeAsset, options: BakeOptions, inspect?: (frame: AnimationPreview) => void): { svg: string; fidelity: BakeFidelity } {
   const result = plan(asset, options, true, inspect);
-  return { svg: renderPlan(result, options), fidelity: result.fidelity };
+  let outlineDeviation = 0;
+  const svg = renderPlan(result, options, value => { outlineDeviation = Math.max(outlineDeviation, value); });
+  return { svg, fidelity: { ...result.fidelity, outlineDeviation } };
 }
 
 /** Static SVG of one evaluated frame (rest pose by default): the poster / reduced-motion fallback. */
@@ -630,7 +689,7 @@ export function bakePosterSvg(asset: RuntimeAsset, options: PosterOptions = {}):
   const time = options.time ?? 0;
   if (!Number.isFinite(time)) throw new Error('Poster time must be finite');
   return new Baker(board, [evaluateRuntimeClip(asset, board.id, clipId, time, false)], '', '', digits, prefix,
-    frameHeader(board, options)).document();
+    frameHeader(board, options), undefined, outlineBudget(options)).document();
 }
 
 /** Markup of a placed artboard at one moment, for showing it on the editor's stage. */
@@ -640,5 +699,5 @@ export function componentSvg({ board, frame }: ComponentFrame, idPrefix: string)
 
 /** Measured interpolation error for the output's sample set, excluding coordinate rounding. */
 export function bakeFidelity(asset: RuntimeAsset, options: BakeOptions): BakeFidelity {
-  return plan(asset, options, true).fidelity;
+  return bakeSvgWithFidelity(asset, options).fidelity;
 }

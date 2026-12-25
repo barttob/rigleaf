@@ -531,7 +531,7 @@ Not yet verified in Firefox or Safari, as `<img>`, or for reduced-motion poster 
   - **Clip and range:** start/end seconds, baked as the SVG timeline; a loop repeats the range.
   - **Playback:** loop or play-once (holds the last frame).
   - **Samples per second:** 30/60.
-  - **Geometry quality:** coordinate precision Draft 0.1 / Standard 0.01 / High 0.001 artboard units.
+  - **Geometry quality:** coordinate precision Draft 0.1 / Standard 0.01 / High 0.001 artboard units. Draft and Standard also write compact files (`outlineTolerance`, see step 19): bending outlines may be off by 0.3 or 0.1 pixels at the chosen output size, or at 1000 px for smaller ones. High keeps every outline sample.
   - **Output:** width/height and viewBox.
   - **Poster time:** follows the start of the range until you choose a time inside it.
 
@@ -562,6 +562,25 @@ Cross-engine playback, including SVG inside `<img>`, is recorded in step 20 belo
 - **Redundant samples:** held spans retain their endpoints without probing. Other spans keep only the tested intervals needed to represent their motion. All outputs share key times, including the two samples at a step boundary.
 - **Not measured:** weighted material-gradient frames share the chosen samples but are not part of the error measure, since their per-sample frame is already approximate.
 - **Fidelity:** the estimate covers checked times, excluding coordinate rounding and color. The Export window shows the measured deviation and a **Versus fixed rate** row with the size and deviation of each output.
+
+### Compact files
+
+`BakeOptions.outlineTolerance` (artboard units; also for posters) makes files with bending artwork much smaller. Without it the output is unchanged.
+
+- **Fewer curves:** deformation needs hundreds of outline samples, drawing does not. `src/geometry/outline-fit.ts` picks a few samples shared by all frames and fits one cubic between each pair by least squares. Curve parameters come from the rest outline, so the fit is linear in the samples: interpolating two fitted frames equals fitting the interpolated outline, and the tolerance also holds between frames. Corners always stay, and every frame has the same commands.
+- **Tolerance:** the largest distance between both outlines, checked at four points per sample in every frame, including coordinate rounding and the artwork's scale. `BakeFidelity.outlineDeviation` reports it; the Export window shows it as **Bending outlines**. It comes on top of the interpolation error.
+- **Less repetition:** relative path commands, nine significant digits for transforms, no transform parts that stay neutral, and no samples inside a held value (such elements have key times of their own).
+
+Tuning fork example, 30/s, precision 2, tolerance 0.125 of 1254 units:
+
+| Clip | Full | Compact | Full, gzip | Compact, gzip |
+| --- | --- | --- | --- | --- |
+| Strike (bends) | 5,819 KB | 299 KB | 2,107 KB | 88 KB |
+| Happy Walk (bends) | 3,104 KB | 185 KB | 1,202 KB | 62 KB |
+| Idle | 253 KB | 79 KB | 40 KB | 5 KB |
+| Jump | 169 KB | 33 KB | 34 KB | 6 KB |
+
+### Adaptive sampling results
 
 The arm's Bend clip (2 s; continuous eased motion; precision 3; measured with `bakeFidelity`):
 

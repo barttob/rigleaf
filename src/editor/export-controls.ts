@@ -222,10 +222,13 @@ export class ExportControls {
     };
     const box = this.viewBox.value.trim().split(/[\s,]+/).map(Number);
     if (box.length !== 4 || !box.every(Number.isFinite)) throw new Error('viewBox needs four numbers: x y width height');
+    const width = number(this.width, 'Width'), height = number(this.height, 'Height'), precision = Number(this.quality.value);
+    // Outlines may be off by a tenth of a pixel (Draft: three tenths) at the chosen size, and at 1000 px for smaller ones.
+    const pixels = precision === 1 ? 0.3 : precision === 2 ? 0.1 : 0, outlineTolerance = pixels * Math.max(box[2]!, box[3]!) / Math.max(1000, width, height);
     return { artboard: this.board!.id, clip: this.clip.value, start: number(this.start, 'Start'), end: number(this.end, 'End'),
-      fps: Number(this.fps.value), loop: this.playback.value === 'loop', precision: Number(this.quality.value),
+      fps: Number(this.fps.value), loop: this.playback.value === 'loop', precision, ...(outlineTolerance > 0 ? { outlineTolerance } : {}),
       ...(this.sampling.value === 'adaptive' ? { tolerance: number(this.tolerance, 'Tolerance') } : {}),
-      width: number(this.width, 'Width'), height: number(this.height, 'Height'), shrinkToFit: this.sizing.value === 'shrink',
+      width, height, shrinkToFit: this.sizing.value === 'shrink',
       viewBox: { x: box[0]!, y: box[1]!, width: box[2]!, height: box[3]! } };
   }
 
@@ -287,6 +290,7 @@ export class ExportControls {
             : `${fidelity.samples} adaptive (fixed rate would use ${fidelity.fixedSamples} at ${options.fps}/s)`],
           ['Playback error', `${fidelity.maxDeviation.toFixed(3)} artboard units (near ${fidelity.at.toFixed(3)} s)`
             + (options.tolerance === undefined ? '' : ` · tolerance ${options.tolerance}`)]);
+        if (fidelity.outlineDeviation) rows.push(['Bending outlines', `simplified, within ${fidelity.outlineDeviation.toFixed(3)} artboard units`]);
         if (fixed && 'error' in fixed) rows.push(['Fixed-rate comparison', fixed.error]);
         else if (fixed) {
           const size = new Blob([text]).size;

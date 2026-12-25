@@ -42,6 +42,50 @@ test('deforming outlines keep one command topology and match the shared evaluato
   }
 });
 
+/** Points along full (`C`) or compact (`c`) path data, `steps` per curve. */
+function trace(d: string, steps: number): number[][] {
+  const points: number[][] = [];
+  let x = 0, y = 0;
+  for (const [, letter, body] of d.matchAll(/([MCc])([^MCcZz]*)/g)) {
+    const raw = (body!.match(/-?(?:\d+\.?\d*|\.\d+)/g) ?? []).map(Number);
+    if (letter === 'M') { [x, y] = raw as [number, number]; points.push([x, y]); continue; }
+    assert.equal(raw.length, 6);
+    const n = letter === 'c' ? raw : raw.map((v, i) => v - (i % 2 ? y : x));
+    for (let k = 1; k <= steps; k++) {
+      const u = k / steps, v = 1 - u, at = (i: number) => 3 * u * v * v * n[i]! + 3 * u * u * v * n[i + 2]! + u * u * u * n[i + 4]!;
+      points.push([x + at(0), y + at(1)]);
+    }
+    x += n[4]!; y += n[5]!;
+  }
+  return points;
+}
+test('an outline tolerance shrinks bending artwork and holds in both directions, also between samples', () => {
+  const tolerance = 0.05, options = { clip: 'Bend', fps: 30, precision: 2 } as const, full = bakeAnimatedSvg(asset, options), compact = bakeAnimatedSvg(asset, { ...options, outlineTolerance: tolerance });
+  assert.ok(compact.length < full.length / 3, `${compact.length} of ${full.length}`);
+  const element = /<animate attributeName="d"[^>]*>/.exec(compact)![0], values = attribute(element, 'values').split(';'), times = attribute(element, 'keyTimes').split(';').map(Number);
+  assert.equal(new Set(values.map(letters)).size, 1);
+  const rest = asset.artboards[0]!.weightedBindings[0]!.parts[0]!.contours.map(ring => ring.map(s => s.point));
+  const poses = bakeSampleTimes(2, 30).map(t => evaluateRuntimeClip(asset, 'artboard-1', 'clip-1', t).weightedLocal.get('node-1')!.parts[0]!.contours);
+  /** Farthest any point of one outline is from the other outline. */
+  const far = (from: number[][], to: number[][]) => Math.max(...from.map(([x, y]) => Math.min(...to.slice(1).map(([bx, by], i) => {
+    const [ax, ay] = to[i]! as [number, number], dx = bx! - ax, dy = by! - ay, along = Math.max(0, Math.min(1, ((x! - ax) * dx + (y! - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(ax + dx * along - x!, ay + dy * along - y!);
+  }))));
+  for (const [i, w] of [[0, 0], [12, 0], [30, 0], [12, 0.5], [29, 0.3]] as const) {
+    const time = (i + w) / 60, k = Math.max(1, times.findIndex(t => t >= time - 1e-12)), part = (time - times[k - 1]!) / (times[k]! - times[k - 1]!);
+    const [a, b] = [trace(values[k - 1]!, 24), trace(values[k]!, 24)], shown = a.map((p, j) => p.map((v, axis) => v + (b[j]![axis]! - v) * part));
+    // What the full file shows at that moment: its own samples, blended the same way.
+    const blended = poses[i]!.map((ring, r) => ring.map((p, j) => { const q = poses[Math.min(60, i + 1)]![r]![j]!; return { x: p.x + (q.x - p.x) * w, y: p.y + (q.y - p.y) * w }; }));
+    const exact = trace(smoothPath(blended, rest), 24);
+    // Both ways, so neither a missed detail nor a bulge gets through; 0.002 is for tracing curves as lines.
+    for (const [from, to] of [[shown, exact], [exact, shown]] as const) assert.ok(far(from, to) < tolerance + 0.002, `${i}+${w}: ${far(from, to)}`);
+  }
+  const { outlineDeviation } = bakeFidelity(asset, { ...options, outlineTolerance: tolerance });
+  assert.ok(outlineDeviation > 0 && outlineDeviation <= tolerance);
+  assert.equal(bakeFidelity(asset, options).outlineDeviation, 0);
+  assert.throws(() => bakeAnimatedSvg(asset, { ...options, outlineTolerance: 0 }), /Outline tolerance/);
+});
+
 test('rigid art stays a transform animation that recomposes to the evaluated matrix at every sample', () => {
   const svg = bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30, loop: false });
   const hand = /<path[^>]*fill="url\(#riglf-0\)"[^>]*>(.*?)<\/path>/.exec(svg)!;
