@@ -1,6 +1,6 @@
 # Riglf
 
-Riglf implements **roadmap steps 01–16**, from the deformation proof and SVG editor through local project recovery, runtime asset compilation, and standalone Canvas 2D playback. The typed player package includes an optional React wrapper. Steps 17–19 cover SVG baking, editor export controls and adaptive sampling; step 20 records cross-engine compatibility and fidelity; step 21 adds measured performance budgets, schemas, demo assets and the release acceptance run.
+Riglf implements **roadmap steps 01–21**, from the deformation proof and SVG editor through local project recovery, runtime asset compilation, and standalone Canvas 2D playback. The typed player package includes an optional React wrapper. Steps 17–19 cover SVG baking, editor export controls and adaptive sampling; step 20 records cross-engine compatibility and fidelity; step 21 adds measured performance budgets, schemas, demo assets and the release acceptance run.
 
 ## Setup and checks
 
@@ -8,11 +8,11 @@ Use Node.js 24.x and npm. Dependencies are locked in `package-lock.json`. Earcut
 
 ```sh
 npm ci
-npx playwright install chromium
+npx playwright install chromium firefox webkit
 npm run check
 ```
 
-`npm run typecheck` checks strict TypeScript without emitting files. `npm test` covers math, geometry, SVG serialization/import, artwork/history, rig authoring, rigid/weighted binding, manual weight correction, clip/timeline models, project validation/roundtrips, and autosave ordering/failures. `npm run test:browser` covers proof, importer, workspace, artwork edits, rigs, both binding modes, weight correction, timeline authoring, project download/open, and real IndexedDB recovery/failure behavior. `npm run test:import` checks types/import behavior; `npm run test:editor` checks types and affected math/model/editor browser workflows. `npm run check` runs all checks. No production packaging or lint command is configured.
+`npm run typecheck` checks strict TypeScript without emitting files. `npm test` covers math, geometry, SVG serialization/import, artwork/history, rig authoring, rigid/weighted binding, manual weight correction, clip/timeline models, project validation/roundtrips, and autosave ordering/failures. `npm run test:browser` covers proof, importer, workspace, artwork edits, rigs, both binding modes, weight correction, timeline authoring, project download/open, and real IndexedDB recovery/failure behavior. `npm run test:import` checks types/import behavior; `npm run test:editor` checks types and affected math/model/editor browser workflows. `npm run check` runs all checks. `npm run package:player` builds the player package. No lint command is configured.
 
 ## Desktop workspace and artwork edits (steps 04–05)
 
@@ -28,7 +28,7 @@ Open `http://127.0.0.1:2137/editor/`, create an empty artboard or click **Import
 - Drag either panel separator, or focus it and use Left/Right (Shift for a larger step), Home, or End. Resize limits retain a useful canvas. Zoom ranges from 1% to 6400%, so Fit can fill the canvas with a small icon.
 - Completed edits autosave locally; the footer distinguishes pending, saving, saved, and failed checkpoints. Reload restores this tab's project from its last completed local autosave. **Save project** still downloads an independent editable `.riglf.json` backup; **Open project** restores one. Invalid projects and blocked SVG imports retain the current document. Hidden/locked items remain inspectable in the hierarchy but cannot be hit or edited on the stage.
 
-The editor uses plain TypeScript DOM modules with no framework dependency. `src/editor/document.ts` owns immutable scene edits, selection, and bounded history; `main.ts` coordinates controls/tree state; `stage.ts` safely renders normalized artwork with camera and capture-preserving edit refresh; `panels.ts` owns editor-only layout. Imported source remains unchanged and separate. SVG is used here for authoring; the deformation proof still defines future shared runtime/baking geometry.
+The editor uses plain TypeScript DOM modules with no framework dependency. `src/editor/document.ts` owns immutable scene edits, selection, and bounded history; `main.ts` coordinates controls/tree state; `stage.ts` safely renders normalized artwork with camera and capture-preserving edit refresh; `panels.ts` owns editor-only layout. Imported source remains unchanged and separate. The stage, player and SVG exporter share the same evaluated geometry.
 
 `editor/theme.css` centralizes the layered near-black palette (leaf-green accent, blue canvas selection), typography (bundled Inter), spacing, component sizes, radii, icon size, and panel dimensions/limits; `editor/workspace.css` consumes those tokens and lays out the shell. The top bar holds the logo, stage tools, Setup/Pose/Animate modes, history and file actions; one contextual bar above the canvas holds artwork actions, rig toggles and zoom; the timeline splits into tracks and a key editor when it is wide enough. Breakpoints (1280px icon-only file buttons, 1100px narrower panels, 760px short-window timeline limit, 680px timeline container split) stay literal in `workspace.css` because CSS custom properties cannot be used in media/container queries (they are recorded in `theme.css`). Desktop authoring starts at 900px wide; no mobile-authoring support is claimed. No nonfunctional edit, rig, timeline, or export controls are shown.
 
@@ -158,7 +158,7 @@ evaluated local = inverse(evaluated parent world) * desired world
 
 Artwork transforms update attachment offsets for all affected bound descendants once. Duplicates of a whole character get their own copy of the skeleton; duplicates of a part share its bones. Deletion removes stale attachments. Grouping keeps descendant bindings; ungrouping an otherwise-neutral bound group transfers its motion to immediate children that lack independent bindings. Existing opacity/clipping flattening guards still apply.
 
-This section describes single-bone **rigid** following. Weighted binding below shares the same history/rest-rebind transaction. Editable projects preserve these bindings; production exports remain later steps.
+This section describes single-bone **rigid** following. Weighted binding below shares the same history/rest-rebind transaction. Editable projects, the JSON player and SVG exports all preserve these bindings.
 
 ## Automatic weighted binding (step 08)
 
@@ -315,7 +315,7 @@ Import artwork and rig/bind it in Setup, then choose **Animate**. Select a bone 
 - Animate previews are separate from Setup/rest and the retained manual Pose. Without a clip, Animate shows rest-based defaults. Stage movement, rotation, scaling, and bone posing author animation values at the playhead rather than changing rest geometry or the manual Pose. Playback pauses for authoring, mode/document changes, focus loss, and hidden pages rather than racing an editing gesture.
 - Animation defaults come from authored local rest matrices, not the current Pose. A QR adapter retains affine shear as a residual while animating TRS. Bone deformation is evaluated first; artwork-local animation deltas are then applied to rigid/unbound artwork and weighted contours, including inherited artwork animation without double-inheriting independently attached bone motion. Authored paths, paints, bindings, and rest bones remain unchanged. As with the binding evaluator, authored transforms must be invertible; singular transforms/poses can report an evaluation error rather than a valid deformation preview.
 - Animation tracks cannot introduce new shear beyond the authored rest matrix's fixed QR residual. A world-space artwork rotation/scale under a nonuniform or sheared parent can require new shear; such gestures reject atomically with a local-channel editing hint instead of distorting the artwork. Edit its local animation channels or animate an appropriate parent instead.
-- Setup structural deletion removes dangling target tracks in the same undoable command. New imports add a fresh artboard with no clips while retaining existing boards. Download an editable project file for an independent backup. Production exports are not implemented.
+- Setup structural deletion removes dangling target tracks in the same undoable command. New imports add a fresh artboard with no clips while retaining existing boards. Download an editable project file for an independent backup.
 
 Open **Clip events** to name a marker and add it at the playhead. Selecting a marker seeks to its time. Adding or removing markers shares undo and project persistence. Markers travel with the interactive JSON export and are delivered by the player during playback.
 
@@ -370,7 +370,7 @@ Validation budgets: 32 MiB UTF-8 / 16 Mi characters, 96 JSON nesting levels, one
 
 The workspace keeps every project savable. An imported SVG that this format cannot store (for example, cumulative size/geometry budgets, oversized metadata, out-of-range coordinates, or singular transforms) is blocked with a `project-limit` report. Every committed edit is checked against the whole-project codec; an edit that would make any artboard unsavable is rolled back with an explanatory message and does not clear redo.
 
-Focused acceptance: `node --test tests/project.test.ts tests/project-document.test.ts tests/editor-project.browser.test.ts`. The browser authors a weighted arm with corrected weights, a rigid hand, retained Pose and clip keys, downloads/reopens it, compares geometry/IDs/editor context, and rejects broken references/cycles/versions/unsafe paints while preserving the previous document. `.proof/project-reopened.png` records the reopened surface. This file is editable project storage, not a standalone animation player or production export.
+Focused acceptance: `node --test tests/project.test.ts tests/project-document.test.ts tests/editor-project.browser.test.ts`. The browser authors a weighted arm with corrected weights, a rigid hand, retained Pose and clip keys, downloads/reopens it, compares geometry/IDs/editor context, and rejects broken references/cycles/versions/unsafe paints while preserving the previous document. `.proof/project-reopened.png` records the reopened surface. This file is editable project storage; use **Export** for files to put on a page.
 
 ## Local autosave and recovery (step 13)
 
@@ -386,11 +386,11 @@ Focused acceptance: `node --test tests/project.test.ts tests/project-document.te
 
 Storage belongs to this browser profile and exact origin (including hostname and port). Clearing site data, private-session cleanup, eviction, or changing the dev-server origin can remove or hide recovery data. Each tab reopens its own project on reload; a new tab, or one whose project was deleted, opens the most recently saved one. Selecting layers or zooming in one tab never affects another. If another tab changes or deletes the same project, an outdated tab stops autosaving instead of overwriting it and offers **Keep my version as a new project**. Changes are not merged. While autosave is failing, leaving the page asks first if it holds edits that are neither saved nor downloaded.
 
-Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.browser.test.ts`. Browser acceptance recovers a rigged/weighted keyed arm after reload, verifies an interrupted preview is not restored, aborts a real IndexedDB write and recovers the prior checkpoint, and denies IndexedDB access while still downloading a project. Screenshots: `.proof/autosave-recovered.png` and `.proof/autosave-failed.png`. No runtime/export work was added.
+Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.browser.test.ts`. Browser acceptance recovers a rigged/weighted keyed arm after reload, verifies an interrupted preview is not restored, aborts a real IndexedDB write and recovers the prior checkpoint, and denies IndexedDB access while still downloading a project. Screenshots: `.proof/autosave-recovered.png` and `.proof/autosave-failed.png`.
 
 ## Runtime asset compiler (step 14)
 
-`src/runtime/asset.ts` compiles a validated `ProjectFile` into a playback-only JSON asset. It is a library API; editor export UI arrives in step 18 and the player in step 15.
+`src/runtime/asset.ts` compiles a validated `ProjectFile` into a playback-only JSON asset. The editor's Export window (step 18) and the player (step 15) use it.
 
 - `compileRuntimeAsset(project)` reads the project and returns a frozen, validated asset that shares no structure with it; the project is never mutated.
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
@@ -422,7 +422,7 @@ Focused acceptance: `node --test tests/runtime.test.ts` checks that compiling le
 npm run player   # http://127.0.0.1:2138/player/
 ```
 
-`player/index.html` is a plain HTML page (no framework) that loads `.proof/arm.riglf.json`, or `?src=<url>`, or a file picked with **Open asset**. The server script writes that example asset from `scripts/arm-asset.ts`: the weighted-arm rig (a weighted arm, a rigid hand with a gradient fill and stroke, a translucent marker and a two-second bend clip), built as a project in Node and compiled with `compileRuntimeAsset`. Editor export UI is step 18, so this asset does not come from the editor UI.
+`player/index.html` is a plain HTML page (no framework) that loads `.proof/arm.riglf.json`, or `?src=<url>`, or a file picked with **Open asset**. The server script writes that example asset from `scripts/arm-asset.ts`: the weighted-arm rig (a weighted arm, a rigid hand with a gradient fill and stroke, a translucent marker and a two-second bend clip), built as a project in Node and compiled with `compileRuntimeAsset`. This asset does not come from the editor UI.
 
 `src/player/player.ts` (`AnimationPlayer`) imports only the runtime asset module, the shared evaluator and `src/player/render.ts`; no editor or UI framework code is bundled.
 
@@ -474,7 +474,7 @@ It also runs the React example under StrictMode: clip prop updates, a poster plu
 
 ## Fixed-rate SVG baker (step 17)
 
-`src/export/bake.ts` turns a runtime asset clip into a self-contained SMIL SVG, plus a static poster. It is a library API; the editor export UI is step 18.
+`src/export/bake.ts` turns a runtime asset clip into a self-contained SMIL SVG, plus a static poster. The editor's Export window (step 18) uses it.
 
 ```ts
 bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30, loop: true, precision: 3, idPrefix: 'riglf', artboard? });
@@ -502,7 +502,7 @@ Focused acceptance:
   - weighted material gradients getting an animated frame.
 - `node --test tests/bake.browser.test.ts` renders the baked SVG paused with `setCurrentTime` against the exact poster frame at the same clip time, in the same renderer at 2×. It measured coverage-normalized alpha error ≤ 0.03% at samples, the loop boundary (2 s → frame 0) and the play-once final frame (3 s → frame at 2 s). Between samples (0.5167 s, 1.35 s, 1.99 s, 2.5167 s and play-once 1.0167 s) it measured ≤ 0.22%. Limits are 0.5% at samples and 2.5% between them; between samples up to about 1.1% of common opaque pixels shift colour where interpolated edges overlap. The report is in `.proof/bake-fidelity.json`. The test also confirms that two inline instances have no ID collisions, that the standalone file parses with no unsafe elements, and that it animates with JavaScript disabled while making no requests beyond itself (`.proof/arm-bend.svg`, `.proof/arm-poster.svg`, `.proof/bake-standalone.png`).
 
-Not yet verified in Firefox or Safari, as `<img>`, or for reduced-motion poster switching (step 18 wires the poster and reduced-motion examples).
+Playback in Firefox and WebKit, inside `<img>`, and with the reduced-motion poster is recorded in step 20 below.
 
 ## Editor export workflow (step 18)
 
@@ -710,7 +710,7 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
 
 ### Schemas, demo assets and examples
 
-- `schemas/riglf-project.schema.json` (v2, legacy v1) and `schemas/riglf-runtime.schema.json` (v1, v2) are JSON Schema draft 2020-12. `tests/schemas.test.ts` validates the arm project, the arm asset, an events asset and a legacy v1 project. It also confirms that invalid documents fail both the schema and the codec. Schemas cannot express references, cycles, invertibility, weight normalization, ordering or the cumulative budgets; the codecs are authoritative.
+- `schemas/riglf-project.schema.json` (v2, legacy v1) and `schemas/riglf-runtime.schema.json` (v1–v3) are JSON Schema draft 2020-12. `tests/schemas.test.ts` validates the arm project, the arm asset, an events asset and a legacy v1 project. It also confirms that invalid documents fail both the schema and the codec. Schemas cannot express references, cycles, invertibility, weight normalization, ordering or the cumulative budgets; the codecs are authoritative.
 - `examples/assets/` holds the generated demo set from `npm run demo:assets`:
   - the editable project and runtime JSON;
   - Bend loop and adaptive SVGs, a play-once Raise SVG and a poster.
@@ -726,8 +726,7 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
 - **Components:** a placed artboard's clip events and state changes are not sent to the page, and its state machine does not run on the stage or in SVG exports.
 - **Baked SVG:** clip events are not represented, and two different exports inlined with the same `idPrefix` collide (step 20).
 - **Verification gaps:** physical phones, Safari itself and Firefox for Android are not verified. Performance is measured on one desktop.
-- **Player size:** about half of the player is Clipper.
-- **Autosave:** projects are stored per browser and origin. Concurrent edits are not merged; a stale tab must download its changes separately.
+- **Autosave:** projects are stored per browser and origin. Concurrent edits are not merged; a stale tab can keep its version as a new project.
 
 ## Separate deformation proof
 
@@ -771,7 +770,7 @@ At each pose, the shared evaluator skins those same samples. `src/render/webgl.t
 
 ### Stroke, quality, and supported-feature decisions
 
-The proof's straight 28-unit round-capped source stroke is **expanded to a capsule outline in rest space**, then deformed as a fill. Its width and end caps deform with the artwork; width is not held constant through a bend. Smooth weight transitions can still pinch under linear blend skinning. The editor additionally outlines curved strokes and corner joins before weighting; this does not extend the older proof renderer's supported paints or production export claims.
+The proof's straight 28-unit round-capped source stroke is **expanded to a capsule outline in rest space**, then deformed as a fill. Its width and end caps deform with the artwork; width is not held constant through a bend. Smooth weight transitions can still pinch under linear blend skinning. The editor additionally outlines curved strokes and corner joins before weighting; this does not extend the older proof renderer's supported paints.
 
 | Quality | Maximum rest edge spacing | Segments per semicircular cap | Maximum rest cap chord error |
 | --- | --- | --- | --- |
@@ -780,9 +779,9 @@ The proof's straight 28-unit round-capped source stroke is **expanded to a capsu
 
 These are finite polygon approximations, not recovered Bézier curves. Increased spacing quality cannot repair bad weights or folding. Quality is selected **before** sampling; changing it creates a different topology and rebuilds the proof animation.
 
-Supported by this proof: opaque solid `#rrggbb` fills, simple outer contours with disjoint holes, affine nested transforms, and the specifically expanded straight stroke. Nonzero winding must be normalized into explicit outer/hole rings before this representation can consume it. Gradients and clipping are **not supported** in either proof renderer/export; neither are masks, filters, images, text, patterns, or external references. The editor's separate static clipping support does not extend this deformation/export boundary. No artwork is rasterized for output.
+Supported by this proof: opaque solid `#rrggbb` fills, simple outer contours with disjoint holes, affine nested transforms, and the specifically expanded straight stroke. Nonzero winding must be normalized into explicit outer/hole rings before this representation can consume it. Gradients and clipping are **not supported** in either proof renderer/export; neither are masks, filters, images, text, patterns, or external references. The editor, player and SVG exporter support more; see the [supported SVG matrix](#supported-svg-matrix). No artwork is rasterized for output.
 
-The two-second proof samples an explicit straight → 90° bent → straight function at 60 samples/second (121 samples including the repeated endpoint). Every animated `d` has identical commands/coordinate counts and linear sample interpolation. This proves correspondence, not general clip baking, perfect curve preservation, or arbitrary animation support. Production export controls, clip endpoints, posters, adaptive sampling, and broad browser coverage remain later steps.
+The two-second proof samples an explicit straight → 90° bent → straight function at 60 samples/second (121 samples including the repeated endpoint). Every animated `d` has identical commands/coordinate counts and linear sample interpolation. This proves correspondence, not general clip baking, perfect curve preservation, or arbitrary animation support. Steps 17–20 cover the production exporter, posters, adaptive sampling and browser coverage.
 
 ### Acceptance checks and tolerances
 
@@ -824,9 +823,9 @@ if (result.status === 'ready') {
 
 Groups' `visible` flag represents local display hiding; path flags additionally include inherited SVG visibility. Consumers must respect hidden ancestors. This permits `visibility="visible"` on a child of a visibility-hidden group while still hiding all descendants of `display="none"`.
 
-Static local clipping is supported by **import and the editor**, not by the deformation proof or future production exports. `scene.clipPaths` stores normalized definitions; each node's `clipPath` is a validated normalized ID, never a URL. References accept plain local `url(#id)` (including quoted forms). Definitions support direct paths/primitives, `userSpaceOnUse` (default) or `objectBoundingBox`, definition/shape transforms, inherited `clip-rule`, and hidden clip geometry. Clip shape fill/stroke/opacity do not define masking alpha. Nested/chained clipping, groups/text/use inside clips, missing/wrong-type/ambiguous targets, external URLs, and data URLs block import. The stage assigns instance-unique DOM IDs and keeps native clipped hit testing; inspector bounds describe the underlying geometry, not a geometric intersection.
+Static local clipping is supported by **import, the editor, the JSON player and SVG exports**, not by weighted deformation or the deformation proof. `scene.clipPaths` stores normalized definitions; each node's `clipPath` is a validated normalized ID, never a URL. References accept plain local `url(#id)` (including quoted forms). Definitions support direct paths/primitives, `userSpaceOnUse` (default) or `objectBoundingBox`, definition/shape transforms, inherited `clip-rule`, and hidden clip geometry. Clip shape fill/stroke/opacity do not define masking alpha. Nested/chained clipping, groups/text/use inside clips, missing/wrong-type/ambiguous targets, external URLs, and data URLs block import. The stage assigns instance-unique DOM IDs and keeps native clipped hit testing; inspector bounds describe the underlying geometry, not a geometric intersection.
 
-Static local linear gradients are supported by **import/editor display, rigid attachments, and weighted deformation**, not production export. Definitions and stops are normalized into scene data; fill/stroke references resolve only validated local IDs and render with instance-unique DOM IDs. Weighted bindings capture the rest material frame and transport gradient paint with the mesh. External/data URLs, gradient inheritance/references, and unsupported gradient features reject rather than fetching resources or substituting a solid color. Static clipping remains import/display-only, so a clipped ancestor still prevents weighted binding.
+Static local linear gradients are supported by **import/editor display, rigid attachments, weighted deformation, the JSON player and SVG exports**. Definitions and stops are normalized into scene data; fill/stroke references resolve only validated local IDs and render with instance-unique DOM IDs. Weighted bindings capture the rest material frame and transport gradient paint with the mesh. External/data URLs, gradient inheritance/references, and unsupported gradient features reject rather than fetching resources or substituting a solid color. Clipping cannot deform, so a clipped ancestor still prevents weighted binding.
 
 
 Inkscape `label` and `groupmode` metadata are accepted only in `http://www.inkscape.org/namespaces/inkscape`, independent of the chosen XML prefix. Labels supply readable node names after explicit accessibility/title labels. They are never inserted as markup. `examples/kitchen/art/teapot.svg` is the regression case for pupil/tongue clipping; the editor test adds layer metadata to it.
@@ -839,7 +838,7 @@ Title/description become scene metadata; known Inkscape layer labels are normali
 
 Import limits: 2,000,000 source characters, 10,000 elements, and 64 element levels. Individual path/list parsers also bound their inputs and command counts. Malformed XML, geometry, transforms, paints, and viewports never silently become default artwork.
 
-This importer preserves a broader **editable path/stroke model** than weighted deformation supports. Weighted fills and expanded curved strokes use fixed vector-derived contour samples; dashes, clipping, and unimplemented paint features remain explicit limitations. Importing or binding a feature is not a claim that production exports support it.
+This importer preserves a broader **editable path/stroke model** than weighted deformation supports. Weighted fills and expanded curved strokes use fixed vector-derived contour samples; dashes, clipping, and unimplemented paint features remain explicit limitations. The [supported SVG matrix](#supported-svg-matrix) lists what the player and exports support.
 
 ### Focused verification
 
