@@ -33,6 +33,8 @@ test('right-click menus act on canvas, artwork, layers, bones, keys and artboard
     await page.locator('#artboard-name').click({ button: 'right' });
     assert.equal(await page.locator('.context-menu:popover-open').count(), 0);
 
+    // The scene that opens has no skeleton of its own; its characters do.
+    await page.locator('#artboard-list').selectOption({ label: 'Clock' });
     await page.locator('#mode-setup').click();
     const layers = async () => page.locator('#hierarchy [role="treeitem"]').count();
 
