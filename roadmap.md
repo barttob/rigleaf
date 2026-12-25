@@ -1,14 +1,16 @@
 # SVG animation editor roadmap
 
-[`docs.md`](docs.md) is the product brief. This roadmap breaks its build sequence into steps that can be requested one at a time.
+[`docs.md`](docs.md) is the product brief. This roadmap broke its build sequence into steps that were requested one at a time, each ending at an exit check.
 
-To start, prompt **“Implement roadmap step 01 only.”** After each step, stop at its exit check, report what was verified and any limitations, and wait for the next prompt. A later step is not permission to start it early. Steps are ordered by dependency; the feasibility gate must pass before editor work starts.
+**All steps, 01–21, are implemented**, and so are several [later features](#after-the-first-release). The tables below keep the original scope and exit checks as a record. New work is still done one request at a time: verify it, report limitations, and stop.
 
-**Steps 01–19 are implemented.** They include the deformation proof, SVG import, artwork and rig editing, weighted binding and correction, animation authoring, editable projects, local recovery, the runtime asset compiler, and the standalone Canvas 2D player. The player has crossfade, bone overrides, playback events, a typed `@riglf/player` package, and plain HTML and React examples. See `DEVELOPMENT.md` for commands and geometry limits. Step 17 adds the fixed-rate animated SVG baker and static posters (`src/export/bake.ts`, library API); step 18 adds the editor Export window (interactive JSON, animated SVG and poster, with size and fidelity feedback) and the poster/reduced-motion examples. Step 19 adds tolerance-based adaptive sampling and redundant-sample removal for baked SVG (Export window: Sampling → Adaptive).
+**Still open from Gate G:** Safari itself, Firefox for Android and physical phones have not been tested. Steps 20 and 21 were checked in Playwright's Chromium, Firefox and WebKit with emulated phones. `npm run device-test` serves a page for real devices; record the results in [DEVELOPMENT.md](DEVELOPMENT.md#testing-on-real-devices).
+
+Steps 01–16 include the deformation proof, SVG import, artwork and rig editing, weighted binding and correction, animation authoring, editable projects, local recovery, the runtime asset compiler, and the standalone Canvas 2D player. The player has crossfade, bone overrides, playback events, a typed `@riglf/player` package, and plain HTML and React examples. See `DEVELOPMENT.md` for commands and geometry limits. Step 17 adds the fixed-rate animated SVG baker and static posters (`src/export/bake.ts`, library API); step 18 adds the editor Export window (interactive JSON, animated SVG and poster, with size and fidelity feedback) and the poster/reduced-motion examples. Step 19 adds tolerance-based adaptive sampling and redundant-sample removal for baked SVG (Export window: Sampling → Adaptive). Step 20 records browser compatibility and the supported SVG matrix. Step 21 adds performance budgets, JSON Schemas, demo assets and the release acceptance test.
 
 **Editor upgrades before step 14** include vertical numeric scrubbing, connected-child stretching in Setup/Pose, spatial keyframe editing with visual easing, and direct Animate stage manipulation with a visible Auto-key toggle that starts on. Multi-artboard projects use editable format v2 and can read v1. Automatic-weight candidates support per-bone range and softness.
 
-**Character compatibility and rig-guide import:** the twelve supplied `test_assets/characters` SVGs exercise normalized import/editor fidelity, including static local linear gradients and clipping. Versioned guides in `test_assets/rig-guides` import editable skeletons and explicit rigid targets; null targets remain skeleton-only. Weighted deformation additionally supports curved-stroke vector outlines and mesh-transported linear gradients. Clipping and production exports remain outside weighted support.
+**Character compatibility and rig-guide import:** the twelve supplied `test_assets/characters` SVGs exercise normalized import/editor fidelity, including static local linear gradients and clipping. Versioned guides in `test_assets/rig-guides` import editable skeletons and explicit rigid targets; null targets remain skeleton-only. Weighted deformation additionally supports curved-stroke vector outlines and mesh-transported linear gradients. Both exports support weighted artwork with gradients; clipped artwork cannot be weighted.
 
 ## Gate A — Prove deformation and bake compatibility
 
@@ -68,4 +70,23 @@ To start, prompt **“Implement roadmap step 01 only.”** After each step, stop
 
 ## After the first release
 
-Two-bone IK with a target, bend direction and keyable IK/rotation blend, and fill/stroke color and draw-order tracks are implemented, as are Setup editing of imported Bézier points, shape keys and a small state machine per artboard, with layers that play several clips at once and pointer actions that let layers react to mouse and touch, and components (artboards placed inside others). Later features include other constraints, improved automatic weights, tools for drawing new shapes, and gradient animation. Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats do not block the first release.
+**Implemented**
+
+- Two-bone IK with a target, bend direction and keyable IK/rotation blend.
+- Fill/stroke color and draw-order tracks.
+- Setup editing of imported Bézier points, and shape keys.
+- A state machine per artboard, with layers that play several clips at once and pointer actions that let artwork react to mouse, pen and touch.
+- Components: artboards placed inside others, optionally running their own state machine.
+- An AI assistant in the editor, and `npm run ai` for rigging and animating from the command line.
+- Compact animated SVG files for bending artwork.
+- The Kitchen friends example project and page.
+
+**Not built yet**
+
+- Longer IK chains and other constraints.
+- Further improvements to automatic weights.
+- Tools for drawing new shapes.
+- Gradient animation.
+- Publishing `@riglf/player` to npm.
+
+Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats are out of scope for the first release.

@@ -149,8 +149,8 @@ The importer rejects unimplemented features rather than silently dropping them; 
 - `src/export/bake.ts`, `src/editor/export-controls.ts`, `tests/bake.test.ts`, `tests/bake.browser.test.ts`, `tests/editor-export.browser.test.ts`: SVG baking, Export window, and fidelity checks.
 - `src/editor/shortcuts.ts`: the catalog behind the Keyboard shortcuts window; update it whenever a shortcut changes.
 - `packages/player/README.md`: the player API as implemented. Update it with any public API change.
-- `docs.md`: product requirements; its player API is the original proposal, not the current contract.
-- `roadmap.md`: the completed steps 01–21 and ideas after the first release.
+- `docs.md`: product requirements and what is still open; the full player API is in `packages/player/README.md`.
+- `roadmap.md`: the completed steps 01–21, later features, and what is not built yet.
 
 ## Runtime/Tooling Preferences
 
