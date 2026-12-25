@@ -159,7 +159,7 @@ export class TimelineControls {
   constructor(options: TimelineControlsOptions) {
     this.options = options;
     try {
-      if (localStorage.getItem('riglf.rotationPivot') === 'origin') this.defaultPivot = 'origin';
+      if (localStorage.getItem('rigleaf.rotationPivot') === 'origin') this.defaultPivot = 'origin';
     } catch { /* Storage may be disabled; authored pivots live in the project. */ }
     const { signal } = this.abort;
     const on = (id: string, action: () => void): void => {
@@ -264,7 +264,7 @@ export class TimelineControls {
       // Changing one track is an undoable edit; only a choice for a new track becomes the default.
       if (!tracked.length) {
         this.defaultPivot = mode;
-        try { localStorage.setItem('riglf.rotationPivot',mode); } catch { /* Session only. */ }
+        try { localStorage.setItem('rigleaf.rotationPivot',mode); } catch { /* Session only. */ }
         const edit = this.pending;
         if (edit) this.pending = { ...edit, ...this.buildEdit(edit, edit.time) };
         this.render(); this.options.onPreview();

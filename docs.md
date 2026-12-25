@@ -4,10 +4,10 @@
 
 Build an original browser-based animation application inspired by Rive's design → rig → animate → export workflow. The primary use case is importing SVG artwork, binding it to a skeleton, creating natural bending motion, and exporting animations for web applications.
 
-**Status:** Riglf is a pre-release that covers this brief from import to both exports, plus most of the later features in section 14. This document states what the product must do. [DEVELOPMENT.md](DEVELOPMENT.md) describes how it behaves now and its [known limitations](DEVELOPMENT.md#known-limitations); [roadmap.md](roadmap.md) records the build steps. Still open:
+**Status:** Rigleaf is a pre-release that covers this brief from import to both exports, plus most of the later features in section 14. This document states what the product must do. [DEVELOPMENT.md](DEVELOPMENT.md) describes how it behaves now and its [known limitations](DEVELOPMENT.md#known-limitations); [roadmap.md](roadmap.md) records the build steps. Still open:
 
 - Playback in Safari itself and on physical phones is unverified; the recorded results come from Playwright's Chromium, Firefox and WebKit.
-- `@riglf/player` is built from this repository and is not published to npm.
+- `@rigleaf/player` is built from this repository and is not published to npm.
 - Import blocks unsupported content with a report. It does not offer to convert it.
 
 This document is the consolidated implementation instruction. It supersedes earlier suggestions that deferred skeletal rigging. Bone rigging and weighted deformation are foundational requirements. Both JSON + JavaScript player and self-contained baked animated SVG exports are required for the first complete release.

@@ -1,7 +1,7 @@
 import { createElement, useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { AnimationPlayer, type Fit, type PlayerOptions } from './player.ts';
 
-export interface RiglfPlayerProps extends Omit<PlayerOptions, 'canvas' | 'signal'> {
+export interface RigleafPlayerProps extends Omit<PlayerOptions, 'canvas' | 'signal'> {
   readonly className?: string;
   readonly style?: CSSProperties;
   /** Accessible name of the canvas. */
@@ -15,7 +15,7 @@ export interface RiglfPlayerProps extends Omit<PlayerOptions, 'canvas' | 'signal
 
 /** Thin wrapper: loads on mount or source change, destroys on unmount; `clip`, `loop`, `speed` and `fit` update live.
  * A running state machine decides about looping itself. */
-export function RiglfPlayer(props: RiglfPlayerProps): ReactElement {
+export function RigleafPlayer(props: RigleafPlayerProps): ReactElement {
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<AnimationPlayer | null>(null);
   const [ready, setReady] = useState(false);

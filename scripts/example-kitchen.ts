@@ -19,8 +19,8 @@ import { compileRuntimeAsset, encodeRuntimeAsset } from '../src/runtime/asset.ts
 import type { ComponentInstance, GroupNode, SceneNode, SvgImportResult, SvgScene } from '../src/scene/types.ts';
 
 export const KITCHEN_DIRECTORY = 'examples/kitchen';
-export const KITCHEN_PROJECT_PATH = `${KITCHEN_DIRECTORY}/kitchen.riglf-project.json`;
-declare global { interface Window { RiglfKitchen: { importSvg(source: string): SvgImportResult } } }
+export const KITCHEN_PROJECT_PATH = `${KITCHEN_DIRECTORY}/kitchen.rigleaf-project.json`;
+declare global { interface Window { RigleafKitchen: { importSvg(source: string): SvgImportResult } } }
 
 type Point = readonly [number, number];
 type Key<T> = readonly [time: number, value: T, easing?: string];
@@ -441,13 +441,13 @@ function artboard(character: Character, scene: SvgScene, originalSource: string,
 /** File name → content of everything generated in KITCHEN_DIRECTORY. The importer needs a browser DOM, so the drawings pass through Chromium. */
 export async function buildKitchen(): Promise<Readonly<Record<string, string>>> {
   const sources = await Promise.all(CAST.map(({ art }) => readFile(`${KITCHEN_DIRECTORY}/art/${art}.svg`, 'utf8')));
-  const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/import/svg.ts', import.meta.url))], bundle: true, write: false, format: 'iife', globalName: 'RiglfKitchen', platform: 'browser', target: 'es2023', logLevel: 'warning' });
+  const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/import/svg.ts', import.meta.url))], bundle: true, write: false, format: 'iife', globalName: 'RigleafKitchen', platform: 'browser', target: 'es2023', logLevel: 'warning' });
   const browser = await chromium.launch();
   let results: readonly SvgImportResult[];
   try {
     const page = await browser.newPage();
     await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
-    results = await page.evaluate(sources => sources.map(source => window.RiglfKitchen.importSvg(source)), sources);
+    results = await page.evaluate(sources => sources.map(source => window.RigleafKitchen.importSvg(source)), sources);
   } finally { await browser.close(); }
   const problems: string[] = [];
   const artboards = results.flatMap((result, i) => {
@@ -459,7 +459,7 @@ export async function buildKitchen(): Promise<Readonly<Record<string, string>>> 
   if (problems.length) throw new Error(problems.join('\n'));
   const text = encodeProject({ format: PROJECT_FORMAT, version: PROJECT_VERSION, name: 'Kitchen friends', activeArtboardId: 'artboard-1', nextArtboard: artboards.length + 1, artboards });
   const asset = compileRuntimeAsset(decodeProject(text));
-  return { 'kitchen.riglf-project.json': text, 'kitchen.riglf.json': encodeRuntimeAsset(asset),
+  return { 'kitchen.rigleaf-project.json': text, 'kitchen.rigleaf.json': encodeRuntimeAsset(asset),
     ...Object.fromEntries(CAST.flatMap((item, i) => item === toast ? [] : [[`${item.art}-poster.svg`, bakePosterSvg(asset, { artboard: `artboard-${i + 1}`, clip: null })]])) };
 }
 if (import.meta.main) {

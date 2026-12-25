@@ -102,7 +102,7 @@ test('hand-painted weights play back exactly as edited', () => {
 });
 
 test('runtime decoding rejects wrong formats, versions, editor fields and broken references', () => {
-  assert.throws(() => decodeRuntimeAsset(encodeProject(fixture())), /\$\.format: Expected "riglf-runtime"/);
+  assert.throws(() => decodeRuntimeAsset(encodeProject(fixture())), /\$\.format: Expected "rigleaf-runtime"/);
   const asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(fixture())));
   assert.throws(() => decodeRuntimeAsset(JSON.stringify({ ...asset, version: 4 })), /\$\.version: Unsupported or missing runtime version 4/);
   assert.throws(() => decodeRuntimeAsset(JSON.stringify({ ...asset, editor: {} })), /\$\.editor: Unknown field/);

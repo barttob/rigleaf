@@ -17,13 +17,13 @@ import { evaluateRig } from '../src/rig/authoring.ts';
 import type { SvgImportResult } from '../src/scene/types.ts';
 
 const USAGE = `Usage:
-  npm run ai -- inspect <art.svg | project.riglf.json>
-  npm run ai -- rig <art.svg> <recipe.rig.json> <out.riglf.json> [--force]
-  npm run ai -- animate <project.riglf.json> <recipe.animation.json> <out.riglf.json> [--force] [--frames 12]
+  npm run ai -- inspect <art.svg | project.rigleaf.json>
+  npm run ai -- rig <art.svg> <recipe.rig.json> <out.rigleaf.json> [--force]
+  npm run ai -- animate <project.rigleaf.json> <recipe.animation.json> <out.rigleaf.json> [--force] [--frames 12]
 --force replaces an existing output file.`;
 const TEST_ANGLE = 30;
 const LAYERS_PER_SHEET = 48;
-declare global { interface Window { RiglfRecipeImport: { importSvg(source: string): SvgImportResult } } }
+declare global { interface Window { RigleafRecipeImport: { importSvg(source: string): SvgImportResult } } }
 
 interface Cell { readonly label: string; readonly svg: string; readonly overlay?: string; readonly span?: number }
 async function readRecipe(path: string): Promise<unknown> {
@@ -34,11 +34,11 @@ async function readRecipe(path: string): Promise<unknown> {
 /** The importer needs an XML DOM, so it runs in the same headless browser that takes the pictures. */
 async function importArtwork(browser: Browser, path: string): Promise<Extract<SvgImportResult, { status: 'ready' }>> {
   const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/import/svg.ts', import.meta.url))],
-    bundle: true, write: false, format: 'iife', globalName: 'RiglfRecipeImport', platform: 'browser', target: 'es2023', logLevel: 'warning' });
+    bundle: true, write: false, format: 'iife', globalName: 'RigleafRecipeImport', platform: 'browser', target: 'es2023', logLevel: 'warning' });
   const page = await browser.newPage();
   try {
     await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
-    const result = await page.evaluate(source => window.RiglfRecipeImport.importSvg(source), await readFile(path, 'utf8'));
+    const result = await page.evaluate(source => window.RigleafRecipeImport.importSvg(source), await readFile(path, 'utf8'));
     if (result.status === 'blocked') throw new RecipeError([`${path} cannot be imported:`,
       ...result.report.filter(issue => issue.severity === 'error').map(issue => `- ${issue.location}: ${issue.message} ${issue.suggestion}`)]);
     return result;
@@ -58,7 +58,7 @@ async function sheet(browser: Browser, path: string, title: string, cells: reado
   } finally { await page.close(); }
   console.log(`Picture: ${path}`);
 }
-function stem(path: string): string { return path.replace(/(?:\.riglf)?\.json$|\.svg$/i, ''); }
+function stem(path: string): string { return path.replace(/(?:\.rigleaf)?\.json$|\.svg$/i, ''); }
 
 async function inspect(browser: Browser, path: string): Promise<void> {
   let project: ProjectFile;
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
   if (!Number.isInteger(frames) || frames < 2 || frames > 60) throw new Error('--frames must be a whole number within 2–60');
   const [first, second, out] = paths as [string, string, string];
   if (command !== 'inspect') {
-    if (!/\.json$/i.test(out)) throw new Error('The output file must end in .riglf.json');
+    if (!/\.json$/i.test(out)) throw new Error('The output file must end in .rigleaf.json');
     if (!values.force && await access(out).then(() => true, () => false)) throw new Error(`${out} already exists. It may hold work saved from the editor; choose another name, or add --force to replace it.`);
   }
   const browser = await chromium.launch();

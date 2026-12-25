@@ -188,7 +188,7 @@ async function blankCanvas(page: Page): Promise<boolean> {
 
 test('release workflow: fresh user imports, rigs, corrects, animates, saves, reopens, exports, and both exports play outside the editor', { timeout: 180000 }, async () => {
   const editor = await startEditorServer();
-  const temp = await mkdtemp(join(tmpdir(), 'riglf-release-'));
+  const temp = await mkdtemp(join(tmpdir(), 'rigleaf-release-'));
   let browser: Browser | undefined;
   const observed: Record<string, unknown> = {};
   results.workflow = observed;
@@ -285,10 +285,10 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
       startMatchesRest: true, endMatchesPose: true, middleTip: bent(WRIST, BEND / 2) };
 
     // 6. Save, then reopen in a fresh context (empty storage) through Open project.
-    const authoredText = await download(page, '#save-project', join(temp, 'authored.riglf.json'), /^weighted-arm\.riglf\.json$/);
+    const authoredText = await download(page, '#save-project', join(temp, 'authored.rigleaf.json'), /^weighted-arm\.rigleaf\.json$/);
     const authored = JSON.parse(authoredText) as ProjectFile;
     const authoredBoard = active(authored);
-    assert.equal(authored.format, 'riglf-project');
+    assert.equal(authored.format, 'rigleaf-project');
     assert.equal(authoredBoard.document.rig.bones.length, 2);
     assert.equal(authoredBoard.document.weightedBindings.length, 1);
     assert.equal(authoredBoard.document.bindings.length, 1);
@@ -303,7 +303,7 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
     reopened.on('pageerror', error => errors.push(error.message));
     await reopened.goto(editor.url);
     await reopened.locator('#autosave-status').filter({ hasText: 'No local autosave yet' }).waitFor();
-    await chooseFile(reopened, '#open-project', join(temp, 'authored.riglf.json'));
+    await chooseFile(reopened, '#open-project', join(temp, 'authored.rigleaf.json'));
     await reopened.locator('#status').filter({ hasText: 'Project restored' }).waitFor();
     assert.deepEqual(await artwork(reopened), savedView, 'reopened stage matches the saved bent frame');
     assert.equal(await reopened.locator('#timeline-frame').inputValue(), '60');
@@ -317,17 +317,17 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
     assert.deepEqual(await geometry(reopened), corrected, 'the manual Pose survives too');
     await reopened.locator('#mode-animate').click();
     await reopened.screenshot({ path: `${PROOF}/03-reopened.png` });
-    const reopenedText = await download(reopened, '#save-project', `${PROOF}/weighted-arm.riglf-project.json`, /^weighted-arm\.riglf\.json$/);
+    const reopenedText = await download(reopened, '#save-project', `${PROOF}/weighted-arm.rigleaf-project.json`, /^weighted-arm\.rigleaf\.json$/);
     const reopenedProject = JSON.parse(reopenedText) as ProjectFile;
     assert.deepEqual(active(reopenedProject).document, authoredBoard.document, 'geometry, rig, weights and clip survive the round trip');
     observed.reopen = { freshContext: true, stageMatches: true, framesCompared: [0, 30, 60], documentEqual: true,
-      saved: `${PROOF}/weighted-arm.riglf-project.json`, bytes: reopenedText.length };
+      saved: `${PROOF}/weighted-arm.rigleaf-project.json`, bytes: reopenedText.length };
 
     // 7. Export JSON, animated SVG and poster from the Export window.
     await reopened.locator('#export-open').click();
     await reopened.locator('#export-dialog[open]').waitFor();
     await reopened.locator('#export-summary dd').filter({ hasText: /gzip/ }).waitFor();
-    const json = await download(reopened, '#export-download', `${PROOF}/weighted-arm.riglf.json`, /^weighted-arm\.riglf-runtime\.json$/);
+    const json = await download(reopened, '#export-download', `${PROOF}/weighted-arm.rigleaf.json`, /^weighted-arm\.rigleaf-runtime\.json$/);
     const asset = decodeRuntimeAsset(json);
     const board = asset.artboards[0]!;
     assert.deepEqual(board.clips.map(clip => clip.name), ['Bend']);
@@ -344,7 +344,7 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
     const svg = await download(reopened, '#export-download', `${PROOF}/weighted-arm.svg`, /^weighted-arm-Bend\.svg$/);
     const poster = await download(reopened, '#export-poster', `${PROOF}/weighted-arm-poster.svg`, /^weighted-arm-Bend-poster\.svg$/);
     await reopened.locator('#close-export').click();
-    assert.equal(await download(reopened, '#save-project', join(temp, 'after-export.riglf.json'), /\.riglf\.json$/), reopenedText, 'exporting never changes the project');
+    assert.equal(await download(reopened, '#save-project', join(temp, 'after-export.rigleaf.json'), /\.rigleaf\.json$/), reopenedText, 'exporting never changes the project');
     for (const text of [svg, poster]) {
       assert.match(text, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
       assert.doesNotMatch(text, /<script|<foreignObject|\son[a-z]+=|(?:href|src)="(?!#)|url\((?!#)/i, 'no scripts, handlers or external references');
@@ -353,7 +353,7 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
     assert.doesNotMatch(poster, /<animate|<set\b/);
     assert.equal(errors.join('\n'), '');
     observed.exports = {
-      json: { file: `${PROOF}/weighted-arm.riglf.json`, version: asset.version, name: asset.name, clips: board.clips.map(clip => clip.name), bytes: json.length },
+      json: { file: `${PROOF}/weighted-arm.rigleaf.json`, version: asset.version, name: asset.name, clips: board.clips.map(clip => clip.name), bytes: json.length },
       svg: { file: `${PROOF}/weighted-arm.svg`, bytes: svg.length, samples: 61, deviation },
       poster: { file: `${PROOF}/weighted-arm-poster.svg`, bytes: poster.length, time: 1 },
     };
@@ -368,11 +368,11 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
       playerPage.on('request', request => playerRequests.push(request.url()));
       await playerPage.goto(player.url);
       await playerPage.locator('#status').filter({ hasText: 'Bend, Raise' }).waitFor();
-      await playerPage.locator('#file').setInputFiles(`${PROOF}/weighted-arm.riglf.json`);
+      await playerPage.locator('#file').setInputFiles(`${PROOF}/weighted-arm.rigleaf.json`);
       await playerPage.locator('#status').filter({ hasText: `${asset.name} — Bend` }).waitFor();
-      const time = () => playerPage.evaluate(() => (globalThis as unknown as { riglfPlayer(): { time: number } }).riglfPlayer().time);
+      const time = () => playerPage.evaluate(() => (globalThis as unknown as { rigleafPlayer(): { time: number } }).rigleafPlayer().time);
       const t0 = await time();
-      await playerPage.waitForFunction(t => (globalThis as unknown as { riglfPlayer(): { time: number } }).riglfPlayer().time > t + 0.2, t0);
+      await playerPage.waitForFunction(t => (globalThis as unknown as { rigleafPlayer(): { time: number } }).rigleafPlayer().time > t + 0.2, t0);
       const moved = await time();
       // Pause, disable looping and scrub through the page's own controls.
       await playerPage.locator('#play').click();
@@ -414,23 +414,23 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
     const noScript = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 700, height: 520 } });
     const svgPage = await noScript.newPage();
     const requests: string[] = []; svgPage.on('request', request => requests.push(request.url()));
-    await svgPage.route('http://riglf.test/*', route => route.fulfill({ contentType: 'image/svg+xml',
+    await svgPage.route('http://rigleaf.test/*', route => route.fulfill({ contentType: 'image/svg+xml',
       body: route.request().url().endsWith('poster.svg') ? poster : svg }));
     const boxes = async () => Promise.all((await svgPage.locator('svg path').all()).map(path => path.boundingBox()));
-    await svgPage.goto('http://riglf.test/weighted-arm.svg');
+    await svgPage.goto('http://rigleaf.test/weighted-arm.svg');
     const start = await boxes();
     await svgPage.waitForTimeout(700);
     const later = await boxes();
     await svgPage.screenshot({ path: `${PROOF}/07-svg-no-js.png` });
     assert.notDeepEqual(later, start, 'baked SVG animates without JavaScript');
-    await svgPage.goto('http://riglf.test/weighted-arm-poster.svg');
+    await svgPage.goto('http://rigleaf.test/weighted-arm-poster.svg');
     const still = await boxes();
     await svgPage.waitForTimeout(500);
     assert.deepEqual(await boxes(), still, 'poster is static');
     await svgPage.screenshot({ path: `${PROOF}/08-poster.png` });
     const posterHeight = Math.max(...still.map(box => box?.height ?? 0));
     assert.ok(posterHeight > 40, `poster shows the arm bent at 1 s (${posterHeight}px)`);
-    assert.deepEqual(requests, ['http://riglf.test/weighted-arm.svg', 'http://riglf.test/weighted-arm-poster.svg']);
+    assert.deepEqual(requests, ['http://rigleaf.test/weighted-arm.svg', 'http://rigleaf.test/weighted-arm-poster.svg']);
     await noScript.close();
     observed.svg = { javaScriptEnabled: false, animated: true, requests, posterStatic: true, posterTallestPathPx: posterHeight };
     observed.passed = true;
@@ -444,7 +444,7 @@ test('release workflow: fresh user imports, rigs, corrects, animates, saves, reo
 
 test('accessibility and error handling: named controls, keyboard Import/Save/Export, blocked import, corrupt project and broken player asset', { timeout: 120000 }, async () => {
   const editor = await startEditorServer();
-  const temp = await mkdtemp(join(tmpdir(), 'riglf-release-a11y-'));
+  const temp = await mkdtemp(join(tmpdir(), 'rigleaf-release-a11y-'));
   let browser: Browser | undefined;
   const accessibility: { state: string; checked: number; unnamed: ControlName[] }[] = [];
   const keyboard: Record<string, unknown> = {}, failures: Record<string, unknown> = {}, keyboardFailures: string[] = [];
@@ -485,7 +485,7 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
     keyboard.tabToSave = await tabTo(page, 'save-project', 'Tab', 20);
     const saved = page.waitForEvent('download');
     await page.keyboard.press('Enter');
-    assert.equal((await saved).suggestedFilename(), 'weighted-arm.riglf.json', 'Enter on Save downloads the project');
+    assert.equal((await saved).suggestedFilename(), 'weighted-arm.rigleaf.json', 'Enter on Save downloads the project');
     await page.keyboard.press('Tab');
     assert.equal(await focusedId(page), 'export-open', 'Export follows Save in tab order');
     await page.keyboard.press('Enter');
@@ -544,7 +544,7 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
 
     // Blocked SVG import: actionable report, nothing executed, previous document kept.
     const view = await artwork(page);
-    const before = await download(page, '#save-project', join(temp, 'before.riglf.json'), /\.riglf\.json$/);
+    const before = await download(page, '#save-project', join(temp, 'before.rigleaf.json'), /\.rigleaf\.json$/);
     await chooseFile(page, '#import-svg', { name: 'scripted.svg', mimeType: 'image/svg+xml',
       buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><script>window.__releaseScriptRan = true</script><rect width="40" height="40" fill="#f00"/></svg>') });
     await page.locator('#import-report[open]').waitFor();
@@ -565,8 +565,8 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
 
     // Corrupt project files: an error dialog explains, the document stays.
     const corrupt: { file: string; message: string }[] = [];
-    for (const [name, text] of [['truncated.riglf.json', '{"format":"riglf-project","version":2,'],
-      ['wrong-shape.riglf.json', '{"format":"riglf-project","version":2,"name":"Broken","artboards":[]}']] as const) {
+    for (const [name, text] of [['truncated.rigleaf.json', '{"format":"rigleaf-project","version":2,'],
+      ['wrong-shape.rigleaf.json', '{"format":"rigleaf-project","version":2,"name":"Broken","artboards":[]}']] as const) {
       await chooseFile(page, '#open-project', { name, mimeType: 'application/json', buffer: Buffer.from(text) });
       await page.locator('#project-error[open]').waitFor();
       const message = (await page.locator('#project-error-message').textContent() ?? '').trim();
@@ -578,7 +578,7 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
       assert.equal(await page.locator('#project-error').evaluate(dialog => (dialog as HTMLDialogElement).open), false, 'Escape closes the project error');
       corrupt.push({ file: name, message });
     }
-    assert.equal(await download(page, '#save-project', join(temp, 'after.riglf.json'), /\.riglf\.json$/), before, 'failed operations never touched the project');
+    assert.equal(await download(page, '#save-project', join(temp, 'after.rigleaf.json'), /\.rigleaf\.json$/), before, 'failed operations never touched the project');
     failures.corruptProjects = { cases: corrupt, documentKept: true, saveUnchanged: true };
     assert.deepEqual(errors, []);
     await context.close();
@@ -598,19 +598,19 @@ test('accessibility and error handling: named controls, keyboard Import/Save/Exp
       await playerPage.locator('#file').setInputFiles({ name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('not json') });
       await playerPage.locator('#status[data-error]').waitFor();
       const keptMessage = await playerPage.locator('#status').textContent();
-      assert.equal(await playerPage.evaluate(() => (globalThis as unknown as { riglfPlayer(): { playing: boolean } | null }).riglfPlayer()?.playing), true,
+      assert.equal(await playerPage.evaluate(() => (globalThis as unknown as { rigleafPlayer(): { playing: boolean } | null }).rigleafPlayer()?.playing), true,
         'the previous animation keeps playing');
       const broken: { src: string; status: string; blank: boolean }[] = [];
       await playerPage.route(url => url.pathname.startsWith('/release-broken/'), route => route.fulfill({ contentType: 'application/json',
         body: route.request().url().endsWith('not-json.json') ? '<html>not an asset</html>'
-          : '{"format":"riglf-runtime","version":2,"name":"Broken","artboards":[{"id":"a"}]}' }));
+          : '{"format":"rigleaf-runtime","version":2,"name":"Broken","artboards":[{"id":"a"}]}' }));
       for (const [src, pattern] of [['/release-broken/not-json.json', /JSON|Unexpected token/i], ['/release-broken/invalid.json', /Invalid animation asset/],
         ['/missing-release-asset.json', /HTTP 404/]] as const) {
         await playerPage.goto(`${player.url}?src=${src}`);
         await playerPage.locator('#status[data-error]').waitFor();
         const status = (await playerPage.locator('#status').textContent() ?? '').trim();
         assert.match(status, pattern, src);
-        assert.equal(await playerPage.evaluate(() => (globalThis as unknown as { riglfPlayer(): unknown }).riglfPlayer()), null, `${src}: no player was created`);
+        assert.equal(await playerPage.evaluate(() => (globalThis as unknown as { rigleafPlayer(): unknown }).rigleafPlayer()), null, `${src}: no player was created`);
         const blank = await blankCanvas(playerPage);
         assert.equal(blank, true, `${src}: nothing partial was drawn`);
         broken.push({ src, status, blank });

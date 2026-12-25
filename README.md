@@ -2,7 +2,7 @@
 
 <img src="logo.svg" alt="" width="88">
 
-# Riglf
+# Rigleaf
 
 **Bring SVG artwork to life.**
 
@@ -17,7 +17,7 @@ All in your browser, with your files on your machine.
 
 <br>
 
-<img src=".github/readme/editor.png" alt="The Riglf editor in Animate mode: an alarm clock with its skeleton on the canvas, and the keys of its walk clip on the timeline below" width="100%">
+<img src=".github/readme/editor.png" alt="The Rigleaf editor in Animate mode: an alarm clock with its skeleton on the canvas, and the keys of its walk clip on the timeline below" width="100%">
 
 <br><br>
 
@@ -26,7 +26,7 @@ All in your browser, with your files on your machine.
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="examples/kitchen/flower-poster.svg"><img src=".github/readme/flower.svg" alt="A potted flower dancing" width="23%"></picture>
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="examples/kitchen/toaster-poster.svg"><img src=".github/readme/toaster.svg" alt="A toaster popping its toast" width="23%"></picture>
 
-<sub>These four are Riglf exports: plain SVG files, no JavaScript. Open them in the editor with <b>Open example</b>.</sub>
+<sub>These four are Rigleaf exports: plain SVG files, no JavaScript. Open them in the editor with <b>Open example</b>.</sub>
 
 </div>
 
@@ -35,8 +35,8 @@ All in your browser, with your files on your machine.
 You need [Node.js](https://nodejs.org/) 24 and npm.
 
 ```sh
-git clone https://github.com/barttob/riglf.git
-cd riglf
+git clone https://github.com/barttob/rigleaf.git
+cd rigleaf
 npm ci
 npm run dev
 ```
@@ -49,8 +49,8 @@ Open <http://127.0.0.1:2137/editor/> and choose **Open example** to explore a fi
 <br>
 
 ```sh
-docker build -t riglf .
-docker run --rm -p 127.0.0.1:8080:80 riglf
+docker build -t rigleaf .
+docker run --rm -p 127.0.0.1:8080:80 rigleaf
 ```
 
 Open <http://127.0.0.1:8080/editor/>. The AI assistant needs `npm run dev` and is not available in the image.
@@ -62,7 +62,7 @@ Open <http://127.0.0.1:8080/editor/>. The AI assistant needs `npm run dev` and i
 1. **Import** an SVG, for example [`fixtures/weighted-arm.svg`](fixtures/weighted-arm.svg).
 2. **Setup:** draw bones over the artwork, then bind it, rigidly or with weights.
 3. **Pose:** drag the bones to see how it bends.
-4. **Animate:** move the playhead, move a bone, and Riglf records the key. Press **Space** to play.
+4. **Animate:** move the playhead, move a bone, and Rigleaf records the key. Press **Space** to play.
 5. **Export** for the web, and **Save** the editable project.
 
 Press **?** in the editor for every keyboard shortcut.
@@ -88,28 +88,28 @@ Press **?** in the editor for every keyboard shortcut.
 - **Artwork tools.** Edit points, layers, groups and transforms across multiple artboards, with undo throughout.
 - **Ask AI.** Describe a change and Claude or ChatGPT prepares it. Preview the result, then apply it or discard it.
 - **Safe import.** Scripts and external references never run or load. Anything unsupported is reported, not silently dropped.
-- **Autosave and project files.** Work saves itself in your browser, and projects download as a single `.riglf.json` file.
+- **Autosave and project files.** Work saves itself in your browser, and projects download as a single `.rigleaf.json` file.
 
 ## Put it on a page
 
 | | Interactive JSON | Animated SVG |
 | --- | --- | --- |
 | **Best for** | Characters and UI that react | Illustrations, READMEs, simple loops |
-| **Needs JavaScript** | Yes, the Riglf player | No |
+| **Needs JavaScript** | Yes, the Rigleaf player | No |
 | **Contains** | Every artboard and clip | One clip |
 | **State machines, pointer actions, events** | Yes | No |
 | **Reduced motion** | Built in | Static poster, included in the embed code |
 
 ### Player
 
-`@riglf/player` draws to a canvas and has no runtime dependencies or framework requirement.
+`@rigleaf/player` draws to a canvas and has no runtime dependencies or framework requirement.
 
 ```js
-import { AnimationPlayer } from '@riglf/player';
+import { AnimationPlayer } from '@rigleaf/player';
 
 const player = await AnimationPlayer.load({
   canvas: document.querySelector('canvas'),
-  src: '/hero.riglf-runtime.json',
+  src: '/hero.rigleaf-runtime.json',
 });
 
 // With a state machine, the page only sends inputs. These names are yours.
@@ -117,7 +117,7 @@ player.setInput('walking', true);
 player.fire('jump');
 ```
 
-A React component is available from `@riglf/player/react`. The package is not on npm yet: build it with `npm run package:player`. The [player guide](packages/player/README.md) covers setup and the full API.
+A React component is available from `@rigleaf/player/react`. The package is not on npm yet: build it with `npm run package:player`. The [player guide](packages/player/README.md) covers setup and the full API.
 
 To see it running, start `npm run player` and open <http://127.0.0.1:2138/examples/kitchen/>.
 
@@ -161,7 +161,7 @@ Dashed and clipped artwork can be attached to a bone but not bent with weights. 
 
 ## Project status
 
-Riglf is a **pre-release**. The whole path from import to export works, but expect rough edges and breaking changes, and keep saved copies of projects you care about.
+Rigleaf is a **pre-release**. The whole path from import to export works, but expect rough edges and breaking changes, and keep saved copies of projects you care about.
 
 Exports and the player are tested in Chromium, Firefox and WebKit. Safari itself and physical phones have not been verified yet. See the [known limitations](DEVELOPMENT.md#known-limitations).
 
@@ -174,7 +174,7 @@ Exports and the player are tested in Chromium, Firefox and WebKit. Safari itself
 | [Development guide](DEVELOPMENT.md) | How everything behaves, file formats, limits and measurements |
 | [JSON Schemas](schemas/) | Project and player file formats |
 | [AI rigging](ai/RIGGING.md) · [AI animation](ai/ANIMATION.md) | Instructions to hand to an AI agent |
-| [Requirements](docs.md) · [Roadmap](roadmap.md) | What Riglf aims to be, and the steps to get there |
+| [Requirements](docs.md) · [Roadmap](roadmap.md) | What Rigleaf aims to be, and the steps to get there |
 
 ## Development
 
@@ -199,7 +199,7 @@ npm run check                                    # types, unit tests and browser
 | `npm run test:browser` | Browser tests |
 | `npm run test:import` | Types and importer tests |
 | `npm run test:editor` | Types and editor tests |
-| `npm run package:player` | Build the `@riglf/player` package |
+| `npm run package:player` | Build the `@rigleaf/player` package |
 | `npm run ai` | Inspect, rig and animate from the command line |
 | `npm run demo:assets` | Rebuild `examples/assets/` |
 | `npm run demo:kitchen` | Rebuild the example project |
@@ -225,7 +225,7 @@ src/
   runtime/         Player file format
   player/          Canvas player and React wrapper
   export/          Animated SVG and posters
-packages/player/   The @riglf/player package
+packages/player/   The @rigleaf/player package
 examples/          Example project and pages
 schemas/           JSON Schemas
 tests/             Unit and browser tests

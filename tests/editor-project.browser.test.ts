@@ -31,7 +31,7 @@ async function download(page: Page, path: string): Promise<ProjectFile> {
   const pending = page.waitForEvent('download');
   await page.locator('#save-project').click();
   const result = await pending;
-  assert.match(result.suggestedFilename(), /\.riglf\.json$/);
+  assert.match(result.suggestedFilename(), /\.rigleaf\.json$/);
   await result.saveAs(path);
   return JSON.parse(await readFile(path, 'utf8')) as ProjectFile;
 }
@@ -48,7 +48,7 @@ function changeActive(project: ProjectFile, change: (board: ProjectArtboard) => 
 test('download and reopen the authored weighted arm without pose, key, weight, view or ID drift', { timeout: 30000 }, async () => {
   const server = await startEditorServer();
   const browser = await chromium.launch();
-  const directory = await mkdtemp(join(tmpdir(), 'riglf-project-'));
+  const directory = await mkdtemp(join(tmpdir(), 'rigleaf-project-'));
   try {
     const page = await browser.newPage({ viewport: { width: 1680, height: 1100 } });
     page.setDefaultTimeout(4000);
@@ -96,9 +96,9 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
     await field(page, 'timeline-speed', '1.5'); await page.locator('#timeline-loop').uncheck();
     await page.locator('#zoom-in').click();
     const visible = await artwork(page),camera = await page.locator('#stage-camera').getAttribute('transform');
-    const path = join(directory, 'arm.riglf.json');
+    const path = join(directory, 'arm.rigleaf.json');
     const saved = await download(page, path);
-    assert.equal(saved.format, 'riglf-project'); assert.equal(saved.version, 2);
+    assert.equal(saved.format, 'rigleaf-project'); assert.equal(saved.version, 2);
     assert.deepEqual(active(saved).document.clips[0]!.tracks.map(track => track.property), ['rotation']);
     assert.equal(active(saved).source.originalSource, await readFile(fixture, 'utf8'));
     assert.equal(active(saved).document.weightedBindings.length, 1); assert.equal(active(saved).document.bindings.length, 1);
@@ -120,7 +120,7 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
     assert.equal(await page.locator('#timeline-loop').isChecked(), false);
     assert.equal(await page.locator('#timeline-play').textContent(), 'Play');
     assert.equal(await page.locator('#undo').isDisabled(), true);
-    const savedAgain = await download(page, join(directory, 'again.riglf.json'));
+    const savedAgain = await download(page, join(directory, 'again.rigleaf.json'));
     assert.deepEqual(active(savedAgain).document, active(saved).document);
     assert.deepEqual(active(savedAgain).editor, active(saved).editor);
     await mkdir('.proof', { recursive: true }); await page.screenshot({ path: '.proof/project-reopened.png' });
@@ -141,7 +141,7 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
           paint: { ...board.document.scene.root.paint, fill: 'url(https://evil.example/paint)' } } } } })) },
     ];
     for (const corruption of corruptions) {
-      await page.locator('#project-file').setInputFiles({ name: 'broken.riglf.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(corruption.change(saved))) });
+      await page.locator('#project-file').setInputFiles({ name: 'broken.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(corruption.change(saved))) });
       await page.locator('#project-error').waitFor({ state: 'visible' });
       assert.match(await page.locator('#project-error-message').textContent() ?? '', corruption.pattern);
       assert.deepEqual(await artwork(page), retained);
@@ -149,10 +149,10 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
       await page.locator('#close-project-error').click();
     }
     for (const [text, pattern] of [
-      ['<html></html>', /not a Riglf project.*downloaded with Save/],
-      ['{"format":"riglf-runtime","version":1}', /exported for the player.*\.riglf\.json/],
-      ['{"format":"riglf-rig-guide","version":1}', /rig guide.*Import guide/],
-      ['[]', /not a Riglf project/],
+      ['<html></html>', /not a Rigleaf project.*downloaded with Save/],
+      ['{"format":"rigleaf-runtime","version":1}', /exported for the player.*\.rigleaf\.json/],
+      ['{"format":"rigleaf-rig-guide","version":1}', /rig guide.*Import guide/],
+      ['[]', /not a Rigleaf project/],
     ] as const) {
       await page.locator('#project-file').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from(text) });
       await page.locator('#project-error').waitFor({ state: 'visible' });
@@ -169,7 +169,7 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
     assert.equal(await page.locator('#project-error').isVisible(), false);
     const untrustedSource = changeActive(saved, board => ({ ...board, source: { ...board.source,
       originalSource: '<svg xmlns="http://www.w3.org/2000/svg"><script>window.__projectSourceExecuted=true</script><image href="https://evil.example/source"/></svg>' } }));
-    await page.locator('#project-file').setInputFiles({ name: 'opaque-source.riglf.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(untrustedSource)) });
+    await page.locator('#project-file').setInputFiles({ name: 'opaque-source.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(untrustedSource)) });
     await page.locator('#status').filter({ hasText: 'Project restored' }).waitFor();
     assert.deepEqual(await artwork(page), visible, 'Source XML is preserved as text, not reimported or mounted');
     assert.equal(await page.evaluate(() => '__projectSourceExecuted' in window), false);
@@ -177,7 +177,7 @@ test('download and reopen the authored weighted arm without pose, key, weight, v
     const oversized = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><title>${'x'.repeat(70_000)}</title><rect width="5" height="5"/></svg>`;
     await page.locator('#svg-file').setInputFiles({ name: 'oversized.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(oversized) });
     await page.locator('#import-report').waitFor({ state: 'visible' });
-    assert.match(await page.locator('#report-list').textContent() ?? '', /cannot be stored as an editable Riglf project.*Exceeds 65536 characters/);
+    assert.match(await page.locator('#report-list').textContent() ?? '', /cannot be stored as an editable Rigleaf project.*Exceeds 65536 characters/);
     await page.locator('#close-report').click();
     assert.deepEqual(await artwork(page), visible, 'Blocked import keeps the current document');
     assert.deepEqual(external, []); assert.deepEqual(errors, []);

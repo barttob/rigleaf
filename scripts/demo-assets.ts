@@ -10,8 +10,8 @@ export const DEMO_DIRECTORY = 'examples/assets';
 export function demoAssets(): Readonly<Record<string, string>> {
   const project = armProject(), asset = compileRuntimeAsset(project);
   return {
-    'weighted-arm.riglf-project.json': encodeProject(project),
-    'weighted-arm.riglf.json': encodeRuntimeAsset(asset),
+    'weighted-arm.rigleaf-project.json': encodeProject(project),
+    'weighted-arm.rigleaf.json': encodeRuntimeAsset(asset),
     'weighted-arm-bend.svg': bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30 }),
     'weighted-arm-bend-adaptive.svg': bakeAnimatedSvg(asset, { clip: 'Bend', fps: 60, tolerance: 0.1 }),
     'weighted-arm-raise-once.svg': bakeAnimatedSvg(asset, { clip: 'Raise', fps: 30, loop: false }),

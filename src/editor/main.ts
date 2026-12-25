@@ -300,7 +300,7 @@ const poseControls = new PoseControls({getDocument:() => model,timeline,onComman
 const localAutosave = new LocalAutosave(createAutosaveStorage(),renderAutosaveStatus);
 
 /** The project open in this tab. Session storage survives a reload but is not shared with other tabs. */
-const TAB_PROJECT = 'riglf-tab-project';
+const TAB_PROJECT = 'rigleaf-tab-project';
 function rememberTabProject(): void {
   try { sessionStorage.setItem(TAB_PROJECT,projectId); } catch { /* Storage denied: reload falls back to the latest checkpoint. */ }
 }
@@ -1178,7 +1178,7 @@ function copyToClipboard(event: ClipboardEvent): void {
   clipboard = {token:crypto.randomUUID(),layers};
   const label = keys ? keys+(keys === 1 ? ' key' : ' keys') : layers!.name;
   // Plain text survives every engine's clipboard; custom types do not.
-  event.clipboardData.setData('text/plain','Riglf: '+label+' ['+clipboard.token+']');
+  event.clipboardData.setData('text/plain','Rigleaf: '+label+' ['+clipboard.token+']');
   if (!cut) status.textContent = 'Copied '+label+'.';
   // A layer cut keeps the message from removeLayers.
   else if (keys) { timeline.cutKeys(); status.textContent = 'Cut '+label+'.'; }
@@ -1189,7 +1189,7 @@ document.addEventListener('paste',event => {
   if (stageGesture || boneGesture || weightGesture) return;
   const text = event.clipboardData?.getData('text/plain') ?? '';
   // Some WebKit builds drop page-written clipboard text; an empty clipboard then still means our own last copy.
-  const token = text === '' ? clipboard?.token : /^Riglf: [\s\S]*\[([0-9a-f-]{36})\]$/.exec(text)?.[1];
+  const token = text === '' ? clipboard?.token : /^Rigleaf: [\s\S]*\[([0-9a-f-]{36})\]$/.exec(text)?.[1];
   if (textTarget(event)) {
     // Copied layers or keys mean nothing as a number, so right after typing a frame they still paste there.
     const field = event.target as HTMLElement;
@@ -1203,7 +1203,7 @@ document.addEventListener('paste',event => {
     return;
   }
   event.preventDefault();
-  if (!clipboard || clipboard.token !== token) { status.textContent = 'That was copied in another Riglf window. Copy it in this window to paste it.'; return; }
+  if (!clipboard || clipboard.token !== token) { status.textContent = 'That was copied in another Rigleaf window. Copy it in this window to paste it.'; return; }
   const {layers} = clipboard;
   if (!layers) { timeline.pasteKeys(); return; }
   const placedInCopy = (node: SceneNode,copied: boolean): boolean => {
@@ -1242,7 +1242,7 @@ window.addEventListener('drop',async event => {
   const artwork = files.filter(file => /\.svg$/i.test(file.name) || file.type === 'image/svg+xml');
   if (project) await openProjectFile(project);
   else if (artwork.length) { for (const file of artwork) if (!await importFile(file)) break; }
-  else status.textContent = 'Drop SVG artwork or a Riglf project file. Use Import guide for a .rig-guide.json skeleton.';
+  else status.textContent = 'Drop SVG artwork or a Rigleaf project file. Use Import guide for a .rig-guide.json skeleton.';
 },{signal});
 document.addEventListener('change',() => queueMicrotask(scheduleCompletedAutosave),{signal});
 document.addEventListener('pointerup',() => queueMicrotask(scheduleCompletedAutosave),{signal});
@@ -1353,7 +1353,7 @@ function renderArtboards(): void {
   if (document.activeElement !== projectName) projectName.value = workspace.name;
   projectName.disabled = !board || fileBusy;
   element<HTMLButtonElement>('projects-duplicate').disabled = !board || fileBusy;
-  document.title = workspace.name+' · Riglf';
+  document.title = workspace.name+' · Rigleaf';
   if (!board) return;
   const scene = board.document.scene;
   element('stage-name').textContent = board.name;
@@ -1536,7 +1536,7 @@ saveProjectButton.addEventListener('click',() => {
   if (!model || !prepareProjectAction()) return;
   try {
     const project = captureProject(),text = encodeProject(project);
-    const filename = project.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_')+'.riglf.json';
+    const filename = project.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_')+'.rigleaf.json';
     downloadText(filename,text,'application/json');
     updateContent(); safeToken = contentToken;
     status.textContent = 'Project download started · '+filename+(timeline.hasPreview ? '. Unrecorded preview not included. Use Key transform to keep it.' : '. Keep the file to reopen your work.');
@@ -1610,12 +1610,12 @@ projectInput.addEventListener('change',async () => {
 /** Name the file someone actually picked instead of describing the project format to them. */
 function explainProjectFile(text: string, error: unknown): unknown {
   let value: unknown;
-  try { value = JSON.parse(text); } catch { return new Error('This file is not a Riglf project. Choose the .riglf.json file you downloaded with Save.'); }
+  try { value = JSON.parse(text); } catch { return new Error('This file is not a Rigleaf project. Choose the .rigleaf.json file you downloaded with Save.'); }
   const format = value !== null && typeof value === 'object' && 'format' in value ? value.format : undefined;
-  if (format === 'riglf-runtime') return new Error('This is an animation exported for the player, which cannot be edited. Open the .riglf.json project you downloaded with Save instead.');
-  if (format === 'riglf-rig-guide') return new Error('This is a rig guide, which adds a skeleton to artwork that is already open. Use Import guide in the Skeleton panel instead.');
-  if (format === 'riglf-project') return error;
-  return new Error('This JSON file is not a Riglf project. Choose the .riglf.json file you downloaded with Save.');
+  if (format === 'rigleaf-runtime') return new Error('This is an animation exported for the player, which cannot be edited. Open the .rigleaf.json project you downloaded with Save instead.');
+  if (format === 'rigleaf-rig-guide') return new Error('This is a rig guide, which adds a skeleton to artwork that is already open. Use Import guide in the Skeleton panel instead.');
+  if (format === 'rigleaf-project') return error;
+  return new Error('This JSON file is not a Rigleaf project. Choose the .rigleaf.json file you downloaded with Save.');
 }
 async function openProjectFile(file: File): Promise<void> {
   if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') {
@@ -1764,7 +1764,7 @@ async function openRecent(id: string): Promise<void> {
   finally { setFileBusy(false); }
 }
 /** Bundled example: a kitchen scene and the characters placed in it (scripts/example-kitchen.ts). */
-const EXAMPLE_PROJECT_URL = new URL('../examples/kitchen/kitchen.riglf-project.json',location.href);
+const EXAMPLE_PROJECT_URL = new URL('../examples/kitchen/kitchen.rigleaf-project.json',location.href);
 async function openExample(): Promise<void> {
   stage.cancelInteractions(); timeline.cancelInteractions();
   if (timeline.hasPreview && !await timeline.resolvePreview()) return;
@@ -2119,7 +2119,7 @@ async function importFile(file: File,place = false): Promise<boolean> {
     catch (error) {
       // Never accept artwork that could be edited but not saved or autosaved.
       lastReport = [...result.report,{severity:'error',code:'project-limit',location:'/',
-        message:'This SVG cannot be stored as an editable Riglf project: '+(error instanceof Error ? error.message : String(error)),
+        message:'This SVG cannot be stored as an editable Rigleaf project: '+(error instanceof Error ? error.message : String(error)),
         suggestion:'Reduce path commands, metadata length or coordinate range, use invertible transforms, then import it again.'}];
       reportButton.hidden = false;
       status.textContent = 'Import blocked'+(model ? ' · Previous artwork preserved.' : ' · Fix the source and retry.'); showReport(); return false;

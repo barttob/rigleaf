@@ -120,7 +120,7 @@ test('a layer is added, driven and saved in the state machine window', { timeout
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(server.url);
     const single: StateMachine = { initial: 'Side', inputs: [], states: machine.states, transitions: [] };
-    await page.locator('#project-file').setInputFiles({ name: 'arm.riglf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project(single))) });
+    await page.locator('#project-file').setInputFiles({ name: 'arm.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project(single))) });
     await page.waitForFunction(() => document.querySelector('#stage [data-node-id="node-3"]'));
     const field = (name: string) => page.locator(`#states-editor [data-field="${name}"]`);
     const current = (text: string) => page.waitForFunction(text => (document.getElementById('states-current') as HTMLOutputElement).value === text, text);

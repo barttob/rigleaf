@@ -12,7 +12,7 @@ window.addEventListener('unhandledrejection', event => fail(event.reason));
 type Answer = 'works' | 'problem' | 'skipped';
 interface Check { readonly id: string; readonly title: string; readonly steps: string }
 const checks = JSON.parse(element('checks').textContent!) as readonly Check[];
-const STORED = 'riglf-device-test';
+const STORED = 'rigleaf-device-test';
 /** Rotating or switching apps can reload the page on a phone, which must not lose the answers. */
 const answers = new Map<string, { answer: Answer | null; note: string }>(checks.map(({ id }) => [id, { answer: null, note: '' }]));
 try {

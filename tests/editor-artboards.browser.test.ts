@@ -166,7 +166,7 @@ test('appended SVG boards retain artwork, rig, clips, view and selection across 
     await page.locator('#svg-file').setInputFiles({name:'Blocked.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>unsupported</text></svg>')});
     await page.locator('#import-report').waitFor({state:'visible'}); await page.locator('#close-report').click();
     assert.deepEqual((await save(page)).project,saved.project,'Blocked import retains the entire workspace');
-    await page.locator('#project-file').setInputFiles({name:'Workspace.riglf.json',mimeType:'application/json',buffer:Buffer.from(saved.text)});
+    await page.locator('#project-file').setInputFiles({name:'Workspace.rigleaf.json',mimeType:'application/json',buffer:Buffer.from(saved.text)});
     await page.locator('#status').filter({hasText:'Opened'}).waitFor();
     assert.deepEqual((await save(page)).project,saved.project);
     await page.locator('#autosave-status[data-state="saved"]').waitFor();

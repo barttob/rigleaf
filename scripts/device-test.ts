@@ -118,6 +118,6 @@ if (import.meta.main) {
     console.log(`Results saved: ${file}`);
   });
   const addresses = Object.values(networkInterfaces()).flatMap(entries => entries ?? []).filter(({ family, internal, address }) => family === 'IPv4' && !internal && !address.startsWith('169.254.'));
-  console.log(['Riglf device test', `  This computer: http://localhost:${port}/`, ...addresses.map(({ address }) => `  Same Wi-Fi:    http://${address}:${port}/`),
+  console.log(['Rigleaf device test', `  This computer: http://localhost:${port}/`, ...addresses.map(({ address }) => `  Same Wi-Fi:    http://${address}:${port}/`),
     'Anyone on this network can open the page while this runs. Press Ctrl+C to stop.'].join('\n'));
 }

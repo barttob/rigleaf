@@ -1,14 +1,14 @@
-# Rig an SVG for Riglf
+# Rig an SVG for Rigleaf
 
-Instructions for an AI assistant. Goal: turn an SVG into a rigged `.riglf.json` project that the user opens in the Riglf editor.
+Instructions for an AI assistant. Goal: turn an SVG into a rigged `.rigleaf.json` project that the user opens in the Rigleaf editor.
 
-You write a short **rig recipe** (JSON). A command turns it into the project and draws pictures for you to check. Never write or edit a `.riglf.json` file by hand: it holds thousands of computed numbers.
+You write a short **rig recipe** (JSON). A command turns it into the project and draws pictures for you to check. Never write or edit a `.rigleaf.json` file by hand: it holds thousands of computed numbers.
 
 To animate afterwards, read [ANIMATION.md](ANIMATION.md).
 
 ## Steps
 
-Run everything from the Riglf repository folder. First time only: `npm ci` and `npx playwright install chromium`.
+Run everything from the Rigleaf repository folder. First time only: `npm ci` and `npx playwright install chromium`.
 
 1. **Inspect the artwork.**
 
@@ -27,14 +27,14 @@ Run everything from the Riglf repository folder. First time only: `npm ci` and `
 3. **Build the project.**
 
    ```sh
-   npm run ai -- rig path/to/art.svg art.rig.json art.riglf.json
+   npm run ai -- rig path/to/art.svg art.rig.json art.rigleaf.json
    ```
 
-   If the recipe has mistakes, the command lists them and writes nothing. Otherwise it writes `art.riglf.json` and `art.rig.png`, which shows the skeleton, every bone turned 30° clockwise with IK off, and every IK limb with its target moved closer.
+   If the recipe has mistakes, the command lists them and writes nothing. Otherwise it writes `art.rigleaf.json` and `art.rig.png`, which shows the skeleton, every bone turned 30° clockwise with IK off, and every IK limb with its target moved closer.
 
 4. **Check `art.rig.png`** against the checklist below. Fix the recipe and rebuild with `--force` until every picture is right.
 
-5. **Tell the user** to open `art.riglf.json` in the editor with **Open**, and mention any warnings that remain.
+5. **Tell the user** to open `art.rigleaf.json` in the editor with **Open**, and mention any warnings that remain.
 
 `--force` replaces the output file. Use it only on files you built yourself, never on a project the user has saved from the editor: rebuilding starts from the SVG and drops all clips and manual edits.
 

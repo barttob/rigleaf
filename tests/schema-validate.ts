@@ -1,4 +1,4 @@
-/** Minimal JSON Schema 2020-12 validator for the keywords Riglf's published schemas use.
+/** Minimal JSON Schema 2020-12 validator for the keywords Rigleaf's published schemas use.
  * Any other keyword throws at compile time so a schema cannot silently rely on unsupported semantics. */
 type SchemaObject = { readonly [keyword: string]: unknown };
 type Schema = boolean | SchemaObject;

@@ -97,10 +97,10 @@ test('baked SVG matches exact frames at and between samples, at the loop boundar
     await writeFile('.proof/arm-bend.svg', loop);
     await writeFile('.proof/arm-poster.svg', poster(0));
     const svgPage = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 400, height: 300 } });
-    await svgPage.route('http://riglf.test/arm.svg', route => route.fulfill({ contentType: 'image/svg+xml', body: loop }));
+    await svgPage.route('http://rigleaf.test/arm.svg', route => route.fulfill({ contentType: 'image/svg+xml', body: loop }));
     const requests: string[] = [];
     svgPage.on('request', request => requests.push(request.url()));
-    await svgPage.goto('http://riglf.test/arm.svg');
+    await svgPage.goto('http://rigleaf.test/arm.svg');
     const structure = await page.evaluate(text => {
       const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
       return { errors: doc.querySelectorAll('parsererror').length, unsafe: doc.querySelectorAll('script,image,use,foreignObject,style,[href]').length };
@@ -111,7 +111,7 @@ test('baked SVG matches exact frames at and between samples, at the loop boundar
     await svgPage.waitForTimeout(700);
     const later = await forearm.boundingBox();
     assert.notDeepEqual(first, later, 'native SMIL deforms the arm');
-    assert.deepEqual(requests, ['http://riglf.test/arm.svg']);
+    assert.deepEqual(requests, ['http://rigleaf.test/arm.svg']);
     await svgPage.screenshot({ path: '.proof/bake-standalone.png' });
     console.log('Bake fidelity: ' + JSON.stringify(report));
   } finally {

@@ -1,16 +1,16 @@
-# @riglf/player
+# @rigleaf/player
 
-Plays animations made in [Riglf](../../README.md) on a canvas: clips, crossfades, layers, state machines and artwork that reacts to the pointer.
+Plays animations made in [Rigleaf](../../README.md) on a canvas: clips, crossfades, layers, state machines and artwork that reacts to the pointer.
 
 - No runtime dependencies and no framework. About 53 KB with gzip.
 - TypeScript declarations included.
-- A thin React component in `@riglf/player/react`, with React 18 or later as an optional peer.
+- A thin React component in `@rigleaf/player/react`, with React 18 or later as an optional peer.
 
 [Install](#install) · [Plain HTML](#plain-html) · [React](#react) · [State machines](#state-machines) · [Layers](#layers) · [Bones](#bones) · [API](#api) · [Behavior](#behavior)
 
 ## Install
 
-The package is not on npm yet. Build it from the Riglf repository:
+The package is not on npm yet. Build it from the Rigleaf repository:
 
 ```sh
 npm ci
@@ -19,7 +19,7 @@ npm run package:player
 
 This writes `packages/player/dist/` (minified ES modules) and `packages/player/types/`.
 
-**Without a bundler,** copy the whole `dist/` folder next to your page, for example as `riglf-player/`. `index.js` loads a file from `dist/chunks/`, so copying it alone is not enough.
+**Without a bundler,** copy the whole `dist/` folder next to your page, for example as `rigleaf-player/`. `index.js` loads a file from `dist/chunks/`, so copying it alone is not enough.
 
 **With a bundler,** pack it and install the archive in your app:
 
@@ -27,14 +27,14 @@ This writes `packages/player/dist/` (minified ES modules) and `packages/player/t
 cd packages/player
 npm pack
 cd /path/to/your-app
-npm install /path/to/riglf/packages/player/riglf-player-0.1.0.tgz
+npm install /path/to/rigleaf/packages/player/rigleaf-player-0.1.0.tgz
 ```
 
 ### Get an animation
 
-In the editor, choose **Export → Interactive JSON**. This downloads `<project>.riglf-runtime.json` with every artboard and clip. The player cannot open the editable project that **Save** downloads (`.riglf.json`).
+In the editor, choose **Export → Interactive JSON**. This downloads `<project>.rigleaf-runtime.json` with every artboard and clip. The player cannot open the editable project that **Save** downloads (`.rigleaf.json`).
 
-The file has `format: "riglf-runtime"` and version 1, 2 or 3; the player reads all three. See the [JSON Schema](../../schemas/riglf-runtime.schema.json) and the [format description](../../DEVELOPMENT.md#runtime-asset-compiler-step-14).
+The file has `format: "rigleaf-runtime"` and version 1, 2 or 3; the player reads all three. See the [JSON Schema](../../schemas/rigleaf-runtime.schema.json) and the [format description](../../DEVELOPMENT.md#runtime-asset-compiler-step-14).
 
 ## Plain HTML
 
@@ -49,10 +49,10 @@ The file has `format: "riglf-runtime"` and version 1, 2 or 3; the player reads a
   <canvas id="arm" role="img" aria-label="A bending arm"></canvas>
 </div>
 <script type="module">
-  import { AnimationPlayer } from './riglf-player/index.js';
+  import { AnimationPlayer } from './rigleaf-player/index.js';
 
   const canvas = document.getElementById('arm');
-  const player = await AnimationPlayer.load({ canvas, src: 'arm.riglf-runtime.json', clip: 'Bend' });
+  const player = await AnimationPlayer.load({ canvas, src: 'arm.rigleaf-runtime.json', clip: 'Bend' });
   canvas.parentElement.dataset.ready = '';
 </script>
 ```
@@ -73,12 +73,12 @@ player.destroy();   // when the canvas goes away
 ## React
 
 ```tsx
-import { RiglfPlayer } from '@riglf/player/react';
+import { RigleafPlayer } from '@rigleaf/player/react';
 
 export function Arm() {
   return (
-    <RiglfPlayer
-      src="/arm.riglf-runtime.json"
+    <RigleafPlayer
+      src="/arm.rigleaf-runtime.json"
       clip="Bend"
       poster="/arm-poster.svg"
       label="A bending arm"
@@ -103,7 +103,7 @@ It takes every option of `AnimationPlayer.load` except `canvas` and `signal`, pl
 An artboard can have a state machine that decides which clip plays. It runs when `load` gets no `clip`, and the page only sends inputs, by the names given in the editor:
 
 ```js
-const player = await AnimationPlayer.load({ canvas, src: 'hero.riglf-runtime.json' });
+const player = await AnimationPlayer.load({ canvas, src: 'hero.rigleaf-runtime.json' });
 player.setInput('walking', true);             // on/off input
 button.onclick = () => player.fire('jump');   // trigger
 player.on('stateChange', e => console.log(e.from, '→', e.state));
@@ -252,9 +252,9 @@ Autoplay starts before `load` resolves, so check `player.playing` instead of wai
 The package also exports `decodeRuntimeAsset`, `RUNTIME_FORMAT`, `RUNTIME_VERSION` and the types `PlayerOptions`, `PlayerEvent`, `PlayerEventMap`, `BoneOverride`, `Fit`, `StateInput`, `ClipEvent`, `RuntimeAsset` and `RuntimeArtboard`. Decode once to share a file between several players:
 
 ```js
-import { AnimationPlayer, decodeRuntimeAsset } from '@riglf/player';
+import { AnimationPlayer, decodeRuntimeAsset } from '@rigleaf/player';
 
-const asset = decodeRuntimeAsset(await (await fetch('hero.riglf-runtime.json')).text());
+const asset = decodeRuntimeAsset(await (await fetch('hero.rigleaf-runtime.json')).text());
 const players = await Promise.all(canvases.map(canvas => AnimationPlayer.load({ canvas, asset })));
 ```
 

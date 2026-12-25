@@ -11,7 +11,7 @@ import { compileSchema } from './schema-validate.ts';
 
 type Json = Record<string, any>;
 const load = (name: string): Json => JSON.parse(readFileSync(new URL(`../schemas/${name}.schema.json`, import.meta.url), 'utf8'));
-const projectSchema = load('riglf-project'), runtimeSchema = load('riglf-runtime');
+const projectSchema = load('rigleaf-project'), runtimeSchema = load('rigleaf-runtime');
 const validateProject = compileSchema(projectSchema), validateRuntime = compileSchema(runtimeSchema);
 
 function eventAssetJson(): string {
@@ -231,7 +231,7 @@ test('both schemas and codecs restrict pivots to bounded artwork rotation and sc
 test('invalid projects fail both the schema and the codec', () => {
   const source = encodeProject(armProject());
   const cases: [string, Json, RegExp][] = [
-    ['wrong format', mutate(source, doc => { doc.format = RUNTIME_FORMAT; }), /\$\.format: expected "riglf-project"/],
+    ['wrong format', mutate(source, doc => { doc.format = RUNTIME_FORMAT; }), /\$\.format: expected "rigleaf-project"/],
     ['unsupported version', mutate(source, doc => { doc.version = 3; }), /\$\.version: expected 2/],
     ['missing scene', mutate(source, doc => { delete doc.artboards[0].document.scene; }), /document\.scene: missing required property/],
     ['bad matrix length', mutate(source, doc => { doc.artboards[0].document.scene.root.transform = [1, 0, 0, 1, 0]; }), /root\.transform: fewer than 6 items/],
@@ -251,7 +251,7 @@ test('invalid projects fail both the schema and the codec', () => {
 test('invalid runtime assets fail both the schema and the decoder', () => {
   const v1 = armAssetJson(), v2 = eventAssetJson();
   const cases: [string, Json, RegExp][] = [
-    ['wrong format', mutate(v1, doc => { doc.format = PROJECT_FORMAT; }), /\$\.format: expected "riglf-runtime"/],
+    ['wrong format', mutate(v1, doc => { doc.format = PROJECT_FORMAT; }), /\$\.format: expected "rigleaf-runtime"/],
     ['unsupported version', mutate(v1, doc => { doc.version = 4; }), /\$\.version: expected [123]/],
     ['missing scene', mutate(v1, doc => { delete doc.artboards[0].scene; }), /artboards\[0\]\.scene: missing required property/],
     ['bad matrix length', mutate(v1, doc => { doc.artboards[0].bindings[0].inverseBind.push(0); }), /inverseBind: more than 6 items/],

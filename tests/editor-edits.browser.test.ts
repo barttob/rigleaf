@@ -515,7 +515,7 @@ test('retyped fields, focused buttons, locked children and the error dialog caus
     await page.locator('#rename-node').fill('Renamed assembly'); await page.locator('#rename-node').press('Enter');
     await row(page, 'Renamed assembly').waitFor();
     await row(page, 'independent').locator(':scope > .tree-row').click();
-    await page.locator('#project-file').setInputFiles({name: 'bad.riglf.json', mimeType: 'application/json', buffer: Buffer.from('{}')});
+    await page.locator('#project-file').setInputFiles({name: 'bad.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from('{}')});
     await page.locator('#project-error').waitFor({state: 'visible'});
     await page.keyboard.press('Delete');
     await page.locator('#close-project-error').click();

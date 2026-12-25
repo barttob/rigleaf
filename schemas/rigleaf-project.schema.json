@@ -1,17 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:riglf:schema:riglf-runtime",
-  "title": "Riglf runtime asset",
-  "description": "Playback-only Riglf asset (`format: \"riglf-runtime\"`), compiled from a project: no editor state, history, authoring metadata or original SVG source. The compiler writes the lowest version that fits: 1, 2 when clips have events, or 3 when it uses IK, shape keys, placed artboards, state machines, color or draw-order tracks; the runtime reads all three. This schema describes structure, types, enums and per-value bounds only. `src/runtime/asset.ts` (`decodeRuntimeAsset`, which reuses the project codec's playback validator) is authoritative and additionally enforces what JSON Schema cannot: ID uniqueness and every cross-reference (parents, bindings, clip paths, gradients, track targets), acyclic bone hierarchies, matrix invertibility, normalized influences (sum to 1 within 1e-10), strictly increasing key times and ordered events within each clip duration, evaluable rigs/bindings/clips, simple disjoint weighted topology, the exact solid-color grammar, prototype-pollution names, and the cumulative project budgets (32 MiB / 16M characters, depth 96, 1000000 JSON values, 10000 nodes, 100000 path commands, 256 bones and clips, 8192 tracks, 100000 keys, 4096 events, 10000 bindings, 16384 samples). A document can validate against this schema and still be rejected by the decoder.",
+  "$id": "urn:rigleaf:schema:rigleaf-project",
+  "title": "Rigleaf editable project",
+  "description": "Editable Rigleaf authoring project (`format: \"rigleaf-project\"`). The editor writes version 2 and reads versions 1 and 2. This schema describes structure, types, enums and per-value bounds only. `src/project/codec.ts` (`decodeProject`/`encodeProject`) is authoritative and additionally enforces what JSON Schema cannot: ID uniqueness and every cross-reference (parents, bindings, clip paths, gradients, track targets, selection, active artboard), acyclic bone hierarchies, matrix invertibility, normalized influences (sum to 1 within 1e-10), strictly increasing key times and ordered events within each clip duration, allocator counters above reserved IDs, evaluable rigs/bindings/clips, simple disjoint weighted topology, the exact solid-color grammar, prototype-pollution names, and cumulative budgets (32 MiB / 16M characters per file, depth 96, 1000000 JSON values, 4000000 string characters, 10000 nodes, 100000 path commands, 256 bones and clips, 8192 tracks, 100000 keys, 4096 events, 10000 bindings, 16384 samples, 50000 ID reservations). A document can validate against this schema and still be rejected by the codec.",
   "oneOf": [
     {
-      "$ref": "#/$defs/assetV3"
+      "$ref": "#/$defs/projectV2"
     },
     {
-      "$ref": "#/$defs/assetV2"
-    },
-    {
-      "$ref": "#/$defs/assetV1"
+      "$ref": "#/$defs/projectV1"
     }
   ],
   "$defs": {
@@ -65,6 +62,12 @@
       "type": "number",
       "minimum": 0,
       "maximum": 1
+    },
+    "counter": {
+      "description": "Allocator counter: a safe integer ≥ 1 that must exceed every reserved numeric suffix with the matching prefix (checked by the codec).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
     },
     "affine": {
       "description": "SVG affine matrix [a, b, c, d, e, f] (column vectors, parent × local, radians, y-down). The codec rejects non-invertible matrices.",
@@ -701,7 +704,7 @@
           ]
         },
         {
-          "description": "Cubic Bézier handles. X is in [0, 1]; Y may dip or overshoot within [-1, 2]. The decoder keeps opacity tracks within [0, 1].",
+          "description": "Cubic Bézier handles. X is in [0, 1]; Y may dip or overshoot within [-1, 2]. The codec keeps opacity tracks within [0, 1].",
           "type": "object",
           "properties": {
             "kind": {
@@ -793,17 +796,10 @@
               "description": "Optional center of rotation or scale in artwork-local coordinates.",
               "type": "object",
               "properties": {
-                "x": {
-                  "$ref": "#/$defs/coordinate"
-                },
-                "y": {
-                  "$ref": "#/$defs/coordinate"
-                }
+                "x": { "$ref": "#/$defs/coordinate" },
+                "y": { "$ref": "#/$defs/coordinate" }
               },
-              "required": [
-                "x",
-                "y"
-              ],
+              "required": ["x", "y"],
               "additionalProperties": false
             },
             "keys": {
@@ -822,27 +818,13 @@
             "keys"
           ],
           "anyOf": [
-            {
-              "properties": {
-                "pivot": false
-              }
-            },
-            {
-              "properties": {
-                "property": {
-                  "enum": [
-                    "rotation",
-                    "scaleX",
-                    "scaleY"
-                  ]
-                }
-              }
-            }
+            { "properties": { "pivot": false } },
+            { "properties": { "property": { "enum": ["rotation", "scaleX", "scaleY"] } } }
           ],
           "additionalProperties": false
         },
         {
-          "description": "IK blend; the decoder requires a bone with IK, which only version 3 has.",
+          "description": "IK blend; the codec requires a bone with IK.",
           "type": "object",
           "properties": {
             "target": {
@@ -901,7 +883,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Fill or stroke color; the decoder requires an authored solid color. Requires version 3.",
+          "description": "Fill or stroke color; the codec requires an authored solid color.",
           "type": "object",
           "properties": {
             "target": {
@@ -934,7 +916,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Draw order: whole layers forward (positive) or back among siblings. Requires version 3.",
+          "description": "Draw order: whole layers forward (positive) or back among siblings.",
           "type": "object",
           "properties": {
             "target": {
@@ -964,7 +946,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Shape key weight; the codec requires that shape key on the path. Requires version 3.",
+          "description": "Shape key weight; the codec requires that shape key on the path. Not in version 1.",
           "type": "object",
           "properties": {
             "target": {
@@ -1091,6 +1073,16 @@
         "id": {
           "$ref": "#/$defs/id"
         },
+        "sourceId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "$ref": "#/$defs/text"
         },
@@ -1101,6 +1093,9 @@
           "$ref": "#/$defs/unit"
         },
         "visible": {
+          "type": "boolean"
+        },
+        "locked": {
           "type": "boolean"
         },
         "paint": {
@@ -1125,10 +1120,12 @@
       },
       "required": [
         "id",
+        "sourceId",
         "name",
         "transform",
         "opacity",
         "visible",
+        "locked",
         "paint",
         "clipPath",
         "kind",
@@ -1137,7 +1134,7 @@
       "additionalProperties": false
     },
     "component": {
-      "description": "Shows another artboard of the same asset; its group has no children. The decoder checks that the artboard and clip exist and that no artboard ends up inside itself. Requires version 3.",
+      "description": "Shows another artboard of the same project; its group has no children. The codec checks that the artboard and clip exist and that no artboard ends up inside itself. Not in version 1.",
       "type": "object",
       "properties": {
         "artboardId": {
@@ -1229,6 +1226,16 @@
         "id": {
           "$ref": "#/$defs/id"
         },
+        "sourceId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "$ref": "#/$defs/text"
         },
@@ -1239,6 +1246,9 @@
           "$ref": "#/$defs/unit"
         },
         "visible": {
+          "type": "boolean"
+        },
+        "locked": {
           "type": "boolean"
         },
         "paint": {
@@ -1255,7 +1265,7 @@
           "description": "Hidden paths retain geometry in ancestor bounds (SVG visibility:hidden instead of display:none)."
         },
         "shapes": {
-          "description": "Optional shape keys, blended in by \"shape:<id>\" channels. Requires version 3.",
+          "description": "Optional shape keys, blended in by \"shape:<id>\" channels. Not in version 1.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/shapeKey"
@@ -1263,25 +1273,39 @@
           "minItems": 1,
           "maxItems": 32
         },
+        "sourceKind": {
+          "enum": [
+            "path",
+            "rect",
+            "circle",
+            "ellipse",
+            "line",
+            "polyline",
+            "polygon"
+          ]
+        },
         "commands": {
           "$ref": "#/$defs/pathCommands"
         }
       },
       "required": [
         "id",
+        "sourceId",
         "name",
         "transform",
         "opacity",
         "visible",
+        "locked",
         "paint",
         "clipPath",
         "kind",
+        "sourceKind",
         "commands"
       ],
       "additionalProperties": false
     },
     "node": {
-      "description": "Recursive playback node (no sourceId, locked or sourceKind). IDs are unique across nodes, clip paths and gradients; nodes share a cumulative budget of 10000 and nesting depth is bounded at 96.",
+      "description": "Recursive scene node. IDs are unique across nodes, clip paths and gradients; clipPath must name a scene clip path; nodes share a cumulative budget of 10000 and nesting depth is bounded at 96.",
       "oneOf": [
         {
           "$ref": "#/$defs/groupNode"
@@ -1319,11 +1343,14 @@
       "additionalProperties": false
     },
     "clipPathDefinition": {
-      "description": "Static clip definition.",
+      "description": "Normalized static clip definition.",
       "type": "object",
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
+        },
+        "sourceId": {
+          "$ref": "#/$defs/text"
         },
         "units": {
           "enum": [
@@ -1347,6 +1374,7 @@
       },
       "required": [
         "id",
+        "sourceId",
         "units",
         "display",
         "transform",
@@ -1355,10 +1383,13 @@
       "additionalProperties": false
     },
     "linearGradient": {
-      "description": "Static linear gradient.",
+      "description": "Normalized static linear gradient.",
       "type": "object",
       "properties": {
         "id": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceId": {
           "$ref": "#/$defs/id"
         },
         "units": {
@@ -1393,6 +1424,7 @@
       },
       "required": [
         "id",
+        "sourceId",
         "units",
         "transform",
         "x1",
@@ -1404,7 +1436,7 @@
       "additionalProperties": false
     },
     "scene": {
-      "description": "Playback scene without title, description or source metadata. The compiler always writes linearGradients; the decoder accepts it omitted.",
+      "description": "Normalized editable scene; the root is always a group.",
       "type": "object",
       "properties": {
         "width": {
@@ -1421,6 +1453,12 @@
         },
         "root": {
           "$ref": "#/$defs/groupNode"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
         },
         "clipPaths": {
           "type": "array",
@@ -1443,58 +1481,31 @@
         "viewBox",
         "preserveAspectRatio",
         "root",
+        "title",
+        "description",
         "clipPaths"
       ],
       "additionalProperties": false
     },
-    "bone": {
-      "description": "Rest bone extending along local +x; playback poses come from clips. The decoder checks unique IDs, existing parents and an acyclic hierarchy.",
+    "boneInfluence": {
+      "description": "Explicit automatic-weighting reach in artboard units.",
       "type": "object",
       "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "name": {
-          "$ref": "#/$defs/nonemptyText"
-        },
-        "parentId": {
-          "$ref": "#/$defs/nullableId"
-        },
-        "length": {
+        "range": {
           "$ref": "#/$defs/length"
         },
-        "restLocal": {
-          "$ref": "#/$defs/affine"
+        "softness": {
+          "$ref": "#/$defs/unit"
         }
       },
       "required": [
-        "id",
-        "name",
-        "parentId",
-        "length",
-        "restLocal"
-      ],
-      "additionalProperties": false
-    },
-    "rig": {
-      "description": "Rest hierarchy only.",
-      "type": "object",
-      "properties": {
-        "bones": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/bone"
-          },
-          "maxItems": 256
-        }
-      },
-      "required": [
-        "bones"
+        "range",
+        "softness"
       ],
       "additionalProperties": false
     },
     "boneIk": {
-      "description": "Two-bone IK on the lower bone of a limb: it and its parent turn so its tip meets the target bone's joint. The decoder checks that the bone has a parent, the target exists outside the limb, and no bone belongs to two limbs.",
+      "description": "Two-bone IK on the lower bone of a limb: it and its parent turn so its tip meets the target bone's joint. The codec checks that the bone has a parent, the target exists outside the limb, and no bone belongs to two limbs.",
       "type": "object",
       "properties": {
         "targetId": {
@@ -1518,8 +1529,8 @@
       ],
       "additionalProperties": false
     },
-    "boneV3": {
-      "description": "Version 3 rest bone: the earlier bone plus optional IK.",
+    "bone": {
+      "description": "Rest bone extending along local +x. The codec checks unique IDs, existing parents and an acyclic hierarchy.",
       "type": "object",
       "properties": {
         "id": {
@@ -1537,6 +1548,9 @@
         "restLocal": {
           "$ref": "#/$defs/affine"
         },
+        "influence": {
+          "$ref": "#/$defs/boneInfluence"
+        },
         "ik": {
           "$ref": "#/$defs/boneIk"
         }
@@ -1550,20 +1564,31 @@
       ],
       "additionalProperties": false
     },
-    "rigV3": {
-      "description": "Rest hierarchy and IK.",
+    "rig": {
+      "description": "Rest skeleton plus the paused absolute local pose.",
       "type": "object",
       "properties": {
         "bones": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/boneV3"
+            "$ref": "#/$defs/bone"
           },
           "maxItems": 256
+        },
+        "pose": {
+          "description": "Absolute local pose matrix per bone ID; the codec requires exactly the rig's bones.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/affine"
+          }
         }
       },
       "required": [
-        "bones"
+        "bones",
+        "pose"
       ],
       "additionalProperties": false
     },
@@ -1613,11 +1638,16 @@
       "additionalProperties": false
     },
     "weightedBinding": {
-      "description": "Weighted contour mapping of an unclipped path node. spacing, automatic and manual appear together, only when weights were painted by hand.",
+      "description": "Weighted contour binding of an unclipped path node; must evaluate and pass topology checks at rest.",
       "type": "object",
       "properties": {
         "nodeId": {
           "$ref": "#/$defs/id"
+        },
+        "spacing": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 128
         },
         "boneIds": {
           "description": "Nonempty palette of distinct existing bones.",
@@ -1646,10 +1676,12 @@
           "minItems": 1,
           "maxItems": 64
         },
-        "spacing": {
-          "type": "number",
-          "minimum": 1,
-          "maximum": 128
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "maxItems": 1024
         },
         "automatic": {
           "$ref": "#/$defs/automaticWeights"
@@ -1663,110 +1695,54 @@
             "pattern": "^\\d+:\\d+:\\d+$"
           },
           "maxItems": 1024,
-          "uniqueItems": true,
-          "minItems": 1
+          "uniqueItems": true
         }
       },
       "required": [
         "nodeId",
+        "spacing",
         "boneIds",
         "inverseBinds",
-        "parts"
+        "parts",
+        "warnings"
       ],
       "additionalProperties": false
     },
-    "clipV1": {
-      "description": "Version 1 clip: clip events require version 2.",
+    "ids": {
+      "description": "Allocator state that survives save/open so IDs are never reused.",
       "type": "object",
       "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
+        "nextNode": {
+          "$ref": "#/$defs/counter"
         },
-        "name": {
-          "$ref": "#/$defs/nonemptyText"
+        "nextBone": {
+          "$ref": "#/$defs/counter"
         },
-        "duration": {
-          "description": "Positive seconds.",
-          "type": "number",
-          "exclusiveMinimum": 0
+        "nextClip": {
+          "$ref": "#/$defs/counter"
         },
-        "tracks": {
+        "usedNodeIds": {
+          "description": "Every live and undo-branch node/clip/gradient ID reservation (cumulative budget 50000); must include every live scene definition ID.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/track"
+            "$ref": "#/$defs/id"
           },
-          "maxItems": 8192
+          "maxItems": 50000,
+          "uniqueItems": true
         }
       },
       "required": [
-        "id",
-        "name",
-        "duration",
-        "tracks"
+        "nextNode",
+        "nextBone",
+        "nextClip",
+        "usedNodeIds"
       ],
       "additionalProperties": false
     },
-    "artboardV1": {
-      "title": "Version 1 artboard",
+    "document": {
+      "description": "Editable artboard document.",
       "type": "object",
       "properties": {
-        "id": {
-          "description": "Safe local artboard ID, unique within the asset.",
-          "$ref": "#/$defs/id"
-        },
-        "name": {
-          "$ref": "#/$defs/nonemptyText"
-        },
-        "scene": {
-          "$ref": "#/$defs/scene"
-        },
-        "rig": {
-          "$ref": "#/$defs/rig"
-        },
-        "bindings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/rigidBinding"
-          },
-          "maxItems": 10000
-        },
-        "weightedBindings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/weightedBinding"
-          },
-          "maxItems": 10000
-        },
-        "clips": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/clipV1"
-          },
-          "maxItems": 256
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "scene",
-        "rig",
-        "bindings",
-        "weightedBindings",
-        "clips"
-      ],
-      "additionalProperties": false
-    },
-    "artboard": {
-      "title": "Version 2 artboard",
-      "type": "object",
-      "properties": {
-        "id": {
-          "description": "Safe local artboard ID, unique within the asset.",
-          "$ref": "#/$defs/id"
-        },
-        "name": {
-          "$ref": "#/$defs/nonemptyText"
-        },
         "scene": {
           "$ref": "#/$defs/scene"
         },
@@ -1793,16 +1769,21 @@
             "$ref": "#/$defs/clip"
           },
           "maxItems": 256
+        },
+        "stateMachine": {
+          "$ref": "#/$defs/stateMachine"
+        },
+        "ids": {
+          "$ref": "#/$defs/ids"
         }
       },
       "required": [
-        "id",
-        "name",
         "scene",
         "rig",
         "bindings",
         "weightedBindings",
-        "clips"
+        "clips",
+        "ids"
       ],
       "additionalProperties": false
     },
@@ -2029,7 +2010,7 @@
       "additionalProperties": false
     },
     "stateMachine": {
-      "description": "States that each play a clip (null: rest pose), inputs from the page, and transitions with crossfade seconds. The codec checks unique names, references, and that a toggle never leads a state back to itself. Requires version 3.",
+      "description": "States that each play a clip (null: rest pose), inputs from the page, and transitions with crossfade seconds. The codec checks unique names, references, and that a toggle never leads a state back to itself. Not in version 1.",
       "type": "object",
       "properties": {
         "initial": {
@@ -2112,25 +2093,375 @@
       ],
       "additionalProperties": false
     },
-    "artboardV3": {
-      "title": "Version 3 artboard",
+    "source": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "$ref": "#/$defs/text"
+        },
+        "originalSource": {
+          "description": "Original SVG as opaque text (never reparsed on open); at most 2000000 characters cumulatively.",
+          "type": "string",
+          "maxLength": 2000000
+        }
+      },
+      "required": [
+        "filename",
+        "originalSource"
+      ],
+      "additionalProperties": false
+    },
+    "editor": {
+      "description": "Paused edit context; never history, gestures, evaluated poses or panel sizes.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "setup",
+            "pose",
+            "animate"
+          ]
+        },
+        "selection": {
+          "description": "Selected existing artwork IDs; exclusive with boneSelection.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 10000,
+          "uniqueItems": true
+        },
+        "boneSelection": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "part": {
+                  "enum": [
+                    "bone",
+                    "joint",
+                    "tip"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "part"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "rigVisible": {
+          "type": "boolean"
+        },
+        "meshVisible": {
+          "type": "boolean"
+        },
+        "expanded": {
+          "description": "Expanded existing group IDs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 10000,
+          "uniqueItems": true
+        },
+        "camera": {
+          "type": "object",
+          "properties": {
+            "fitted": { "type": "boolean" },
+            "x": {
+              "$ref": "#/$defs/number"
+            },
+            "y": {
+              "$ref": "#/$defs/number"
+            },
+            "zoom": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 64
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "zoom"
+          ],
+          "additionalProperties": false
+        },
+        "timeline": {
+          "type": "object",
+          "properties": {
+            "clipId": {
+              "$ref": "#/$defs/nullableId"
+            },
+            "seconds": {
+              "description": "Paused time; zero without a clip, otherwise within the clip duration.",
+              "type": "number",
+              "minimum": 0
+            },
+            "fps": {
+              "type": "number",
+              "minimum": 1
+            },
+            "speed": {
+              "type": "number",
+              "minimum": 0.01
+            },
+            "loop": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "clipId",
+            "seconds",
+            "fps",
+            "speed",
+            "loop"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mode",
+        "selection",
+        "boneSelection",
+        "rigVisible",
+        "meshVisible",
+        "expanded",
+        "camera",
+        "timeline"
+      ],
+      "additionalProperties": false
+    },
+    "artboard": {
+      "description": "Independent artboard with its own ID namespace.",
       "type": "object",
       "properties": {
         "id": {
-          "description": "Safe local artboard ID, unique within the asset.",
           "$ref": "#/$defs/id"
         },
         "name": {
           "$ref": "#/$defs/nonemptyText"
         },
-        "scene": {
-          "$ref": "#/$defs/scene"
+        "source": {
+          "$ref": "#/$defs/source"
         },
-        "stateMachine": {
-          "$ref": "#/$defs/stateMachine"
+        "document": {
+          "$ref": "#/$defs/document"
+        },
+        "editor": {
+          "$ref": "#/$defs/editor"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source",
+        "document",
+        "editor"
+      ],
+      "additionalProperties": false
+    },
+    "legacyScene": {
+      "description": "Version 1 scene: no linearGradients. The codec also rejects url() paints in version 1.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "$ref": "#/$defs/length"
+        },
+        "height": {
+          "$ref": "#/$defs/length"
+        },
+        "viewBox": {
+          "$ref": "#/$defs/viewBox"
+        },
+        "preserveAspectRatio": {
+          "$ref": "#/$defs/preserveAspectRatio"
+        },
+        "root": {
+          "$ref": "#/$defs/groupNode"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "clipPaths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clipPathDefinition"
+          },
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "viewBox",
+        "preserveAspectRatio",
+        "root",
+        "title",
+        "description",
+        "clipPaths"
+      ],
+      "additionalProperties": false
+    },
+    "legacyBone": {
+      "description": "Version 1 bone: no influence.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/nonemptyText"
+        },
+        "parentId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "length": {
+          "$ref": "#/$defs/length"
+        },
+        "restLocal": {
+          "$ref": "#/$defs/affine"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "parentId",
+        "length",
+        "restLocal"
+      ],
+      "additionalProperties": false
+    },
+    "legacyRig": {
+      "type": "object",
+      "properties": {
+        "bones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/legacyBone"
+          },
+          "maxItems": 256
+        },
+        "pose": {
+          "description": "Absolute local pose matrix per bone ID; the codec requires exactly the rig's bones.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/affine"
+          }
+        }
+      },
+      "required": [
+        "bones",
+        "pose"
+      ],
+      "additionalProperties": false
+    },
+    "legacyWeightedPart": {
+      "description": "Version 1 part: solid fill, no layer or gradient.",
+      "type": "object",
+      "properties": {
+        "fill": {
+          "$ref": "#/$defs/solidColor"
+        },
+        "opacity": {
+          "$ref": "#/$defs/unit"
+        },
+        "contours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contour"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "fill",
+        "opacity",
+        "contours"
+      ],
+      "additionalProperties": false
+    },
+    "legacyWeightedBinding": {
+      "description": "Version 1 weighted binding: no automatic or manual metadata.",
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "$ref": "#/$defs/id"
+        },
+        "spacing": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "boneIds": {
+          "description": "Nonempty palette of distinct existing bones.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "inverseBinds": {
+          "description": "One inverse rest bind per palette bone.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/affine"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/legacyWeightedPart"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "maxItems": 1024
+        }
+      },
+      "required": [
+        "nodeId",
+        "spacing",
+        "boneIds",
+        "inverseBinds",
+        "parts",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "legacyDocument": {
+      "type": "object",
+      "properties": {
+        "scene": {
+          "$ref": "#/$defs/legacyScene"
         },
         "rig": {
-          "$ref": "#/$defs/rigV3"
+          "$ref": "#/$defs/legacyRig"
         },
         "bindings": {
           "type": "array",
@@ -2142,7 +2473,7 @@
         "weightedBindings": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/weightedBinding"
+            "$ref": "#/$defs/legacyWeightedBinding"
           },
           "maxItems": 10000
         },
@@ -2152,88 +2483,28 @@
             "$ref": "#/$defs/clip"
           },
           "maxItems": 256
+        },
+        "ids": {
+          "$ref": "#/$defs/ids"
         }
       },
       "required": [
-        "id",
-        "name",
         "scene",
         "rig",
         "bindings",
         "weightedBindings",
-        "clips"
+        "clips",
+        "ids"
       ],
       "additionalProperties": false
     },
-    "assetV3": {
-      "title": "Riglf runtime asset version 3",
-      "description": "Written for projects with IK, shape keys, placed artboards, state machines, color or draw-order tracks; identical to version 2 plus those.",
+    "projectV2": {
+      "title": "Rigleaf project version 2",
+      "description": "Current multi-artboard format written by the editor.",
       "type": "object",
       "properties": {
         "format": {
-          "const": "riglf-runtime"
-        },
-        "version": {
-          "const": 3
-        },
-        "name": {
-          "$ref": "#/$defs/nonemptyText"
-        },
-        "artboards": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/artboardV3"
-          },
-          "minItems": 1,
-          "maxItems": 256
-        }
-      },
-      "required": [
-        "format",
-        "version",
-        "name",
-        "artboards"
-      ],
-      "additionalProperties": false
-    },
-    "assetV1": {
-      "title": "Riglf runtime asset version 1",
-      "description": "Written for projects without clip events.",
-      "type": "object",
-      "properties": {
-        "format": {
-          "const": "riglf-runtime"
-        },
-        "version": {
-          "const": 1
-        },
-        "name": {
-          "$ref": "#/$defs/nonemptyText"
-        },
-        "artboards": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/artboardV1"
-          },
-          "minItems": 1,
-          "maxItems": 256
-        }
-      },
-      "required": [
-        "format",
-        "version",
-        "name",
-        "artboards"
-      ],
-      "additionalProperties": false
-    },
-    "assetV2": {
-      "title": "Riglf runtime asset version 2",
-      "description": "Written for projects with clip events; identical to version 1 plus optional clip events.",
-      "type": "object",
-      "properties": {
-        "format": {
-          "const": "riglf-runtime"
+          "const": "rigleaf-project"
         },
         "version": {
           "const": 2
@@ -2241,7 +2512,15 @@
         "name": {
           "$ref": "#/$defs/nonemptyText"
         },
+        "activeArtboardId": {
+          "description": "ID of an existing artboard.",
+          "$ref": "#/$defs/id"
+        },
+        "nextArtboard": {
+          "$ref": "#/$defs/counter"
+        },
         "artboards": {
+          "description": "1–256 artboards with unique IDs.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/artboard"
@@ -2254,7 +2533,43 @@
         "format",
         "version",
         "name",
+        "activeArtboardId",
+        "nextArtboard",
         "artboards"
+      ],
+      "additionalProperties": false
+    },
+    "projectV1": {
+      "title": "Rigleaf project version 1 (legacy, read-only)",
+      "description": "Single-artboard legacy format. The editor opens it as artboard-1 of a version 2 project and never writes it.",
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "rigleaf-project"
+        },
+        "version": {
+          "const": 1
+        },
+        "name": {
+          "$ref": "#/$defs/nonemptyText"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "document": {
+          "$ref": "#/$defs/legacyDocument"
+        },
+        "editor": {
+          "$ref": "#/$defs/editor"
+        }
+      },
+      "required": [
+        "format",
+        "version",
+        "name",
+        "source",
+        "document",
+        "editor"
       ],
       "additionalProperties": false
     }

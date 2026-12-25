@@ -199,7 +199,7 @@ test('gradient characters survive editable rigid binding, colliding Place SVG an
       assert.ok(rendered.every(element => /^stage-/.test(element.id)),'DOM IDs are instance-owned, not source IDs');
       await page.reload();
       const open = page.waitForEvent('filechooser'); await page.locator('#open-project').click();
-      await (await open).setFiles({name:'gradients.riglf.json',mimeType:'application/json',buffer:Buffer.from(placed.text)});
+      await (await open).setFiles({name:'gradients.rigleaf.json',mimeType:'application/json',buffer:Buffer.from(placed.text)});
       await page.locator('#status').filter({hasText:'Project restored'}).waitFor();
       const reopened = await save(page);
       assert.deepEqual(reopened.project,placed.project,'Save/reopen preserves gradients, authored paint, rig, clipping and allocator state');

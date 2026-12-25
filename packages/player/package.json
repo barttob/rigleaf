@@ -1,7 +1,7 @@
 {
-  "name": "@riglf/player",
+  "name": "@rigleaf/player",
   "version": "0.1.0",
-  "description": "Framework-independent canvas player for Riglf runtime animation assets, with an optional thin React wrapper.",
+  "description": "Framework-independent canvas player for Rigleaf runtime animation assets, with an optional thin React wrapper.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

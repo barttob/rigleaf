@@ -78,7 +78,7 @@ test('a component runs its state machine in the preview and connects to inputs i
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(server.url);
     const project = projectOf(button(), withMachine(board('artboard-2', 'Host', [320, 240], []), hostMachine));
-    await page.locator('#project-file').setInputFiles({ name: 'host.riglf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project)) });
+    await page.locator('#project-file').setInputFiles({ name: 'host.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project)) });
     const el = (id: string) => page.locator('#' + id), field = (name: string) => page.locator(`#states-editor [data-field="${name}"]`);
     const chosen = (id: string) => el(id).evaluate((item: HTMLSelectElement) => item.selectedOptions[0]!.text);
     await page.waitForFunction(() => (document.getElementById('artboard-name') as HTMLInputElement).value === 'Host');

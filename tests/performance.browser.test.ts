@@ -68,7 +68,7 @@ test('measured player size, asset sizes, load time and frame cost stay within bu
   const server = await startPlayerServer();
   const origin = server.url.replace('/player/', '');
   try {
-    const armJson = await readFile('.proof/arm.riglf.json', 'utf8'), crowdJson = crowdAsset();
+    const armJson = await readFile('.proof/arm.rigleaf.json', 'utf8'), crowdJson = crowdAsset();
     const asset = decodeRuntimeAsset(armJson);
     const svg30 = bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30 }), svgAdaptive = bakeAnimatedSvg(asset, { clip: 'Bend', fps: 60, tolerance: 0.1 });
     const poster = bakePosterSvg(asset, { clip: 'Bend' });

@@ -177,7 +177,7 @@ export function createAssistant(commands: AssistantCommands = COMMANDS): Assista
 
   const run = async ({ provider, model, prompt, images }: RunRequest, emit: Emit, signal: AbortSignal): Promise<void> => {
     // An empty folder of its own: neither program finds project files or instructions there.
-    const folder = await mkdtemp(join(tmpdir(), 'riglf-assistant-'));
+    const folder = await mkdtemp(join(tmpdir(), 'rigleaf-assistant-'));
     try {
       const system = await systemPrompt();
       let args: string[], input: string;

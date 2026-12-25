@@ -11,5 +11,5 @@ WORKDIR /usr/share/nginx/html
 COPY --from=build /app/.proof .proof
 COPY editor editor
 COPY logo.svg .
-COPY examples/kitchen/kitchen.riglf-project.json examples/kitchen/
+COPY examples/kitchen/kitchen.rigleaf-project.json examples/kitchen/
 RUN echo '<meta http-equiv="refresh" content="0;url=/editor/">' > index.html

@@ -104,7 +104,7 @@ const UNSUPPORTED: Readonly<Record<string, string>> = {
 
 test('compatibility matrix: inline/image SVG, duplicates, reduced motion, JSON desktop/mobile and import per engine', { timeout: 300000 }, async () => {
   const bundle = await build({ stdin: { contents: harness, resolveDir: fileURLToPath(new URL('../', import.meta.url)), sourcefile: 'compat-harness.ts', loader: 'ts' },
-    bundle: true, write: false, format: 'iife', globalName: 'RiglfImport', platform: 'browser', target: 'es2023' });
+    bundle: true, write: false, format: 'iife', globalName: 'RigleafImport', platform: 'browser', target: 'es2023' });
   const importer = bundle.outputFiles[0]!.text;
   const server = await startPlayerServer();
   const origin = server.url.replace('/player/', '');
@@ -187,7 +187,7 @@ test('compatibility matrix: inline/image SVG, duplicates, reduced motion, JSON d
             await p.goto(server.url);
             await p.locator('#status').filter({ hasText: 'Weighted arm' }).waitFor();
             const state = () => p.evaluate(() => {
-              const player = (globalThis as unknown as { riglfPlayer(): { time: number; playing: boolean } }).riglfPlayer();
+              const player = (globalThis as unknown as { rigleafPlayer(): { time: number; playing: boolean } }).rigleafPlayer();
               const canvas = document.getElementById('canvas') as HTMLCanvasElement;
               return { time: player.time, playing: player.playing, width: canvas.width, dpr: devicePixelRatio, image: canvas.toDataURL() };
             });
@@ -201,7 +201,7 @@ test('compatibility matrix: inline/image SVG, duplicates, reduced motion, JSON d
             }
             // Seek is deterministic: bent frame differs from rest.
             const seekImage = (t: number) => p.evaluate(t => {
-              const player = (globalThis as unknown as { riglfPlayer(): { pause(): void; seek(t: number): void } }).riglfPlayer();
+              const player = (globalThis as unknown as { rigleafPlayer(): { pause(): void; seek(t: number): void } }).rigleafPlayer();
               player.pause(); player.seek(t);
               return (document.getElementById('canvas') as HTMLCanvasElement).toDataURL();
             }, t);
@@ -216,7 +216,7 @@ test('compatibility matrix: inline/image SVG, duplicates, reduced motion, JSON d
         await page.setContent('<!doctype html><body></body>');
         await page.addScriptTag({ content: importer });
         const imported = await page.evaluate(({ supported, unsupported }) => {
-          const { importSvg } = (globalThis as unknown as { RiglfImport: { importSvg(s: string): { status: string; scene: { clipPaths: unknown[]; linearGradients: unknown[] } | null; report: { code: string; severity: string }[] } } }).RiglfImport;
+          const { importSvg } = (globalThis as unknown as { RigleafImport: { importSvg(s: string): { status: string; scene: { clipPaths: unknown[]; linearGradients: unknown[] } | null; report: { code: string; severity: string }[] } } }).RigleafImport;
           const ok = importSvg(supported);
           const blocked = Object.fromEntries(Object.entries(unsupported).map(([key, body]) => {
             const result = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${body}</svg>`);

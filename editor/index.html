@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Riglf · SVG workspace</title>
+  <title>Rigleaf · SVG workspace</title>
   <link rel="icon" href="../logo.svg" type="image/svg+xml">
   <link rel="preload" href="./fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./theme.css">
@@ -12,7 +12,7 @@
 </head>
 <body>
   <header class="topbar" aria-label="Project toolbar">
-    <button id="projects-button" class="brand" type="button" aria-haspopup="dialog" aria-label="Projects" title="Projects: new or recent"><img class="brand-mark" src="../logo.svg" alt="" width="24" height="24"><span class="brand-name">Riglf</span><svg class="brand-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+    <button id="projects-button" class="brand" type="button" aria-haspopup="dialog" aria-label="Projects" title="Projects: new or recent"><img class="brand-mark" src="../logo.svg" alt="" width="24" height="24"><span class="brand-name">Rigleaf</span><svg class="brand-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
     <div class="tool-switch" role="group" aria-label="Stage tools">
       <button id="tool-select" class="tool-button" type="button" aria-label="Select tool" title="Select (V)" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3 19 13 12 14 9 21Z"/></svg></button>
       <button id="tool-pan" class="tool-button" type="button" aria-label="Hand tool" title="Pan (H)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 4-2 7-6 7h-1c-2 0-3-1-4-3l-5-6a1.5 1.5 0 0 1 2-2Z"/></svg></button>
@@ -32,13 +32,13 @@
       <button id="redo" class="icon-button" type="button" aria-label="Redo" title="Nothing to redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     </div>
     <button id="shortcuts-button" class="icon-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Shift+?" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3Z M6 10h.01 M9 10h.01 M12 10h.01 M15 10h.01 M18 10h.01 M8 14h8"/></svg></button>
-    <a id="github-link" class="icon-button" href="https://github.com/barttob/riglf" target="_blank" rel="noopener noreferrer" aria-label="Riglf on GitHub" title="Riglf on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.500 M15 21v-3.500c0-1 .1-1.400-.5-2 2.800-.3 5.500-1.400 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.200 4.200 0 0 0-.1-3.200s-1.100-.3-3.500 1.300a12 12 0 0 0-6.200 0C6.500 2.800 5.400 3.100 5.400 3.100a4.200 4.200 0 0 0-.1 3.200A4.600 4.600 0 0 0 4 9.500c0 4.600 2.700 5.700 5.500 6-.6.600-.6 1.200-.5 2V21"/></svg></a>
+    <a id="github-link" class="icon-button" href="https://github.com/barttob/rigleaf" target="_blank" rel="noopener noreferrer" aria-label="Rigleaf on GitHub" title="Rigleaf on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.500 M15 21v-3.500c0-1 .1-1.400-.5-2 2.800-.3 5.500-1.400 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.200 4.200 0 0 0-.1-3.200s-1.100-.3-3.500 1.300a12 12 0 0 0-6.200 0C6.500 2.800 5.400 3.100 5.400 3.100a4.200 4.200 0 0 0-.1 3.200A4.600 4.600 0 0 0 4 9.500c0 4.600 2.700 5.700 5.500 6-.6.600-.6 1.200-.5 2V21"/></svg></a>
     <button id="report-trigger" class="quiet-button warn-button" type="button" aria-label="View import report" title="View import report" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5 M12 16.5v.01"/></svg><span class="button-label">Report</span></button>
     <button id="assistant-open" class="quiet-button" type="button" aria-haspopup="dialog" aria-label="Ask AI" title="Describe a change and let Claude or ChatGPT prepare it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800Z M18.500 15.500l.8 2.200 2.200.8-2.200.8-.8 2.200-.8-2.200-2.200-.8 2.200-.8Z"/></svg><span class="button-label">Ask AI</span></button>
-    <button id="open-project" class="quiet-button" type="button" aria-label="Open project" title="Open a .riglf.json project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="button-label">Open</span></button>
-    <button id="save-project" class="quiet-button" type="button" aria-label="Save project" title="Download an editable .riglf.json backup" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11 M7.5 10.5 12 15l4.5-4.5 M5 20h14"/></svg><span class="button-label">Save</span></button>
+    <button id="open-project" class="quiet-button" type="button" aria-label="Open project" title="Open a .rigleaf.json project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="button-label">Open</span></button>
+    <button id="save-project" class="quiet-button" type="button" aria-label="Save project" title="Download an editable .rigleaf.json backup" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11 M7.5 10.5 12 15l4.5-4.5 M5 20h14"/></svg><span class="button-label">Save</span></button>
     <button id="export-open" class="quiet-button" type="button" aria-haspopup="dialog" aria-label="Export" title="Export an interactive JSON asset or an animated SVG" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4 M7.5 8.5 12 4l4.5 4.5 M5 14v5h14v-5"/></svg><span class="button-label">Export</span></button>
-    <input id="project-file" type="file" accept=".riglf.json,.json,application/json,.svg,image/svg+xml" aria-label="Choose a Riglf project or SVG file" hidden>
+    <input id="project-file" type="file" accept=".rigleaf.json,.json,application/json,.svg,image/svg+xml" aria-label="Choose a Rigleaf project or SVG file" hidden>
     <button id="import-svg" class="primary-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg> Import SVG</button>
     <input id="svg-file" type="file" accept=".svg,image/svg+xml" aria-label="Choose an SVG file" hidden>
   </header>
@@ -63,7 +63,7 @@
       <section class="skeleton-section panel-section" aria-labelledby="skeleton-title">
         <div class="section-heading"><h2 id="skeleton-title" class="section-label">Skeleton</h2><span id="skeleton-count" class="count">0</span></div>
         <div class="skeleton-actions"><button id="new-root-bone" class="quiet-button" type="button" title="Add a root bone (or draw with B). From the keyboard, Enter places one to adjust in the Inspector." disabled>New root</button><button id="import-rig-guide" class="quiet-button" type="button" title="Import a .rig-guide.json skeleton" disabled>Import guide</button><kbd title="Bone tool shortcut">B</kbd></div>
-        <input id="rig-guide-file" type="file" accept=".rig-guide.json,.json,application/json" aria-label="Choose a Riglf rig guide" hidden>
+        <input id="rig-guide-file" type="file" accept=".rig-guide.json,.json,application/json" aria-label="Choose a Rigleaf rig guide" hidden>
         <details id="rig-guide-details" class="rig-scope-note" hidden><summary>Last guide notes</summary><p id="rig-guide-notes"></p></details>
         <div id="skeleton-tree" role="tree" aria-label="Skeleton hierarchy" aria-disabled="true"><p class="sidebar-empty">Import an SVG, then draw your first bone.</p></div>
         <p class="rig-scope-note" id="rig-next-step">Import artwork, then press B to draw a bone.</p>
@@ -234,7 +234,7 @@
     <div class="report-heading"><h2 id="export-title">Export animation</h2><button id="close-export" class="icon-button" type="button" aria-label="Close export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <fieldset class="export-formats">
       <legend>Format</legend>
-      <label><input type="radio" name="export-format" value="json" checked> <strong>Interactive JSON</strong> <small>for the <code>@riglf/player</code> runtime</small></label>
+      <label><input type="radio" name="export-format" value="json" checked> <strong>Interactive JSON</strong> <small>for the <code>@rigleaf/player</code> runtime</small></label>
       <label><input type="radio" name="export-format" value="svg"> <strong>Animated SVG</strong> <small>baked, plays with no JavaScript</small></label>
     </fieldset>
     <p id="export-explain" class="report-help"></p>
@@ -339,7 +339,7 @@
     <div class="report-heading"><h2 id="projects-title">Projects</h2><button id="close-projects" class="icon-button" type="button" aria-label="Close projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <div class="project-starts">
       <button id="projects-new" class="project-tile" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg><span><strong>New project</strong><small>Start with an empty artboard</small></span></button>
-      <button id="projects-open-file" class="project-tile" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span><strong>Open file…</strong><small>A downloaded .riglf.json project</small></span></button>
+      <button id="projects-open-file" class="project-tile" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span><strong>Open file…</strong><small>A downloaded .rigleaf.json project</small></span></button>
       <button id="projects-example" class="project-tile" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a3 3 0 1 1 0 6a3 3 0 1 1 0-6Z M12 10v6 M12 12l-5 3 M12 12l5 3 M12 16l-3 5 M12 16l3 5"/></svg><span><strong>Example: Kitchen friends</strong><small>Animated characters that react to clicks</small></span></button>
     </div>
     <button id="projects-duplicate" class="quiet-button" type="button" disabled>Duplicate current project</button>

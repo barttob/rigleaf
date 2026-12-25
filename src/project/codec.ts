@@ -713,7 +713,7 @@ function readArtboard(root: Record<string, unknown>, path: string, budget: Budge
 function reconstruct(value: unknown, allowLegacy = false): ProjectFile {
   inspect(value);
   const header = record(value, '$');
-  if (header.format !== PROJECT_FORMAT) fail('$.format', `Expected "${PROJECT_FORMAT}"; choose a Riglf project JSON file`);
+  if (header.format !== PROJECT_FORMAT) fail('$.format', `Expected "${PROJECT_FORMAT}"; choose a Rigleaf project JSON file`);
   const budget = new Budget();
   // Earlier editors saved positive settings below the controls' minima.
   // Recover those view preferences on open, but never write invalid settings.

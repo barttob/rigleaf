@@ -1,4 +1,4 @@
-/** Public `@riglf/player` API: framework-independent; no editor or UI framework code. */
+/** Public `@rigleaf/player` API: framework-independent; no editor or UI framework code. */
 export { AnimationPlayer } from './player.ts';
 export type { BoneOverride, Fit, PlayerEvent, PlayerEventMap, PlayerOptions } from './player.ts';
 export type { ClipEvent } from '../animation/clips.ts';

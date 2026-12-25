@@ -9,6 +9,6 @@ test('committed demo assets are current and decode through the public codecs', a
   for (const [name, text] of Object.entries(demoAssets())) {
     assert.equal(await readFile(`${DEMO_DIRECTORY}/${name}`, 'utf8'), text, `${name} is stale: run npm run demo:assets`);
   }
-  decodeProject(await readFile(`${DEMO_DIRECTORY}/weighted-arm.riglf-project.json`, 'utf8'));
-  decodeRuntimeAsset(await readFile(`${DEMO_DIRECTORY}/weighted-arm.riglf.json`, 'utf8'));
+  decodeProject(await readFile(`${DEMO_DIRECTORY}/weighted-arm.rigleaf-project.json`, 'utf8'));
+  decodeRuntimeAsset(await readFile(`${DEMO_DIRECTORY}/weighted-arm.rigleaf.json`, 'utf8'));
 });

@@ -35,7 +35,7 @@ export async function startEditorServer(port = 0,commands?: AssistantCommands): 
 }
 if (import.meta.main) {
   const server = await startEditorServer(2137);
-  console.log('Riglf editor: '+server.url);
+  console.log('Rigleaf editor: '+server.url);
   const close = () => { void server.close().then(() => process.exit(0)); };
   process.once('SIGINT',close);
   process.once('SIGTERM',close);

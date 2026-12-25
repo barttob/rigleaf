@@ -28,7 +28,7 @@ export async function assistantStream(action: 'run' | 'login', body: object, sig
   let rest = '';
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) throw new Error('The connection to the local Riglf server was lost.');
+    if (done) throw new Error('The connection to the local Rigleaf server was lost.');
     const lines = (rest + value).split('\n');
     rest = lines.pop()!;
     for (const line of lines) {

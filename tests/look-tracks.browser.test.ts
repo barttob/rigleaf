@@ -84,7 +84,7 @@ test('color and draw-order keys are authored in the timeline, preview on the sta
     page.setDefaultTimeout(4000);
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(server.url);
-    await page.locator('#project-file').setInputFiles({ name: 'arm.riglf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project())) });
+    await page.locator('#project-file').setInputFiles({ name: 'arm.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project())) });
     const el = (id: string) => page.locator('#' + id);
     const select = async (name: string) => { await page.locator(`#hierarchy [role="treeitem"][aria-label="${name}"] > .tree-row`).click(); };
     const seek = async (frame: number) => { await el('timeline-frame').fill(String(frame)); await el('timeline-frame').press('Tab'); };

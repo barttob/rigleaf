@@ -6,7 +6,7 @@
 
 **Still open from Gate G:** Safari itself, Firefox for Android and physical phones have not been tested. Steps 20 and 21 were checked in Playwright's Chromium, Firefox and WebKit with emulated phones. `npm run device-test` serves a page for real devices; record the results in [DEVELOPMENT.md](DEVELOPMENT.md#testing-on-real-devices).
 
-Steps 01–16 include the deformation proof, SVG import, artwork and rig editing, weighted binding and correction, animation authoring, editable projects, local recovery, the runtime asset compiler, and the standalone Canvas 2D player. The player has crossfade, bone overrides, playback events, a typed `@riglf/player` package, and plain HTML and React examples. See `DEVELOPMENT.md` for commands and geometry limits. Step 17 adds the fixed-rate animated SVG baker and static posters (`src/export/bake.ts`, library API); step 18 adds the editor Export window (interactive JSON, animated SVG and poster, with size and fidelity feedback) and the poster/reduced-motion examples. Step 19 adds tolerance-based adaptive sampling and redundant-sample removal for baked SVG (Export window: Sampling → Adaptive). Step 20 records browser compatibility and the supported SVG matrix. Step 21 adds performance budgets, JSON Schemas, demo assets and the release acceptance test.
+Steps 01–16 include the deformation proof, SVG import, artwork and rig editing, weighted binding and correction, animation authoring, editable projects, local recovery, the runtime asset compiler, and the standalone Canvas 2D player. The player has crossfade, bone overrides, playback events, a typed `@rigleaf/player` package, and plain HTML and React examples. See `DEVELOPMENT.md` for commands and geometry limits. Step 17 adds the fixed-rate animated SVG baker and static posters (`src/export/bake.ts`, library API); step 18 adds the editor Export window (interactive JSON, animated SVG and poster, with size and fidelity feedback) and the poster/reduced-motion examples. Step 19 adds tolerance-based adaptive sampling and redundant-sample removal for baked SVG (Export window: Sampling → Adaptive). Step 20 records browser compatibility and the supported SVG matrix. Step 21 adds performance budgets, JSON Schemas, demo assets and the release acceptance test.
 
 **Editor upgrades before step 14** include vertical numeric scrubbing, connected-child stretching in Setup/Pose, spatial keyframe editing with visual easing, and direct Animate stage manipulation with a visible Auto-key toggle that starts on. Multi-artboard projects use editable format v2 and can read v1. Automatic-weight candidates support per-bone range and softness.
 
@@ -87,6 +87,6 @@ Steps 01–16 include the deformation proof, SVG import, artwork and rig editing
 - Further improvements to automatic weights.
 - Tools for drawing new shapes.
 - Gradient animation.
-- Publishing `@riglf/player` to npm.
+- Publishing `@rigleaf/player` to npm.
 
 Collaboration, cloud accounts, marketplaces, 3D, general scripting, native runtimes, proprietary formats, and extra export formats are out of scope for the first release.

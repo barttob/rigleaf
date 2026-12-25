@@ -63,7 +63,7 @@ function nodes(root: SceneNode): SceneNode[] {
 test('all twelve real SVG guides import through empty artboards, preserve absolute joints, rigidly pose, undo/redo and reopen', { timeout: 90000 }, async () => {
   const server = await startEditorServer();
   let browser: Browser | undefined;
-  const directory = await mkdtemp(join(tmpdir(), 'riglf-guides-'));
+  const directory = await mkdtemp(join(tmpdir(), 'rigleaf-guides-'));
   try {
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1600, height: 1040 } }); page.setDefaultTimeout(5000);
@@ -111,7 +111,7 @@ test('all twelve real SVG guides import through empty artboards, preserve absolu
       else assert.deepEqual(posedArt, restArt, 'skeleton-only guide must not deform artwork');
       await page.locator('#undo').click(); await page.locator('#mode-setup').click();
     }
-    const path = join(directory, 'all-guides.riglf.json'), saved = await save(page, path);
+    const path = join(directory, 'all-guides.rigleaf.json'), saved = await save(page, path);
     assert.equal(saved.artboards.length, 12);
     for (let index = 0; index < guides.length; index++) {
       const guide = guides[index]!, board = saved.artboards[index]!, state = board.document;
@@ -163,7 +163,7 @@ test('all twelve real SVG guides import through empty artboards, preserve absolu
     }
     await page.locator('#project-file').setInputFiles(path);
     await page.locator('#status').filter({ hasText: 'Opened ' }).waitFor();
-    const reopened = await save(page, join(directory, 'reopened.riglf.json'));
+    const reopened = await save(page, join(directory, 'reopened.rigleaf.json'));
     assert.deepEqual(reopened.artboards.map(board => board.document), saved.artboards.map(board => board.document));
     assert.deepEqual(errors, []);
   } finally { await browser?.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }

@@ -5,7 +5,7 @@ import type { RigidBinding } from '../rig/binding.ts';
 import type { WeightedBinding } from '../rig/weighted.ts';
 import type { SvgScene } from '../scene/types.ts';
 
-export const PROJECT_FORMAT = 'riglf-project';
+export const PROJECT_FORMAT = 'rigleaf-project';
 export const PROJECT_VERSION = 2;
 export const MIN_CAMERA_ZOOM = 0.01;
 export const MAX_CAMERA_ZOOM = 64;

@@ -37,7 +37,7 @@ export async function packagePlayer(): Promise<{ readonly bytes: number; readonl
     format: 'esm', target: 'es2023', minify: true, sourcemap: true, external: ['react'], outdir: dist, write: false,
     chunkNames: 'chunks/[name]-[hash]', logLevel: 'warning', legalComments: 'none', plugins: [dropUnusedClipper] });
   await publish(dist, new Map(output.outputFiles.map(file => [relative(dist, file.path), file.contents])));
-  const types = await mkdtemp(join(tmpdir(), 'riglf-types-'));
+  const types = await mkdtemp(join(tmpdir(), 'rigleaf-types-'));
   try {
     execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.player.json', '--outDir', types], { stdio: 'inherit' });
     const files = new Map<string, Uint8Array>();
@@ -53,5 +53,5 @@ export async function packagePlayer(): Promise<{ readonly bytes: number; readonl
 }
 if (import.meta.main) {
   const size = await packagePlayer();
-  console.log(`@riglf/player built: ${size.bytes} bytes minified, ${size.gzip} bytes gzip (core, without React wrapper)`);
+  console.log(`@rigleaf/player built: ${size.bytes} bytes minified, ${size.gzip} bytes gzip (core, without React wrapper)`);
 }

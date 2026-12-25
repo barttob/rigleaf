@@ -39,7 +39,7 @@ export type AutosaveStatus = {
   conflict?: boolean;
 };
 
-const DATABASE = 'riglf-local-project';
+const DATABASE = 'rigleaf-local-project';
 const STORE = 'checkpoints';
 const KEY = 'latest';
 const RECENT = 'recent';
@@ -142,7 +142,7 @@ export function createAutosaveStorage(factory?: IDBFactory): AutosaveStorage {
       let request: IDBOpenDBRequest;
       try { request = availableFactory.open(DATABASE, 2); }
       catch (error) { fail(failure('Could not open the local checkpoint database', error)); return; }
-      request.onblocked = () => fail(failure('Local checkpoint database opening is blocked. Close other Riglf tabs and reload this tab.'));
+      request.onblocked = () => fail(failure('Local checkpoint database opening is blocked. Close other Rigleaf tabs and reload this tab.'));
       request.onerror = () => fail(failure('Could not open the local checkpoint database', request.error));
       request.onupgradeneeded = () => {
         if (settled || closed) { request.transaction?.abort(); return; }

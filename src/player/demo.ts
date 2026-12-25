@@ -46,7 +46,7 @@ file.addEventListener('change', async () => {
   const chosen = file.files?.[0];
   if (chosen) await open({ source: await chosen.text() }, chosen.name);
 });
-const src = new URLSearchParams(location.search).get('src') ?? '../.proof/arm.riglf.json';
-Object.assign(globalThis, { riglfPlayer: () => player });
+const src = new URLSearchParams(location.search).get('src') ?? '../.proof/arm.rigleaf.json';
+Object.assign(globalThis, { rigleafPlayer: () => player });
 void open({ src }, src);
 requestAnimationFrame(sync);

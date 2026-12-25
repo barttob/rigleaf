@@ -11,12 +11,12 @@ export interface PlayerServer { readonly url: string; close(): Promise<void> }
 export async function startPlayerServer(port = 0): Promise<PlayerServer> {
   await mkdir('.proof', { recursive: true });
   const json = armAssetJson(), asset = decodeRuntimeAsset(json);
-  await writeFile('.proof/arm.riglf.json', json);
+  await writeFile('.proof/arm.rigleaf.json', json);
   // Baked companions for the poster / reduced-motion examples.
   await writeFile('.proof/arm-bend.svg', bakeAnimatedSvg(asset, { clip: 'Bend' }));
   await writeFile('.proof/arm-poster.svg', bakePosterSvg(asset));
   await packagePlayer();
-  // The React example resolves @riglf/player through node_modules to the built package.
+  // The React example resolves @rigleaf/player through node_modules to the built package.
   const build = await context({entryPoints:{player:'src/player/demo.ts','react-example':'examples/react/main.ts'},bundle:true,format:'esm',
     target:'es2023',outdir:'.proof',sourcemap:true,logLevel:'warning',define:{'process.env.NODE_ENV':'"production"'}});
   try {
@@ -26,7 +26,7 @@ export async function startPlayerServer(port = 0): Promise<PlayerServer> {
 }
 if (import.meta.main) {
   const server = await startPlayerServer(2138);
-  console.log('Riglf player: '+server.url);
+  console.log('Rigleaf player: '+server.url);
   const close = () => { void server.close().then(() => process.exit(0)); };
   process.once('SIGINT',close);
   process.once('SIGTERM',close);

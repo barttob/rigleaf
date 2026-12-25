@@ -35,7 +35,7 @@ test('points can be dragged, nudged, added, bent, deleted and undone on the canv
     await page.goto(server.url);
     const file = armProject(), board = file.artboards[0]!;
     const project = { ...file, artboards: [{ ...board, editor: { ...board.editor, mode: 'setup' as const } }] };
-    await page.locator('#project-file').setInputFiles({ name: 'arm.riglf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project)) });
+    await page.locator('#project-file').setInputFiles({ name: 'arm.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(project)) });
     await page.locator('[role="treeitem"][data-node-id="node-1"]').waitFor();
     await page.locator('#zoom-fit').click();
 

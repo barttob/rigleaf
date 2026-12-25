@@ -42,7 +42,7 @@ export interface BakeOptions extends FrameOptions {
   /** Write a compact file: bending artwork gets fewer curves, which stay this close to its full outline in artboard
    * units, and repeated values are left out. Omitted keeps every outline sample, for files many times larger. */
   readonly outlineTolerance?: number;
-  /** Prefix of every generated ID, so several baked SVGs can be inlined in one document (default "riglf"). */
+  /** Prefix of every generated ID, so several baked SVGs can be inlined in one document (default "rigleaf"). */
   readonly idPrefix?: string;
 }
 export interface PosterOptions extends FrameOptions {
@@ -448,7 +448,7 @@ class Baker {
 }
 
 function settings(options: { readonly precision?: number; readonly idPrefix?: string }): { digits: number; prefix: string } {
-  const digits = options.precision ?? 3, prefix = options.idPrefix ?? 'riglf';
+  const digits = options.precision ?? 3, prefix = options.idPrefix ?? 'rigleaf';
   if (!Number.isInteger(digits) || digits < 0 || digits > 8) throw new Error('Precision must be an integer within 0–8');
   if (!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(prefix)) throw new Error('ID prefix must be a safe XML name (letters, digits, _, -)');
   return { digits, prefix };

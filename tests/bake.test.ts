@@ -88,7 +88,7 @@ test('an outline tolerance shrinks bending artwork and holds in both directions,
 
 test('rigid art stays a transform animation that recomposes to the evaluated matrix at every sample', () => {
   const svg = bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30, loop: false });
-  const hand = /<path[^>]*fill="url\(#riglf-0\)"[^>]*>(.*?)<\/path>/.exec(svg)!;
+  const hand = /<path[^>]*fill="url\(#rigleaf-0\)"[^>]*>(.*?)<\/path>/.exec(svg)!;
   assert.doesNotMatch(hand[1]!, /attributeName="d"/, 'no per-sample path data for rigid art');
   const component = (type: string) => attribute(new RegExp(`<animateTransform[^>]*type="${type}"[^>]*>`).exec(hand[1]!)![0], 'values').split(';').map(numbers);
   const [translate, rotate, scale, skew] = ['translate', 'rotate', 'scale', 'skewX'].map(component) as [number[][], number[][], number[][], number[][]];
@@ -135,7 +135,7 @@ test('weighted material gradients follow the mesh through an animated gradient f
   const binding = createWeightedBinding(painted, [1, 0, 0, 1, 0, 0], doc.rig, 8, scene);
   const gradientAsset = compileRuntimeAsset({ ...project, artboards: [{ ...board, document: { ...doc, scene, weightedBindings: [binding] } }] });
   const svg = bakeAnimatedSvg(gradientAsset, { clip: 'Bend' });
-  const material = /<linearGradient id="(riglf-\d+)" gradientUnits="userSpaceOnUse"[^>]*>.*?<\/linearGradient>/.exec(svg)!;
+  const material = /<linearGradient id="(rigleaf-\d+)" gradientUnits="userSpaceOnUse"[^>]*>.*?<\/linearGradient>/.exec(svg)!;
   assert.match(material[0], /attributeName="gradientTransform" type="rotate"/);
   assert.match(svg, new RegExp(`fill="url\\(#${material[1]}\\)" fill-rule="evenodd"`));
 });
@@ -173,7 +173,7 @@ function svgDeviation(svg: string, duration: number, clip: string, t: number, so
   const reference = onCurve(numbers(smoothPath(exact.weightedLocal.get('node-1')!.parts[0]!.contours, rest)));
   let worst = 0;
   for (let k = 0; k < reference.length; k += 2) worst = Math.max(worst, Math.hypot(baked[k]! - reference[k]!, baked[k + 1]! - reference[k + 1]!));
-  const hand = /<path[^>]*fill="url\(#riglf-0\)"[^>]*>(.*?)<\/path>/.exec(svg)![1]!;
+  const hand = /<path[^>]*fill="url\(#rigleaf-0\)"[^>]*>(.*?)<\/path>/.exec(svg)![1]!;
   const component = (type: string) => lerpList(attribute(new RegExp(`<animateTransform[^>]*type="${type}"[^>]*>`).exec(hand)![0], 'values'));
   const [tr, ro, sc, sk] = ['translate', 'rotate', 'scale', 'skewX'].map(component) as [number[], number[], number[], number[]];
   const deg = Math.PI / 180;

@@ -13,7 +13,7 @@ import { validateComponents } from '../scene/components.ts';
 import type { ComponentInstance, GradientCoordinate, PaintStyle, SceneNode, ShapeKey } from '../scene/types.ts';
 import { withComponents, type BoardLibrary, type EvaluateBoard, type PlacedRuns } from './components.ts';
 
-export const RUNTIME_FORMAT = 'riglf-runtime';
+export const RUNTIME_FORMAT = 'rigleaf-runtime';
 export const RUNTIME_VERSION = 3;
 const needsVersion3 = (property: unknown): boolean => typeof property === 'string'
   && (['ikMix', 'fill', 'stroke', 'order'].includes(property) || isShapeProperty(property));
@@ -201,7 +201,7 @@ function remember(board: RuntimeArtboard, doc: PlaybackDocument): void {
 }
 function validate(value: unknown): RuntimeAsset {
   const header = isRecord(value) ? value : fail('$', 'Expected an object');
-  if (header.format !== RUNTIME_FORMAT) fail('$.format', `Expected "${RUNTIME_FORMAT}"; choose a Riglf runtime asset, not an editable project`);
+  if (header.format !== RUNTIME_FORMAT) fail('$.format', `Expected "${RUNTIME_FORMAT}"; choose a Rigleaf runtime asset, not an editable project`);
   const version = header.version;
   if (version !== 1 && version !== 2 && version !== RUNTIME_VERSION) fail('$.version', `Unsupported or missing runtime version${typeof version === 'number' ? ` ${version}` : ''}; this runtime reads versions 1 to ${RUNTIME_VERSION}`);
   const root = only(value, '$', ['format', 'version', 'name', 'artboards']);

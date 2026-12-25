@@ -11,7 +11,7 @@ import { compileRuntimeAsset, evaluateRuntimeClip } from '../src/runtime/asset.t
 test('example project is current, bends without folds, and opens and plays in the editor', { timeout: 120000 }, async () => {
   const built = await buildKitchen();
   // Posters depend on the SVG exporter, whose output may change without making the example wrong.
-  for (const name of ['kitchen.riglf-project.json', 'kitchen.riglf.json']) {
+  for (const name of ['kitchen.rigleaf-project.json', 'kitchen.rigleaf.json']) {
     assert.ok(built[name] === await readFile(`${KITCHEN_DIRECTORY}/${name}`, 'utf8'), `${name} is stale: run npm run demo:kitchen`);
   }
   const project = decodeProject(await readFile(KITCHEN_PROJECT_PATH, 'utf8')), asset = compileRuntimeAsset(project);

@@ -99,7 +99,7 @@ test('a clip that carries artwork out of the picture says when, where and how fa
 });
 
 test('artboards that show and control other artboards can be pictured, rigged and animated', () => {
-  const kitchen = decodeProject(readFileSync('examples/kitchen/kitchen.riglf-project.json', 'utf8'));
+  const kitchen = decodeProject(readFileSync('examples/kitchen/kitchen.rigleaf-project.json', 'utf8'));
   for (const [name, layer] of [['Kitchen', 'Sill'], ['Toaster', 'Front']] as const) {
     const id = kitchen.artboards.find(item => item.name === name)!.id, project = { ...kitchen, activeArtboardId: id };
     const placed = (from: ProjectFile) => from.artboards.find(item => item.id === id)!.document.scene.root;

@@ -36,7 +36,7 @@ function scene(rootTransform: Affine = IDENTITY): SvgScene {
     root: { ...character, id: 'root', sourceId: null, transform: rootTransform, children: [character] } };
 }
 function guide(): TestGuide {
-  return { format: 'riglf-rig-guide', version: 1, character: 'fixture', coordinate_system: 'svg-user',
+  return { format: 'rigleaf-rig-guide', version: 1, character: 'fixture', coordinate_system: 'svg-user',
     viewBox: [0, 0, 200, 100], notes: '<img src=x onerror=alert(1)> __proto__ raw notes', bones: [
       { name: 'branch', parent: 'root', start: [25, 30], end: [45, 50], target: 'piece' },
       { name: 'root', parent: null as string | null, start: [10, 10], end: [10, 25], target: null as string | null },

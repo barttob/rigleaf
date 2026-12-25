@@ -1,19 +1,19 @@
-# Animate a rigged Riglf project
+# Animate a rigged Rigleaf project
 
-Instructions for an AI assistant. Goal: add animation clips to a rigged `.riglf.json` project that the user then opens, previews and edits in the Riglf editor.
+Instructions for an AI assistant. Goal: add animation clips to a rigged `.rigleaf.json` project that the user then opens, previews and edits in the Rigleaf editor.
 
-You write a short **animation recipe** (JSON). A command adds its clips to the project and draws the frames for you to check. Never write or edit a `.riglf.json` file by hand.
+You write a short **animation recipe** (JSON). A command adds its clips to the project and draws the frames for you to check. Never write or edit a `.rigleaf.json` file by hand.
 
 The project can come from [RIGGING.md](RIGGING.md) or be one the user saved from the editor. If you only have an SVG, rig it first.
 
 ## Steps
 
-Run everything from the Riglf repository folder.
+Run everything from the Rigleaf repository folder.
 
 1. **Inspect the project.**
 
    ```sh
-   npm run ai -- inspect art.riglf.json
+   npm run ai -- inspect art.rigleaf.json
    ```
 
    This prints the layers, bones and existing clips, and writes `art.inspect.png` with the skeleton over a coordinate grid. Look at it to see which way each bone points. Bones marked `IK` and `IK target` are animated differently; see [IK limbs](#ik-limbs). It also writes `art.layers-1.png` (and `-2`, …), with one picture per shape and its name.
@@ -25,14 +25,14 @@ Run everything from the Riglf repository folder.
 3. **Build.** Write to a new file, so the input stays untouched.
 
    ```sh
-   npm run ai -- animate art.riglf.json art.animation.json art-animated.riglf.json
+   npm run ai -- animate art.rigleaf.json art.animation.json art-animated.rigleaf.json
    ```
 
    If the recipe has mistakes, the command lists them and writes nothing. Otherwise it writes the project and one picture per clip, such as `art-animated.Walk.png`, with 12 evenly spaced frames. Add `--frames 24` to see a fast motion in more detail.
 
 4. **Check the frames** and the printed warnings. Fix the recipe and rebuild with `--force` until the motion reads clearly.
 
-5. **Tell the user** to open `art-animated.riglf.json` in the editor with **Open**, where they can play and edit every key.
+5. **Tell the user** to open `art-animated.rigleaf.json` in the editor with **Open**, where they can play and edit every key.
 
 A clip with the same name on that artboard is **replaced** completely, including keys that a recipe cannot describe, such as colors. All other clips, the rig, the artwork and the state machine are kept. If the user has edited a clip in the editor, do not reuse its name unless they ask you to replace it.
 

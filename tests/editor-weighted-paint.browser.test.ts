@@ -188,7 +188,7 @@ test('Scribble11 curved stroke and Jelly06 gradient bind, bend, correct, reset, 
       assert.deepEqual(rebound.board.document.weightedBindings[0]!.parts.map(part=>part.contours.map(ring=>ring.map(sample=>sample.point))),binding.parts.map(part=>part.contours.map(ring=>ring.map(sample=>sample.point))));
       fidelity(await page.evaluate(source=>window.WeightedPaintProbe.compare(source,480,560),source),fixture.file+' rest rebind');
       await page.reload();
-      const chooser=page.waitForEvent('filechooser');await page.locator('#open-project').click();await (await chooser).setFiles({name:'weighted-paint.riglf.json',mimeType:'application/json',buffer:Buffer.from(rebound.text)});
+      const chooser=page.waitForEvent('filechooser');await page.locator('#open-project').click();await (await chooser).setFiles({name:'weighted-paint.rigleaf.json',mimeType:'application/json',buffer:Buffer.from(rebound.text)});
       await page.locator('#status').filter({hasText:'Project restored'}).waitFor();
       const reopened=await save(page);assert.deepEqual(reopened.project,rebound.project);
       await select(page,fixture.target);await page.locator('#unbind-weighted').click();

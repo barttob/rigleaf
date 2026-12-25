@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kitchen friends · Riglf example</title>
+  <title>Kitchen friends · Rigleaf example</title>
   <style>
     :root { --ink: #3b2a4a; --muted: #6f6079; --line: #eadfd6; --paper: #fffaf4; }
     * { box-sizing: border-box; }
@@ -72,14 +72,14 @@
   </main>
 
   <script type="module">
-    // On your own site: copy packages/player/dist/ next to this page as riglf-player/ and import './riglf-player/index.js'.
+    // On your own site: copy packages/player/dist/ next to this page as rigleaf-player/ and import './rigleaf-player/index.js'.
     import { AnimationPlayer, decodeRuntimeAsset } from '../../packages/player/dist/index.js';
 
     const buttons = [...document.querySelectorAll('button')];
     for (const button of buttons) button.disabled = true;
     try {
       // One file holds every artboard, so it is loaded once and shared by all players.
-      const response = await fetch('./kitchen.riglf.json');
+      const response = await fetch('./kitchen.rigleaf.json');
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const asset = decodeRuntimeAsset(await response.text());
       await Promise.all([...document.querySelectorAll('.stage')].map(async stage => {

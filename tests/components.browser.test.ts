@@ -99,7 +99,7 @@ test('an artboard is placed, configured, edited at its source and saved', { time
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(server.url);
     const host = board('artboard-2', 'Car', [320, 240], [shape('body', 'M20 60 H300 V120 H20 Z')], car().artboards[1]!.document.clips.map(clip => ({ ...clip, tracks: [] })));
-    await page.locator('#project-file').setInputFiles({ name: 'car.riglf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(projectOf(wheel(), host))) });
+    await page.locator('#project-file').setInputFiles({ name: 'car.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(projectOf(wheel(), host))) });
     const el = (id: string) => page.locator('#' + id);
     const status = (text: string) => page.waitForFunction(text => document.body.innerText.includes(text), text);
     const boardShown = (name: string) => page.waitForFunction(name => (document.getElementById('artboard-name') as HTMLInputElement).value === name, name);

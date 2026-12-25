@@ -279,7 +279,7 @@ test('cached page resume keeps editing, project rename, backup and independent d
     await name.fill('Character A');
     const download = page.waitForEvent('download');
     await name.press('ControlOrMeta+s');
-    assert.equal((await download).suggestedFilename(),'Character A.riglf.json');
+    assert.equal((await download).suggestedFilename(),'Character A.rigleaf.json');
     await page.locator('#undo').click(); assert.equal(await name.inputValue(),'local');
     await page.locator('#redo').click();
     await page.locator('#projects-button').click();

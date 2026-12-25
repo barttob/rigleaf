@@ -88,7 +88,7 @@ test('shape keys are drawn in Setup and blended with sliders in Animate', { time
     await page.goto(server.url);
     const file = armProject(), board = file.artboards[0]!;
     const source = encodeProject({ ...file, artboards: [{ ...board, document: { ...board.document, clips: [] }, editor: { ...board.editor, mode: 'setup', timeline: { ...board.editor.timeline, clipId: null } } }] });
-    await page.locator('#project-file').setInputFiles({ name: 'arm.riglf.json', mimeType: 'application/json', buffer: Buffer.from(source) });
+    await page.locator('#project-file').setInputFiles({ name: 'arm.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(source) });
     const el = (id: string) => page.locator('#' + id);
     const select = async (name: string) => { await page.locator(`#hierarchy [role="treeitem"][aria-label="${name}"] > .tree-row`).click(); };
     const box = (id: string) => page.locator(`#stage [data-node-id="${id}"]`).evaluate(item => { const { x, y, width, height } = (item as SVGGraphicsElement).getBBox(); return [x, y, width, height].map(Math.round); });

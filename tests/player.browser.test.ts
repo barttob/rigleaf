@@ -22,7 +22,7 @@ async function pixel(page: Page, x: number, y: number): Promise<Pixel> {
     return [...canvas.getContext('2d')!.getImageData(px, py, 1, 1).data] as Pixel;
   }, { x, y });
 }
-const call = (page: Page, script: string): Promise<unknown> => page.evaluate(`(() => { const p = riglfPlayer(); ${script} })()`);
+const call = (page: Page, script: string): Promise<unknown> => page.evaluate(`(() => { const p = rigleafPlayer(); ${script} })()`);
 
 function compositingAsset(): string {
   const project = armProject(), board = project.artboards[0]!, doc = board.document;
@@ -158,7 +158,7 @@ test('standalone player plays, seeks, resizes, handles errors and cleans up', { 
 
     // Playback advances time.
     const t0 = Number(await call(page, 'return p.time;'));
-    await page.waitForFunction(t => (globalThis as unknown as { riglfPlayer(): { time: number } }).riglfPlayer().time > t + 0.2, t0);
+    await page.waitForFunction(t => (globalThis as unknown as { rigleafPlayer(): { time: number } }).rigleafPlayer().time > t + 0.2, t0);
     assert.equal(await call(page, 'return p.playing;'), true);
 
     // Seeking reproduces the shared-evaluator pose: rest arm, then elbow bent −60° at t=1.
@@ -181,7 +181,7 @@ test('standalone player plays, seeks, resizes, handles errors and cleans up', { 
     assert.equal(await call(page, 'p.seek(2.5); return p.time;'), 0.5);
     assert.equal(await call(page, 'p.setLoop(false); p.seek(5); return p.time;'), 2);
     await call(page, 'p.seek(1.9); p.setSpeed(2); p.play();');
-    await page.waitForFunction(() => !(globalThis as unknown as { riglfPlayer(): { playing: boolean } }).riglfPlayer().playing);
+    await page.waitForFunction(() => !(globalThis as unknown as { rigleafPlayer(): { playing: boolean } }).rigleafPlayer().playing);
     assert.equal(await call(page, 'return p.time;'), 2);
 
     // Resize: observed layout changes and explicit resize both rebuild the backing store.

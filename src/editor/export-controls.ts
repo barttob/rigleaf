@@ -254,10 +254,10 @@ export class ExportControls {
           if (generation !== this.generation) return;
         }
         const text = this.runtimeSource;
-        this.output = { filename: `${this.name}.riglf-runtime.json`, text, type: 'application/json' };
+        this.output = { filename: `${this.name}.rigleaf-runtime.json`, text, type: 'application/json' };
         this.poster = null;
         const clip = this.board.clips.find(c => c.id === this.clip.value), machine = this.board.stateMachine;
-        rows.push(['Format', `riglf-runtime v${this.asset.version}`],
+        rows.push(['Format', `rigleaf-runtime v${this.asset.version}`],
           ['Artboards', String(this.asset.artboards.length)],
           ['Preview & embed', `${this.board.name} · ${machine ? 'state machine' : clip?.name ?? 'rest pose'}`],
           ['Clips on this artboard', this.board.clips.map(c => c.name).join(', ') || 'none'],
@@ -266,7 +266,7 @@ export class ExportControls {
         this.setPreview(bakePosterSvg(this.asset, { artboard: this.board.id, clip: clip?.id ?? null }));
         const src = JSON.stringify('./' + encodeURIComponent(this.output.filename));
         const selection = `artboard: ${JSON.stringify(this.board.id)}` + (clip && !machine ? `, clip: ${JSON.stringify(clip.id)}` : '');
-        this.snippet(`<!-- Run npm run package:player in Riglf, then copy packages/player/dist/ as riglf-player/ beside this HTML. Serve the HTML, JSON and riglf-player/ over HTTP. -->\n<canvas id="arm" style="width:${this.board.scene.width}px;height:${this.board.scene.height}px"></canvas>\n<script type="module">\n  import { AnimationPlayer } from './riglf-player/index.js';\n  const player = await AnimationPlayer.load({ canvas: document.getElementById('arm'), src: ${src}, ${selection} });\n</script>`);
+        this.snippet(`<!-- Run npm run package:player in Rigleaf, then copy packages/player/dist/ as rigleaf-player/ beside this HTML. Serve the HTML, JSON and rigleaf-player/ over HTTP. -->\n<canvas id="arm" style="width:${this.board.scene.width}px;height:${this.board.scene.height}px"></canvas>\n<script type="module">\n  import { AnimationPlayer } from './rigleaf-player/index.js';\n  const player = await AnimationPlayer.load({ canvas: document.getElementById('arm'), src: ${src}, ${selection} });\n</script>`);
       } else {
         const options = this.bakeOptions(), clip = this.board.clips.find(c => c.id === options.clip)!;
         const posterTime = this.posterTime.valueAsNumber;

@@ -52,7 +52,7 @@ export function readRigGuide(source: string, scene: SvgScene): RigGuide {
   let parsed: unknown;
   try { parsed = JSON.parse(source); } catch { throw new Error('Rig guide must be valid JSON'); }
   const guide = object(parsed, ['format', 'version', 'character', 'coordinate_system', 'viewBox', 'bones', 'notes'], 'Rig guide');
-  if (guide.format !== 'riglf-rig-guide' || guide.version !== 1) throw new Error('Unsupported rig guide format or version; expected riglf-rig-guide version 1');
+  if (guide.format !== 'rigleaf-rig-guide' || guide.version !== 1) throw new Error('Unsupported rig guide format or version; expected rigleaf-rig-guide version 1');
   if (guide.coordinate_system !== 'svg-user') throw new Error('Rig guide coordinates must be svg-user');
   const character = text(guide.character, 'Guide character');
   const box = guide.viewBox, expected = [scene.viewBox.minX, scene.viewBox.minY, scene.viewBox.width, scene.viewBox.height];

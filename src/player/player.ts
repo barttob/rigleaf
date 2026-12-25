@@ -108,7 +108,7 @@ async function readAsset(options: PlayerOptions): Promise<RuntimeAsset> {
   catch (error) { throw new Error(`Invalid animation asset: ${asError(error).message}`); }
 }
 
-/** Framework-independent canvas player for Riglf runtime assets.
+/** Framework-independent canvas player for Rigleaf runtime assets.
  * Per bone property, precedence is: bone override > layers, topmost first > crossfade blend > clip track > rest default. */
 export class AnimationPlayer {
   readonly asset: RuntimeAsset;

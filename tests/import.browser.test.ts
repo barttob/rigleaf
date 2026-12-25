@@ -27,7 +27,7 @@ interface ImportHarness {
 }
 declare global {
   interface Window {
-    RiglfImport: ImportHarness;
+    RigleafImport: ImportHarness;
     __importSentinel: number;
   }
 }
@@ -249,7 +249,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
   const layered = await readFile(new URL('../examples/kitchen/art/teapot.svg',import.meta.url),'utf8');
   const bundle = await build({
     stdin: {contents:harnessSource, resolveDir:fileURLToPath(new URL('../', import.meta.url)), sourcefile:'import-browser-harness.ts', loader:'ts'},
-    bundle:true, write:false, format:'iife', globalName:'RiglfImport', platform:'browser', target:'es2023',
+    bundle:true, write:false, format:'iife', globalName:'RigleafImport', platform:'browser', target:'es2023',
   });
   const output = bundle.outputFiles[0];
   assert.ok(output);
@@ -267,7 +267,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
     await page.addScriptTag({content:output.text});
     await page.evaluate(() => { window.__importSentinel = 0; });
     const importSource = (source: string) => page.evaluate(
-      source => window.RiglfImport.importSvg(source), source,
+      source => window.RigleafImport.importSvg(source), source,
     );
 
     await t.test('preserves source, hierarchy, duplicate source IDs, and local effective styles', async () => {
@@ -334,12 +334,12 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       assert.equal(shown.paint.fill,'red');
       assert.equal(shown.paint.stroke,'rebeccapurple');
       const comparison = await page.evaluate(source =>
-        window.RiglfImport.compareSource(source,2),source);
+        window.RigleafImport.compareSource(source,2),source);
       assert.ok(comparison.coverageError <= 0.01,JSON.stringify(comparison));
       assert.equal(comparison.opaqueColorErrors,0);
       const winding = svg('<path fill-rule="nonzero" d="M5 5H70V60H5Z M20 20V40H50V20Z"/>');
       const hole = await page.evaluate(source =>
-        window.RiglfImport.compareSource(source,2),winding);
+        window.RigleafImport.compareSource(source,2),winding);
       assert.ok(hole.coverageError <= 0.01,JSON.stringify(hole));
       for (const oversized of [' '.repeat(2_000_001),svg('<g>'.repeat(65)+rect+'</g>'.repeat(65)),svg('<g/>'.repeat(10_001))]) {
         const blocked = await importSource(oversized);
@@ -368,7 +368,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       });
       for (const scale of [1,2]) {
         const comparison = await page.evaluate(({source,scale}) =>
-          window.RiglfImport.compareSource(source,scale),{source,scale});
+          window.RigleafImport.compareSource(source,scale),{source,scale});
         const detail = JSON.stringify({scale,...comparison});
         assert.ok(comparison.opaquePixels > 100,detail);
         assert.ok(comparison.coverageError <= 0.01,detail);
@@ -390,7 +390,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       ] as const;
       for (const [label,source,width,height] of cases) {
         const result = ready(await importSource(source));
-        const layout = await page.evaluate(source => window.RiglfImport.intrinsicLayout(source),source);
+        const layout = await page.evaluate(source => window.RigleafImport.intrinsicLayout(source),source);
         const detail = JSON.stringify({label,scene:{width:result.scene.width,height:result.scene.height,
           transform:result.scene.root.transform},layout});
         assert.ok(Math.abs(layout.width - width) < 1e-3 && Math.abs(layout.height - height) < 1e-3,
@@ -404,7 +404,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       // inline in a shrink-to-fit container). The editor's documented convention uses the
       // viewBox dimensions at scale 1, which preserves that ratio.
       const ratioOnly = ready(await importSource(open('viewBox="0 0 140 70"')));
-      const layout = await page.evaluate(source => window.RiglfImport.intrinsicLayout(source),open('viewBox="0 0 140 70"'));
+      const layout = await page.evaluate(source => window.RigleafImport.intrinsicLayout(source),open('viewBox="0 0 140 70"'));
       assert.deepEqual({width:layout.width,height:layout.height},{width:0,height:0},'viewBox-only SVG has no intrinsic browser size');
       assert.deepEqual([ratioOnly.scene.width,ratioOnly.scene.height],[140,70]);
       assert.deepEqual([...ratioOnly.scene.root.transform],[1,0,0,1,0,0]);
@@ -445,7 +445,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       for (const [label,source] of sources) {
         for (const scale of [1,2]) {
           const comparison = await page.evaluate(({source,scale}) =>
-            window.RiglfImport.compareSource(source, scale), {source,scale});
+            window.RigleafImport.compareSource(source, scale), {source,scale});
           const detail = JSON.stringify({label,scale,tolerances,...comparison});
           assert.ok(comparison.sourceCoverage > 255 * 100, detail);
           assert.ok(comparison.opaquePixels > 100, detail);
@@ -471,7 +471,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       assert.deepEqual(duplicate.scene,result.scene);
       const measurements = [];
       for (const scale of [0.5,1]) {
-        const comparison = await page.evaluate(({source,scale}) => window.RiglfImport.compareSource(source,scale),{source:layered,scale});
+        const comparison = await page.evaluate(({source,scale}) => window.RigleafImport.compareSource(source,scale),{source:layered,scale});
         assert.ok(comparison.coverageError <= 0.01,JSON.stringify(comparison));
         assert.ok(comparison.opaquePixels > 1000);
         assert.ok(comparison.opaqueColorErrors/comparison.opaquePixels <= 0.005,JSON.stringify(comparison));
@@ -489,7 +489,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
           <rect width="140" height="20" display="none"/>
         </g></svg>`;
       // Clip ends at x=50, not 35 (missing hidden geometry) or 70 (including display:none).
-      const samples = await page.evaluate(source => window.RiglfImport.clippedPixels(source), source);
+      const samples = await page.evaluate(source => window.RigleafImport.clippedPixels(source), source);
       for (const [i, label] of ['native SVG','canvas player','baked poster'].entries()) {
         assert.deepEqual(samples[i], [255,0,0], label);
       }
@@ -506,7 +506,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       for (const source of sources) {
         const result = ready(await importSource(source));
         assert.equal(result.scene.clipPaths.length,1);
-        const comparison = await page.evaluate(source => window.RiglfImport.compareSource(source,2),source);
+        const comparison = await page.evaluate(source => window.RigleafImport.compareSource(source,2),source);
         assert.ok(comparison.coverageError <= 0.01,JSON.stringify(comparison));
         assert.ok(comparison.opaqueColorErrors/comparison.opaquePixels <= 0.005,JSON.stringify(comparison));
       }
@@ -528,14 +528,14 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
         assert.equal(result.scene.linearGradients?.length,1);
         assert.equal(nodeWithId(result,'paint').paint.fill,'url(#gradient-0)');
         for (const scale of [1,2]) {
-          const comparison = await page.evaluate(({source,scale}) => window.RiglfImport.compareSource(source,scale),{source,scale});
+          const comparison = await page.evaluate(({source,scale}) => window.RigleafImport.compareSource(source,scale),{source,scale});
           assert.ok(comparison.coverageError <= .01,JSON.stringify(comparison));
           assert.ok(comparison.premultipliedColorError <= .01,JSON.stringify(comparison));
           assert.ok(comparison.opaquePixels === 0 || comparison.opaqueColorErrors/comparison.opaquePixels <= .005,JSON.stringify(comparison));
         }
       }
       const source = svg('<defs>'+definitions[1]!.replace('x1="10" y1="5" x2="100" y2="70"','x1="0%" y1="0%" x2="100%" y2="100%"')+'</defs><rect x="-20" y="-10" width="60" height="40" fill="url(#gradient)"/>','viewBox="-20 -10 60 40"');
-      const comparison = await page.evaluate(source => window.RiglfImport.compareSource(source,2),source);
+      const comparison = await page.evaluate(source => window.RigleafImport.compareSource(source,2),source);
       assert.ok(comparison.coverageError <= .01,JSON.stringify(comparison));
       assert.ok(comparison.premultipliedColorError <= .01,JSON.stringify(comparison));
       assert.ok(comparison.opaqueColorErrors/comparison.opaquePixels <= .005,JSON.stringify(comparison));
@@ -586,7 +586,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       ];
       for (const source of sources) {
         ready(await importSource(source));
-        const comparison = await page.evaluate(source => window.RiglfImport.compareSource(source,2),source);
+        const comparison = await page.evaluate(source => window.RigleafImport.compareSource(source,2),source);
         assert.ok(comparison.coverageError <= .01,JSON.stringify(comparison));
         assert.ok(comparison.premultipliedColorError <= .01,JSON.stringify(comparison));
       }

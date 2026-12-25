@@ -19,7 +19,7 @@ export interface AssistantControlsOptions {
   readonly signal: AbortSignal;
 }
 interface Item { readonly value: unknown; enabled: boolean; result: AppliedChange }
-const SETTINGS = 'riglf-assistant';
+const SETTINGS = 'rigleaf-assistant';
 const IDEAS = ['Rig this character and give it a gentle idle animation', 'Try a warmer color palette', 'Make it bounce and fade in'];
 
 function element<T extends HTMLElement>(id: string): T {
@@ -175,9 +175,9 @@ export class AssistantControls {
     const text = element('assistant-account-text');
     text.dataset.state = account?.signedIn ? 'ready' : 'off';
     text.textContent = status === 'checking' ? 'Checking your accounts…'
-      : !status ? 'The assistant needs the local Riglf server. Start it with “npm run dev” and open the address it prints.'
+      : !status ? 'The assistant needs the local Rigleaf server. Start it with “npm run dev” and open the address it prints.'
         : this.login ? `Finish signing in to ${name} in the browser tab that just opened.`
-          : account!.signedIn ? `Signed in to ${name}` : account!.installed ? `Sign in to use ${name}. Riglf never sees your password.` : `${account!.detail}. Then check again.`;
+          : account!.signedIn ? `Signed in to ${name}` : account!.installed ? `Sign in to use ${name}. Rigleaf never sees your password.` : `${account!.detail}. Then check again.`;
     const login = element<HTMLButtonElement>('assistant-login');
     login.hidden = !this.login && !(account?.installed && !account.signedIn);
     login.textContent = this.login ? 'Cancel' : 'Sign in';

@@ -28,7 +28,7 @@ test('export distinguishes sanitized clip names and opens the warned deformation
       tracks:i ? clip.tracks : clip.tracks.map(track => track.property === 'rotation'
         ? {...track,keys:[{time:0,value:0},{time:1,value:Math.PI*0.97}]} : track)}));
     const text = encodeProject({...project,artboards:[{...board,document:{...board.document,clips}}]});
-    await page.locator('#project-file').setInputFiles({name:'fold.riglf.json',mimeType:'application/json',buffer:Buffer.from(text)});
+    await page.locator('#project-file').setInputFiles({name:'fold.rigleaf.json',mimeType:'application/json',buffer:Buffer.from(text)});
     await page.locator('#status').filter({hasText:'Opened'}).waitFor();
     await page.locator('#export-open').click();
     const issue = page.locator('#export-warnings button').first(); await issue.waitFor();
@@ -86,7 +86,7 @@ test('export distinguishes sanitized clip names and opens the warned deformation
 
 test('export the reopened acceptance project from the UI; JSON and SVG play independently and the poster works without animation', { timeout: 90000 }, async () => {
   const editor = await startEditorServer(), player = await startPlayerServer();
-  const directory = await mkdtemp(join(tmpdir(), 'riglf-export-'));
+  const directory = await mkdtemp(join(tmpdir(), 'rigleaf-export-'));
   let browser: Browser | undefined;
   try {
     browser = await chromium.launch();
@@ -95,7 +95,7 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     const errors: string[] = []; page.on('pageerror', error => { errors.push(error.message); });
     await page.goto(editor.url);
     assert.equal(await page.locator('#export-open').isDisabled(), true);
-    const projectPath = join(directory, 'arm.riglf.json');
+    const projectPath = join(directory, 'arm.rigleaf.json');
     const project = armProject(), board = project.artboards[0]!, scene = board.document.scene;
     // The second artboard has no green marker; its second clip raises the arm instead of bending it.
     const children = scene.root.children.map(node => node.id === 'node-3' ? { ...node, visible: false } : node);
@@ -105,7 +105,7 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     } };
     await writeFile(projectPath, encodeProject({ ...project, nextArtboard: 3, artboards: [board, second] }));
     await page.locator('#project-file').setInputFiles(projectPath);
-    await page.locator('#status').filter({ hasText: 'Opened arm.riglf.json' }).waitFor();
+    await page.locator('#status').filter({ hasText: 'Opened arm.rigleaf.json' }).waitFor();
     await page.locator('#timeline-events summary').click();
     for (const [frame, name] of [['0', 'Begin'], ['30', 'Contact'], ['60', 'End']] as const) {
       await page.locator('#timeline-frame').fill(frame); await page.locator('#timeline-frame').press('Tab');
@@ -120,16 +120,16 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     assert.equal(await page.locator('#timeline-event-list option').count(), 4);
     await page.locator('#artboard-list').selectOption('artboard-2');
     await page.locator('#timeline-clip').selectOption('clip-2');
-    const before = await download(page, '#save-project', join(directory, 'before.riglf.json'), /\.riglf\.json$/);
-    await page.locator('#project-file').setInputFiles(join(directory, 'before.riglf.json'));
-    await page.locator('#status').filter({ hasText: 'Opened before.riglf.json' }).waitFor();
+    const before = await download(page, '#save-project', join(directory, 'before.rigleaf.json'), /\.rigleaf\.json$/);
+    await page.locator('#project-file').setInputFiles(join(directory, 'before.rigleaf.json'));
+    await page.locator('#status').filter({ hasText: 'Opened before.rigleaf.json' }).waitFor();
 
     // Interactive JSON (default format).
     await page.locator('#export-open').click();
     await page.locator('#export-dialog[open]').waitFor();
     await page.locator('#export-summary dd').filter({ hasText: /gzip/ }).waitFor();
     assert.match(await page.locator('#export-explain').textContent() ?? '', /Interactive playback/);
-    const json = await download(page, '#export-download', join(directory, 'arm.json'), /^Weighted arm\.riglf-runtime\.json$/);
+    const json = await download(page, '#export-download', join(directory, 'arm.json'), /^Weighted arm\.rigleaf-runtime\.json$/);
     const asset = decodeRuntimeAsset(json);
     assert.equal(asset.version, 2);
     assert.deepEqual(asset.artboards[0]!.clips.map(c => c.name), ['Bend', 'Raise']);
@@ -196,7 +196,7 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     await page.locator('#close-export').click();
 
     // Exporting never changed the project.
-    const after = await download(page, '#save-project', join(directory, 'after.riglf.json'), /\.riglf\.json$/);
+    const after = await download(page, '#save-project', join(directory, 'after.rigleaf.json'), /\.rigleaf\.json$/);
     assert.equal(after, before);
     assert.equal(errors.join('\n'), '');
     await page.locator('#timeline-clip').selectOption('clip-1');
@@ -210,10 +210,10 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     const embed = await browser.newPage();
     embed.on('pageerror', error => errors.push(error.message));
     await embed.route(`${origin}/embed.html`, route => route.fulfill({ contentType: 'text/html', body: snippet }));
-    await embed.route(`${origin}/riglf-player/**`, route => route.continue({
-      url: route.request().url().replace('/riglf-player/', '/packages/player/dist/'),
+    await embed.route(`${origin}/rigleaf-player/**`, route => route.continue({
+      url: route.request().url().replace('/rigleaf-player/', '/packages/player/dist/'),
     }));
-    await embed.route(`${origin}/Weighted%20arm.riglf-runtime.json`, route => route.fulfill({ contentType: 'application/json', body: json }));
+    await embed.route(`${origin}/Weighted%20arm.rigleaf-runtime.json`, route => route.fulfill({ contentType: 'application/json', body: json }));
     await embed.goto(`${origin}/embed.html`);
     await embed.waitForFunction(() => {
       const canvas = document.querySelector('canvas')!;
@@ -221,13 +221,13 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
       return context.getImageData(100, 87, 1, 1).data[3] === 255 && context.getImageData(30, 30, 1, 1).data[3] === 0;
     });
     const playerPage = await browser.newPage();
-    await playerPage.route(`${origin}/exported.riglf.json`, route => route.fulfill({ contentType: 'application/json', body: json }));
-    await playerPage.goto(`${player.url}?src=/exported.riglf.json`);
+    await playerPage.route(`${origin}/exported.rigleaf.json`, route => route.fulfill({ contentType: 'application/json', body: json }));
+    await playerPage.goto(`${player.url}?src=/exported.rigleaf.json`);
     await playerPage.locator('#status').filter({ hasText: 'Weighted arm' }).waitFor();
-    const t0 = await playerPage.evaluate(() => (globalThis as unknown as { riglfPlayer(): { time: number } }).riglfPlayer().time);
-    await playerPage.waitForFunction(t => (globalThis as unknown as { riglfPlayer(): { time: number } }).riglfPlayer().time > t + 0.2, t0);
+    const t0 = await playerPage.evaluate(() => (globalThis as unknown as { rigleafPlayer(): { time: number } }).rigleafPlayer().time);
+    await playerPage.waitForFunction(t => (globalThis as unknown as { rigleafPlayer(): { time: number } }).rigleafPlayer().time > t + 0.2, t0);
     const markers = await playerPage.evaluate(`(() => {
-      const p = riglfPlayer(), delivered = [];
+      const p = rigleafPlayer(), delivered = [];
       p.pause();
       const off = p.on('clipEvent', e => delivered.push([e.clip, e.time, e.name]));
       p.seek(1.5);
@@ -249,18 +249,18 @@ test('export the reopened acceptance project from the UI; JSON and SVG play inde
     // SVG animates natively with JavaScript disabled; the poster renders a static frame.
     const svgPage = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 700, height: 520 } });
     const requests: string[] = []; svgPage.on('request', request => requests.push(request.url()));
-    await svgPage.route('http://riglf.test/*', route => route.fulfill({ contentType: 'image/svg+xml', body: route.request().url().endsWith('poster.svg') ? poster : svg }));
-    await svgPage.goto('http://riglf.test/arm.svg');
+    await svgPage.route('http://rigleaf.test/*', route => route.fulfill({ contentType: 'image/svg+xml', body: route.request().url().endsWith('poster.svg') ? poster : svg }));
+    await svgPage.goto('http://rigleaf.test/arm.svg');
     const arm = svgPage.locator('svg > g > g path').first();
     const first = await arm.boundingBox();
     await svgPage.waitForTimeout(600);
     assert.notDeepEqual(await arm.boundingBox(), first, 'baked SVG deforms without JavaScript');
-    await svgPage.goto('http://riglf.test/poster.svg');
+    await svgPage.goto('http://rigleaf.test/poster.svg');
     const still = await svgPage.locator('svg > g > g path').first().boundingBox();
     await svgPage.waitForTimeout(400);
     assert.deepEqual(await svgPage.locator('svg > g > g path').first().boundingBox(), still, 'poster is static');
     assert.ok(still && still.height > 50, 'poster shows the bent arm at 1 s');
-    assert.deepEqual(requests, ['http://riglf.test/arm.svg', 'http://riglf.test/poster.svg']);
+    assert.deepEqual(requests, ['http://rigleaf.test/arm.svg', 'http://rigleaf.test/poster.svg']);
 
     // Reduced-motion example: <picture> swaps in the exported poster.
     for (const [motion, expected] of [['no-preference', 'arm-bend.svg'], ['reduce', 'arm-poster.svg']] as const) {

@@ -131,12 +131,12 @@ test('plain HTML and React examples exercise crossfade, override precedence, eve
       stdin: { resolveDir: process.cwd(), contents: `
         import { createElement } from 'react';
         import { createRoot } from 'react-dom/client';
-        import { RiglfPlayer } from '@riglf/player/react';
+        import { RigleafPlayer } from '@rigleaf/player/react';
         const root = createRoot(document.body.appendChild(document.createElement('div')));
         window.swap = second => {
           const { promise, resolve, reject } = Promise.withResolvers();
-          root.render(createElement(RiglfPlayer, {
-            src: '/.proof/arm.riglf.json?' + second, autoplay: false,
+          root.render(createElement(RigleafPlayer, {
+            src: '/.proof/arm.rigleaf.json?' + second, autoplay: false,
             poster: '/.proof/arm-poster.svg', label: 'Swap test',
             clip: second ? 'Raise' : 'Bend', loop: !second,
             speed: second ? 2 : 1, fit: second ? 'cover' : 'contain',

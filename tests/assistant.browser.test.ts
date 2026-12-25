@@ -13,7 +13,7 @@ import { startEditorServer } from '../scripts/editor.ts';
 const CLI = fileURLToPath(new URL('assistant-cli.ts', import.meta.url)), ART = fileURLToPath(new URL('../fixtures/weighted-arm.svg', import.meta.url));
 const block = (prose: string, ...changes: readonly string[]): string => `${prose}\n\n\`\`\`json\n[\n${changes.join('\n')}\n]\n\`\`\`\n`;
 async function standIn(replies: readonly string[], signedIn: readonly string[] = ['claude', 'chatgpt']): Promise<{ folder: string; commands: AssistantCommands }> {
-  const folder = await mkdtemp(join(tmpdir(), 'riglf-assistant-test-'));
+  const folder = await mkdtemp(join(tmpdir(), 'rigleaf-assistant-test-'));
   await Promise.all([...replies.map((reply, i) => writeFile(join(folder, `reply-${i + 1}.txt`), reply)), ...signedIn.map(name => writeFile(join(folder, `${name}-signed-in`), ''))]);
   return { folder, commands: { claude: [process.execPath, CLI, 'claude', folder], chatgpt: [process.execPath, CLI, 'chatgpt', folder] } };
 }
@@ -181,7 +181,7 @@ test('ChatGPT answers too, Escape stops an answer before it closes the window, a
     await idle(page);
     const { args, input } = JSON.parse(await readFile(join(folder, 'request-1.json'), 'utf8')) as { args: string[]; input: string };
     assert.ok(args.includes('gpt-test') && args.includes('read-only') && args.includes('picture-1.png'));
-    assert.match(input, /^# Riglf assistant[\s\S]*Make it green/);
+    assert.match(input, /^# Rigleaf assistant[\s\S]*Make it green/);
 
     await page.locator('.assistant-providers label', { hasText: 'Claude' }).click();
     await page.locator('#assistant-account-text', { hasText: 'Signed in to Claude' }).waitFor();

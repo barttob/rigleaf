@@ -102,7 +102,7 @@ test('a state machine is built, previewed, undone and saved in the editor', { ti
     page.setDefaultTimeout(5000);
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(server.url);
-    await page.locator('#project-file').setInputFiles({ name: 'arm.riglf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(armProject())) });
+    await page.locator('#project-file').setInputFiles({ name: 'arm.rigleaf.json', mimeType: 'application/json', buffer: Buffer.from(encodeProject(armProject())) });
     await page.waitForFunction(() => document.querySelector('#stage [data-node-id="node-3"]'));
     const field = (name: string) => page.locator(`#states-editor [data-field="${name}"]`), send = (name: string) => page.locator(`#states-inputs [data-input="${name}"]`);
     const state = (name: string) => page.waitForFunction(name => (document.getElementById('states-current') as HTMLOutputElement).value === name, name);

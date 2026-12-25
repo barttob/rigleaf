@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>@riglf/player — plain HTML</title>
+  <title>@rigleaf/player — plain HTML</title>
   <style>
     body { margin: 0; padding: 16px; font: 14px system-ui, sans-serif; }
     .stage { width: 480px; height: 360px; position: relative; }
@@ -14,7 +14,7 @@
   </style>
 </head>
 <body>
-  <h1>@riglf/player — plain HTML</h1>
+  <h1>@rigleaf/player — plain HTML</h1>
   <p>
     <button id="bend">Crossfade to Bend</button>
     <button id="raise">Crossfade to Raise</button>
@@ -39,7 +39,7 @@
       log.append(item);
     };
     try {
-      const player = await AnimationPlayer.load({ canvas: document.getElementById('canvas'), src: '/.proof/arm.riglf.json' });
+      const player = await AnimationPlayer.load({ canvas: document.getElementById('canvas'), src: '/.proof/arm.rigleaf.json' });
       document.getElementById('stage').dataset.ready = '';
       const unsubscribe = ['play', 'pause', 'loop', 'animationEnd', 'crossFadeEnd'].map(type => player.on(type, record));
       player.on('error', event => record({ ...event, type: `error: ${event.error.message}` }));

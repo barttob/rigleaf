@@ -1,6 +1,6 @@
-# Riglf
+# Rigleaf
 
-Riglf implements **roadmap steps 01–21**, from the deformation proof and SVG editor through local project recovery, runtime asset compilation, and standalone Canvas 2D playback. The typed player package includes an optional React wrapper. Steps 17–19 cover SVG baking, editor export controls and adaptive sampling; step 20 records cross-engine compatibility and fidelity; step 21 adds measured performance budgets, schemas, demo assets and the release acceptance run. Later additions are two-bone IK, point editing, shape keys, color and draw-order channels, state machines, components, and the AI assistant.
+Rigleaf implements **roadmap steps 01–21**, from the deformation proof and SVG editor through local project recovery, runtime asset compilation, and standalone Canvas 2D playback. The typed player package includes an optional React wrapper. Steps 17–19 cover SVG baking, editor export controls and adaptive sampling; step 20 records cross-engine compatibility and fidelity; step 21 adds measured performance budgets, schemas, demo assets and the release acceptance run. Later additions are two-bone IK, point editing, shape keys, color and draw-order channels, state machines, components, and the AI assistant.
 
 ## Setup and checks
 
@@ -28,7 +28,7 @@ Open `http://127.0.0.1:2137/editor/`, create an empty artboard or click **Import
 - **V** selects Select/Move; drag artwork to translate it. **R** selects Rotate and **S** Scale. **P** edits points, **B** draws bones and **W** paints weights. Rotation/corner handles also perform real pivot transforms. The inspector edits artboard-space X/Y, rotation by degrees, and independent X/Y scale percentages (negative values mirror). Rotation/scale pivot around the initial selection center. Numeric fields preview while focused; Enter or blur commits, Escape cancels. Selecting a parent and its child transforms the parent only, never twice.
 - Wheel zoom anchors at the pointer; +/− zoom at the viewport center. **F** or **Fit** fits the artboard. **H**, middle-drag, or Space-drag pans without editing. Escape clears idle selection; tree arrows/Home/End/Enter/Space navigate and select.
 - Drag either panel separator, or focus it and use Left/Right (Shift for a larger step), Home, or End. Resize limits retain a useful canvas. Zoom ranges from 1% to 6400%, so Fit can fill the canvas with a small icon.
-- Completed edits autosave locally; the footer distinguishes pending, saving, saved, and failed checkpoints. Reload restores this tab's project from its last completed local autosave. **Save project** still downloads an independent editable `.riglf.json` backup; **Open project** restores one. Invalid projects and blocked SVG imports retain the current document. Hidden/locked items remain inspectable in the hierarchy but cannot be hit or edited on the stage.
+- Completed edits autosave locally; the footer distinguishes pending, saving, saved, and failed checkpoints. Reload restores this tab's project from its last completed local autosave. **Save project** still downloads an independent editable `.rigleaf.json` backup; **Open project** restores one. Invalid projects and blocked SVG imports retain the current document. Hidden/locked items remain inspectable in the hierarchy but cannot be hit or edited on the stage.
 
 The editor uses plain TypeScript DOM modules with no framework dependency. `src/editor/document.ts` owns the immutable edits and selection of one artboard; `workspace.ts` owns the artboards and one ordered, bounded history for the whole project; `main.ts` coordinates controls/tree state; `stage.ts` safely renders normalized artwork with camera and capture-preserving edit refresh; `panels.ts` owns editor-only layout. Imported source remains unchanged and separate. The stage, player and SVG exporter share the same evaluated geometry.
 
@@ -116,7 +116,7 @@ Skeleton authoring remains useful without attachments. Unbound artwork stays fix
 
 Import a matching SVG from `test_assets/characters/`, return to **Setup**, then use **Import guide** beside **New root** in the Skeleton panel to choose its `test_assets/rig-guides/*.rig-guide.json`. The command appends the guide's bones with fresh stable IDs and applies its explicit rigid targets in one undoable edit. Existing unrelated bones, clips, and artwork are retained. The result is ordinary editable rig/binding data, included in project save/reopen and autosave.
 
-The guides use `format: "riglf-rig-guide"`, `version: 1`, `coordinate_system: "svg-user"`, the source `viewBox`, a character identifier, `notes` text (required), and named bones with `parent`, `start`, `end`, and `target`. A guide holds up to 256 bones and 256 KiB. Endpoints are absolute SVG-user coordinates after nested artwork transforms; import maps them through the normalized root/viewBox exactly once. Child starts need not coincide with parent tips. This preserves branched shoulder/hip offsets, mirrored robot artwork, and Scribble's negative viewBox origin.
+The guides use `format: "rigleaf-rig-guide"`, `version: 1`, `coordinate_system: "svg-user"`, the source `viewBox`, a character identifier, `notes` text (required), and named bones with `parent`, `start`, `end`, and `target`. A guide holds up to 256 bones and 256 KiB. Endpoints are absolute SVG-user coordinates after nested artwork transforms; import maps them through the normalized root/viewBox exactly once. Child starts need not coincide with parent tips. This preserves branched shoulder/hip offsets, mirrored robot artwork, and Scribble's negative viewBox origin.
 
 `target` is a unique original SVG element ID for a **rigid attachment**; `null` explicitly means a skeleton-only bone. Targets must be inside the group `<character>-artwork` and must not be bound yet. A target does not specify weights or automatically bind nearby artwork. Duplicate torso/dress ownership in the original suggestions is resolved in the supplied guides. Skeleton-only parts can be bound with the weighted controls separately; guide import deliberately does not guess weight assignments.
 
@@ -124,7 +124,7 @@ Rig guides are untrusted JSON: malformed/version-mismatched files, cycles, missi
 
 ### Example project
 
-In the **Projects** window (click the Riglf logo), **Example: Kitchen friends**, or **Open example** on the empty canvas, opens `examples/kitchen/kitchen.riglf-project.json`. The file is checked by the project codec like any opened file, and each board is fitted to the window once. Edits are autosaved as a new local project, so the committed example never changes.
+In the **Projects** window (click the Rigleaf logo), **Example: Kitchen friends**, or **Open example** on the empty canvas, opens `examples/kitchen/kitchen.rigleaf-project.json`. The file is checked by the project codec like any opened file, and each board is fitted to the window once. Edits are autosaved as a new local project, so the committed example never changes.
 
 | Artboard | Shows |
 | --- | --- |
@@ -366,9 +366,9 @@ Focused acceptance: `node --test tests/look-tracks.test.ts tests/look-tracks.bro
 
 ## Editable project files (step 12)
 
-**Save project** downloads `<project-name>.riglf.json` containing every artboard; **Open project** restores the whole project without reimporting original SVGs. Both work locally without an account or backend. Opening replaces the project, not merges it or creates an undo entry. An SVG chosen with **Open** is imported as artwork. An animation exported for the player can't be opened; use the project file it came from. Rig guides are opened with **Import guide**. A failed open explains why and retains the current project/view. Local recovery below supplements these explicit files; it is not an independent backup.
+**Save project** downloads `<project-name>.rigleaf.json` containing every artboard; **Open project** restores the whole project without reimporting original SVGs. Both work locally without an account or backend. Opening replaces the project, not merges it or creates an undo entry. An SVG chosen with **Open** is imported as artwork. An animation exported for the player can't be opened; use the project file it came from. Rig guides are opened with **Import guide**. A failed open explains why and retains the current project/view. Local recovery below supplements these explicit files; it is not an independent backup.
 
-The current format is JSON with `format: "riglf-project"` and `version: 2`, separate from the playback asset (`riglf-runtime`, step 14). Version 1 single-artboard files are strictly validated and migrated on opening; subsequent saves use version 2.
+The current format is JSON with `format: "rigleaf-project"` and `version: 2`, separate from the playback asset (`rigleaf-runtime`, step 14). Version 1 single-artboard files are strictly validated and migrated on opening; subsequent saves use version 2.
 
 | Field | Stored data |
 | --- | --- |
@@ -393,7 +393,7 @@ Focused acceptance: `node --test tests/project.test.ts tests/project-document.te
 
 ## Local autosave and recovery (step 13)
 
-`src/project/autosave.ts` keeps one working-copy checkpoint in IndexedDB (`riglf-local-project`, database version 2, `checkpoints` store, `latest` key). Each write also stores the open project under its local id in the `projects` store and updates a small `recent` index (latest 12; older entries are deleted) in the same transaction. The **Projects** window (logo button, or **Open a project** on the empty canvas) starts a new project, opens a project file, or reopens a recent project; switching first flushes the previous project's pending checkpoint (if that write fails, an in-app dialog offers to discard and switch, or Cancel to stay and download with Save), and recent projects are validated through the project codec before they are published. The trash button beside a recent project deletes it from this browser after an in-app confirmation (Escape or Cancel keeps it): one transaction removes the stored project and its index entry, and clears the reload checkpoint if it belongs to that project. The open project cannot be deleted. The deletion runs after queued autosave writes, so a pending write cannot bring the entry back. Downloaded files are unaffected. The record contains the validated project JSON, a timestamp, the project's local ID and name, and a token that tells edits from view changes. No account, backend, network upload, or localStorage fallback is involved.
+`src/project/autosave.ts` keeps one working-copy checkpoint in IndexedDB (`rigleaf-local-project`, database version 2, `checkpoints` store, `latest` key). Each write also stores the open project under its local id in the `projects` store and updates a small `recent` index (latest 12; older entries are deleted) in the same transaction. The **Projects** window (logo button, or **Open a project** on the empty canvas) starts a new project, opens a project file, or reopens a recent project; switching first flushes the previous project's pending checkpoint (if that write fails, an in-app dialog offers to discard and switch, or Cancel to stay and download with Save), and recent projects are validated through the project codec before they are published. The trash button beside a recent project deletes it from this browser after an in-app confirmation (Escape or Cancel keeps it): one transaction removes the stored project and its index entry, and clears the reload checkpoint if it belongs to that project. The open project cannot be deleted. The deletion runs after queued autosave writes, so a pending write cannot bring the entry back. Downloaded files are unaffected. The record contains the validated project JSON, a timestamp, the project's local ID and name, and a token that tells edits from view changes. No account, backend, network upload, or localStorage fallback is involved.
 
 - Completed artboard, artwork, rig, binding, weight, clip, undo, and redo edits queue immutable whole-project snapshots with a 300 ms debounce. Snapshots are captured at completion, not from a later timer that could see a drag/field/candidate preview. Serialized writes coalesce newer pending work; an older in-flight write cannot overtake the latest queued snapshot.
 - The footer reports **Autosave pending**, **Autosaving**, **Autosaved locally**, or **Autosave failed**, and **Changed in another tab** after a conflict. “Saved” means the IndexedDB transaction completed, not merely that a request was queued. An aborted/failed write leaves the previous completed checkpoint intact.
@@ -414,7 +414,7 @@ Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.br
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
 - `evaluateRuntimeClip(asset, artboardId, clipId | null, seconds, loop?)` (null = rest pose) returns the same `AnimationPreview` as the editor, through the shared `evaluateAnimationValues`, plus the frames of placed artboards.
 
-Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, placed artboards, a state machine, color or draw-order tracks. Later versions only add fields. A file that uses a field its version does not have is rejected.
+Schema (`format: "rigleaf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, placed artboards, a state machine, color or draw-order tracks. Later versions only add fields. A file that uses a field its version does not have is rejected.
 
 ```text
 { format, version, name, artboards: [ {
@@ -444,12 +444,12 @@ Focused acceptance: `node --test tests/runtime.test.ts` checks that compiling le
 npm run player   # http://127.0.0.1:2138/player/
 ```
 
-`player/index.html` is a plain HTML page (no framework) that loads `.proof/arm.riglf.json`, or `?src=<url>`, or a file picked with **Open asset**. The server script writes that example asset from `scripts/arm-asset.ts`: the weighted-arm rig (a weighted arm, a rigid hand with a gradient fill and stroke, a translucent marker, and two two-second clips, **Bend** and **Raise**), built as a project in Node and compiled with `compileRuntimeAsset`. This asset does not come from the editor UI.
+`player/index.html` is a plain HTML page (no framework) that loads `.proof/arm.rigleaf.json`, or `?src=<url>`, or a file picked with **Open asset**. The server script writes that example asset from `scripts/arm-asset.ts`: the weighted-arm rig (a weighted arm, a rigid hand with a gradient fill and stroke, a translucent marker, and two two-second clips, **Bend** and **Raise**), built as a project in Node and compiled with `compileRuntimeAsset`. This asset does not come from the editor UI.
 
 `src/player/player.ts` (`AnimationPlayer`) uses the runtime modules, `playback.ts` (clips and state machines), `playhead.ts` (time and crossfades), `pointer.ts` (pointer actions) and `render.ts` (Canvas 2D). No editor or UI framework code is bundled.
 
 ```ts
-const player = await AnimationPlayer.load({ canvas, src: 'arm.riglf.json', fit: 'contain' }); // or source / asset
+const player = await AnimationPlayer.load({ canvas, src: 'arm.rigleaf.json', fit: 'contain' }); // or source / asset
 player.play('Bend', { loop: true }); player.pause(); player.seek(0.5); player.setSpeed(0.75);
 player.setLoop(false); player.setFit('cover'); player.resize(400, 300); player.destroy();
 ```
@@ -478,7 +478,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > layers, topmost first > crossfade blend > clip > rest, per bone property, applied before skinning.
 - **State machines and layers:** `fire`, `setInput` and `resetStateMachine` control the state machine. `play(clip)`, `setClip` and `crossFade` leave it. `playLayer` plays a clip over everything else and `stopLayer` fades it out. A player with a running state machine stays ready for inputs after a play-once clip ends.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `stateChange`, `input`, `error`. `stateChange` reports a new state and its layer; `input` reports a trigger or on/off input sent by the page or the pointer. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
-- **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
+- **Package:** `@rigleaf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
 - `npm run package:player` prints the size of the core bundle, which includes the shared runtime validator and deformation geometry. Step 21 records it with load time and frame cost. Physical phones are not measured yet.
 - **Example asset:** the arm's bones are named `upper` and `forearm`.
 
@@ -500,7 +500,7 @@ It also runs the React example under StrictMode: clip prop updates, a poster plu
 `src/export/bake.ts` turns a runtime asset clip into a self-contained SMIL SVG, plus a static poster. The editor's Export window (step 18) uses it.
 
 ```ts
-bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30, loop: true, precision: 3, idPrefix: 'riglf', artboard? });
+bakeAnimatedSvg(asset, { clip: 'Bend', fps: 30, loop: true, precision: 3, idPrefix: 'rigleaf', artboard? });
 bakePosterSvg(asset, { clip: 'Bend', time: 0 });   // clip omitted/null = rest pose
 bakeSampleTimes(duration, fps);                       // the regular grid; the baker adds key times
 ```
@@ -531,7 +531,7 @@ Playback in Firefox and WebKit, inside `<img>`, and with the reduced-motion post
 
 **Export** (header, next to Save) opens the Export window (`src/editor/export-controls.ts`). Opening it finishes any pending field and pauses playback, then compiles a snapshot of the current project with `compileRuntimeAsset`. Exporting only reads that snapshot, and the browser test confirms Save project returns identical bytes before and after.
 
-- **Interactive JSON:** downloads `<project>.riglf-runtime.json` with every artboard and clip. The preview and embedding example start on the active artboard and selected clip, falling back to the first clip or rest. If the artboard has a state machine, the embed code starts that instead of a clip. The preview is a still image.
+- **Interactive JSON:** downloads `<project>.rigleaf-runtime.json` with every artboard and clip. The preview and embedding example start on the active artboard and selected clip, falling back to the first clip or rest. If the artboard has a state machine, the embed code starts that instead of a clip. The preview is a still image.
 - **Animated SVG** (active artboard; disabled when it has no clips) has these settings. Open **Advanced** for range, sampling and viewBox:
   - **Clip and range:** start/end seconds, baked as the SVG timeline; a loop repeats the range.
   - **Playback:** loop or play-once (holds the last frame).
@@ -541,7 +541,7 @@ Playback in Firefox and WebKit, inside `<img>`, and with the reduced-motion post
   - **Poster time:** follows the start of the range until you choose a time inside it.
 
   The summary shows file and gzip size, sample count, poster size, and measured interpolation error in artboard units. The preview is the baked SVG itself, animating in an `<img>`. The export runs in a worker and replacing settings or closing the dialog cancels the previous bake. **Download poster SVG** writes the frame at the chosen poster time with the same framing and precision.
-- **Embedding:** the SVG snippet uses `<picture>` with a `prefers-reduced-motion: reduce` poster source. The JSON snippet imports the browser build at `./riglf-player/index.js`. Build it with `npm run package:player`, copy the full `packages/player/dist/` directory as `riglf-player/` beside the HTML and JSON, and serve the files over HTTP.
+- **Embedding:** the SVG snippet uses `<picture>` with a `prefers-reduced-motion: reduce` poster source. The JSON snippet imports the browser build at `./rigleaf-player/index.js`. Build it with `npm run package:player`, copy the full `packages/player/dist/` directory as `rigleaf-player/` beside the HTML and JSON, and serve the files over HTTP.
 - **Errors:** invalid inputs, such as a malformed viewBox or an out-of-range time, are shown inline and disable Download.
 - **Defaults and names:** Playback starts from the timeline's **Loop** setting; a choice made in the Export window is kept for that clip. The window warns if the chosen range contains no animation. Multi-board SVG and poster names include the board name.
 - **Settings:** SVG settings are remembered for each artboard and clip during the session. **Keep proportions** links width and height. The previews show the animation and the poster on a light checkerboard, and **Copy code** copies the embed snippet. **On a web page** decides whether SVG code pasted into a page shrinks to fit narrow spaces or keeps its size. Export reopens on the last downloaded SVG clip unless you switch animation clips. **Reset settings** restores the current clip's defaults. Export distinguishes animation and poster deformation warnings from playback accuracy. Select **View at** to inspect the layer and pose. SVG checks the baked range and poster; JSON checks authored keys and sampled times across weighted clips. Sampling cannot rule out problems between checks.
@@ -671,13 +671,13 @@ While it runs, the page is visible to everyone on that network; no other project
 
 ### Embedding several SVGs on one page
 
-Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two exports with the same prefix duplicates IDs (invalid HTML), and `url(#…)` references for clips and gradients resolve to whichever definition comes first. For different exports this draws the wrong clips and gradients. Give each inline copy a distinct `idPrefix` (as the test does), or embed the files with `<img>`/`<picture>`, which isolates each document. The editor Export window always uses the default prefix, so prefer `<img>`/`<picture>` for several editor exports on one page.
+Every baked ID carries `BakeOptions.idPrefix` (default `rigleaf`). Inlining two exports with the same prefix duplicates IDs (invalid HTML), and `url(#…)` references for clips and gradients resolve to whichever definition comes first. For different exports this draws the wrong clips and gradients. Give each inline copy a distinct `idPrefix` (as the test does), or embed the files with `<img>`/`<picture>`, which isolates each document. The editor Export window always uses the default prefix, so prefer `<img>`/`<picture>` for several editor exports on one page.
 
 ## AI assistant
 
 **Ask AI** opens a window with a conversation on the left and the real `AnimationPlayer` on the right (`src/editor/assistant-controls.ts`). Answers are lists of changes applied to a copy of the project. The document changes only on **Apply**, which is one undo step (`ArtworkWorkspace.replaceDocument`).
 
-- **Accounts.** `scripts/assistant.ts` runs the user's installed `claude` and `codex` programs, which keep the sign-in themselves; Riglf never reads a token. Sign-in runs `claude auth login` or `codex login` and shows the address they print. API keys in the environment that starts `npm run dev` are passed on to these programs.
+- **Accounts.** `scripts/assistant.ts` runs the user's installed `claude` and `codex` programs, which keep the sign-in themselves; Rigleaf never reads a token. Sign-in runs `claude auth login` or `codex login` and shows the address they print. API keys in the environment that starts `npm run dev` are passed on to these programs.
 - **Requests.** `npm run dev` puts a small loopback server in front of esbuild. `/api/assistant/` answers only requests addressed to `127.0.0.1` or `localhost` and sent by that same page. Prompts travel through stdin and files, never as arguments. Both programs start in an empty temporary folder: Claude without any tools, Codex in its read-only sandbox with shell and web search off. Closing the window or pressing Stop ends the program.
 - **Prompt.** Every request is self-contained: `ai/ASSISTANT.md`, the recipe sections of `ai/RIGGING.md` and `ai/ANIMATION.md`, the layer list with coordinates, the imported SVG up to 60,000 characters, two pictures (coordinate grid; up to 42 shapes by name) and the last 12 messages.
 - **Changes.** `src/ai/changes.ts` runs each change through the editor's document commands, the recipe engine and the project codec. New shapes go through the normal SVG importer. A refused change leaves the project as it was; refused changes are sent back once for correction. Switching a change off applies the others again from the open project.
@@ -745,12 +745,12 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
 
 ### Schemas, demo assets and examples
 
-- `schemas/riglf-project.schema.json` (v2, legacy v1) and `schemas/riglf-runtime.schema.json` (v1–v3) are JSON Schema draft 2020-12. `tests/schemas.test.ts` validates the arm project, the arm asset, an events asset and a legacy v1 project, as well as hand-painted weights, IK, color and draw-order tracks, shape keys, placed artboards, state machines and pivots. It also confirms that invalid documents fail both the schema and the codec. Schemas cannot express references, cycles, invertibility, weight normalization, ordering or the cumulative budgets; the codecs are authoritative.
+- `schemas/rigleaf-project.schema.json` (v2, legacy v1) and `schemas/rigleaf-runtime.schema.json` (v1–v3) are JSON Schema draft 2020-12. `tests/schemas.test.ts` validates the arm project, the arm asset, an events asset and a legacy v1 project, as well as hand-painted weights, IK, color and draw-order tracks, shape keys, placed artboards, state machines and pivots. It also confirms that invalid documents fail both the schema and the codec. Schemas cannot express references, cycles, invertibility, weight normalization, ordering or the cumulative budgets; the codecs are authoritative.
 - `examples/assets/` holds the generated demo set from `npm run demo:assets`:
   - the editable project and runtime JSON;
   - Bend loop and adaptive SVGs, a play-once Raise SVG and a poster.
 
-  `tests/demo-assets.test.ts` fails if they are stale. `weighted-arm-editor.riglf-project.json` is the project saved by the release acceptance run through the editor UI; open it with **Open**.
+  `tests/demo-assets.test.ts` fails if they are stale. `weighted-arm-editor.rigleaf-project.json` is the project saved by the release acceptance run through the editor UI; open it with **Open**.
 - Player API: `packages/player/README.md`. Examples: `examples/kitchen/`, `examples/html/`, `examples/react/` and `examples/svg/`, served by `npm run player`.
 
 ### Known limitations
