@@ -246,7 +246,7 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
   const fixture = await readFile(new URL('../fixtures/import-primitives.svg', import.meta.url), 'utf8');
   const nested = await readFile(new URL('../fixtures/nested-hole.svg', import.meta.url), 'utf8');
   const stroked = await readFile(new URL('../fixtures/stroked-arm.svg', import.meta.url), 'utf8');
-  const layered = await readFile(new URL('../fixtures/tuning-fork-layered.svg',import.meta.url),'utf8');
+  const layered = await readFile(new URL('../examples/kitchen/art/teapot.svg',import.meta.url),'utf8');
   const bundle = await build({
     stdin: {contents:harnessSource, resolveDir:fileURLToPath(new URL('../', import.meta.url)), sourcefile:'import-browser-harness.ts', loader:'ts'},
     bundle:true, write:false, format:'iife', globalName:'RiglfImport', platform:'browser', target:'es2023',
@@ -455,12 +455,12 @@ test('safe SVG import preserves geometry and blocks unsupported or active conten
       }
     });
 
-    await t.test('layered SVG imports with local eye and tongue clipping and Inkscape names',async () => {
+    await t.test('layered SVG imports with local eye and tongue clipping',async () => {
       const result = ready(await importSource(layered));
       assert.equal(result.originalSource,layered);
       assert.equal(result.report.length,0);
       assert.equal(result.scene.clipPaths.length,3);
-      for (const [nodeId,clipId] of [['Left_Eye_Clip','left-eye-clip'],['Right_Eye_Clip','right-eye-clip'],['Tongue_Clip','mouth-clip']]) {
+      for (const [nodeId,clipId] of [['Left_Eye_Clip','Left_Eye_Shape'],['Right_Eye_Clip','Right_Eye_Shape'],['Tongue_Clip','Mouth_Shape']]) {
         const node = nodeWithId(result,nodeId!);
         const definition = result.scene.clipPaths.find(clip => clip.sourceId === clipId);
         assert.ok(definition);

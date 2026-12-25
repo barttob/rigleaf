@@ -122,7 +122,7 @@ The importer rejects unimplemented features rather than silently dropping them; 
 - `src/import/svg.ts`, `src/scene/types.ts`: public browser import boundary and normalized scene/result contract.
 - `src/import/path.ts`, `shapes.ts`, `transforms.ts`, `paint.ts`: canonical geometry and effective presentation.
 - `tests/import-geometry.test.ts`, `tests/import.browser.test.ts`, `fixtures/import-primitives.svg`: parser, fidelity, and security acceptance.
-- `fixtures/tuning-fork-layered.svg`: supplied layered character regression; importer/editor tests cover clipped pupils/tongue and safe Inkscape metadata.
+- `examples/kitchen/art/teapot.svg`: also the layered character regression; importer/editor tests cover its clipped pupils/tongue, and safe Inkscape metadata added in the editor test.
 - `editor/index.html`, `editor/theme.css`, `editor/workspace.css`, `src/editor/main.ts`: actual workspace surface and theme.
 - `src/editor/stage.ts`, `src/editor/panels.ts`, `scripts/editor.ts`, `tests/editor.browser.test.ts`: view/navigation, resizers, server, and UI acceptance.
 - `src/editor/document.ts`, `tests/editor-document.test.ts`, `tests/editor-edits.browser.test.ts`: scene commands, parent-space math, protected editing, gesture history, and end-to-end editing checks.

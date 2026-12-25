@@ -343,7 +343,7 @@ test('workspace imports safely, selects artwork, navigates the tree, and control
   }
 });
 
-test('layered tuning fork imports with native clipping, safe definitions, and clipped hit testing', {timeout: 30000}, async () => {
+test('layered teapot imports with native clipping, safe definitions, and clipped hit testing', {timeout: 30000}, async () => {
   const server = await startEditorServer(0);
   let browser: Browser | undefined;
   try {
@@ -353,8 +353,10 @@ test('layered tuning fork imports with native clipping, safe definitions, and cl
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(new URL('/editor/', server.url).href);
-    const fixture = fileURLToPath(new URL('../fixtures/tuning-fork-layered.svg', import.meta.url));
-    const original = await readFile(fixture, 'utf8');
+    // Labels as Inkscape saves them, different from the IDs so that each name can only come from its label.
+    const original = (await readFile(new URL('../examples/kitchen/art/teapot.svg', import.meta.url), 'utf8'))
+      .replace('<svg ', '<svg xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" ')
+      .replace(/<g id="(\w+)"/g, (tag, id: string) => `${tag} inkscape:groupmode="layer" inkscape:label="${id.replaceAll('_', ' ')} layer"`);
     const layerLabels = await page.evaluate(source => {
       const document = new DOMParser().parseFromString(source, 'image/svg+xml');
       const namespace = 'http://www.inkscape.org/namespaces/inkscape';
@@ -363,8 +365,8 @@ test('layered tuning fork imports with native clipping, safe definitions, and cl
         .map(group => group.getAttributeNS(namespace, 'label'))
         .filter((name): name is string => !!name);
     }, original);
-    assert.ok(layerLabels.length > 0, 'Fixture includes actual namespaced layer labels');
-    await page.locator('#svg-file').setInputFiles(fixture);
+    assert.ok(layerLabels.length > 0, 'The drawing includes actual namespaced layer labels');
+    await page.locator('#svg-file').setInputFiles({ name: 'teapot.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(original) });
     await page.locator('#stage path[data-node-id]').first().waitFor();
     assert.equal(await page.locator('#import-report').isVisible(), false, 'The original layered SVG imports without a blocking report');
     await expandHierarchy(page);
