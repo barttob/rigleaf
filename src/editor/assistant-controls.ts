@@ -59,6 +59,7 @@ export class AssistantControls {
   private applying = false;
   private player: AnimationPlayer | null = null;
   private clip: string | null = null;
+  /** Whether the preview should move. A play-once clip that has ended does not change this. */
   private playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   private generation = 0;
 
@@ -81,7 +82,7 @@ export class AssistantControls {
     }, { signal });
     on('assistant-play', 'click', () => {
       if (!this.player) return;
-      this.playing = !this.playing;
+      this.playing = !this.player.playing;
       if (this.playing) this.player.play(); else this.player.pause();
       this.renderTransport();
     });
@@ -235,7 +236,8 @@ export class AssistantControls {
     };
     let outcome: 'done' | 'stopped' | 'failed' = 'done';
     try {
-      const project = this.candidate!, prompt = buildPrompt(project, this.turns, request), images = await artworkPictures(project);
+      const project = this.candidate!, checks = this.items.flatMap(item => item.enabled ? item.result.warnings : []);
+      const prompt = buildPrompt(project, this.turns, request, checks), images = await artworkPictures(project);
       signal.throwIfAborted();
       await assistantStream('run', { provider: this.provider, model: this.models[this.provider] || null, prompt, images }, signal, event => {
         if (event.type !== 'text') return;
@@ -266,15 +268,19 @@ export class AssistantControls {
 
   // ---------- Changes ----------
   private receive(values: readonly unknown[]): void {
+    let time: number | undefined;
     for (const value of values) {
       const result = applyChange(this.candidate!, value, importSvg);
       this.candidate = result.project;
+      // A new version of a clip replaces the pending one completely, so the old entry and its warnings go.
+      if (result.clipId) this.items = this.items.filter(item => item.result.clipId !== result.clipId || item.result.label !== result.label);
       this.items.push({ value, enabled: true, result });
-      if (result.clipId) this.show(result.clipId);
+      // A new clip plays from its start, also when the one before was paused.
+      if (result.clipId) { this.show(result.clipId); time = 0; this.playing = !matchMedia('(prefers-reduced-motion: reduce)').matches; }
     }
     this.compare.checked = false;
     this.renderChanges();
-    void this.preview();
+    void this.preview(time);
   }
   /** Apply every switched-on change again, in order, to the open project. */
   private rebuild(): void {
@@ -339,7 +345,7 @@ export class AssistantControls {
         loop: this.loop.checked, speed: this.speed(), autoplay: false, reducedMotion: 'ignore' });
       if (generation !== this.generation) { player.destroy(); return; }
       this.player = player;
-      player.on('animationEnd', () => { this.playing = false; this.renderTransport(); });
+      player.on('animationEnd', () => this.renderTransport());
       player.on('error', event => { error.textContent = event.error.message; error.hidden = false; });
       if (clip) player.seek(Math.min(time, clip.duration));
       if (this.playing) player.play();
@@ -348,7 +354,7 @@ export class AssistantControls {
   }
   private renderTransport(): void {
     const moving = !!this.player?.clip;
-    element<HTMLButtonElement>('assistant-play').textContent = this.playing && moving ? 'Pause' : 'Play';
+    element<HTMLButtonElement>('assistant-play').textContent = moving && this.player!.playing ? 'Pause' : 'Play';
     for (const id of ['assistant-play', 'assistant-seek', 'assistant-loop', 'assistant-speed']) element<HTMLButtonElement>(id).disabled = !moving;
     this.clipList.disabled = this.clipList.options.length < 2;
     this.scrub.max = String(this.player?.duration || 1);

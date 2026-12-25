@@ -6,12 +6,14 @@ export interface Turn { readonly role: 'user' | 'assistant'; readonly text: stri
 const MAX_INVENTORY = 120_000, MAX_SOURCE = 60_000, MAX_TURNS = 12, MAX_TURN = 20_000;
 const clipped = (text: string, limit: number): string => text.length > limit ? `${text.slice(0, limit)}\n[shortened]` : text;
 
-/** Everything the model needs for one answer. Nothing is remembered between requests, so any provider can continue a conversation. */
-export function buildPrompt(project: ProjectFile, turns: readonly Turn[], request: string): string {
+/** Everything the model needs for one answer. Nothing is remembered between requests, so any provider can continue a conversation.
+ * `checks` are the warnings the user sees on changes that are not applied yet. */
+export function buildPrompt(project: ProjectFile, turns: readonly Turn[], request: string, checks: readonly string[] = []): string {
   const board = activeBoard(project), { originalSource } = board.source;
   const parts = [`<artwork>\n${clipped(describeArtboard(board), MAX_INVENTORY)}\n</artwork>`];
   if (originalSource.length <= MAX_SOURCE) parts.push(`The SVG as it was imported. Later changes appear only in the list above.\n<original-svg>\n${originalSource}\n</original-svg>`);
   if (turns.length) parts.push(`<conversation>\n${turns.slice(-MAX_TURNS).map(turn => `${turn.role === 'user' ? 'User' : 'You'}: ${clipped(turn.text, MAX_TURN)}`).join('\n\n')}\n</conversation>`);
+  if (checks.length) parts.push(`<checks>\n${checks.join('\n')}\n</checks>`);
   parts.push(`<request>\n${request}\n</request>`);
   return parts.join('\n\n');
 }

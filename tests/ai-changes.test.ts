@@ -88,6 +88,14 @@ test('a rig and a clip build on each other, and a new rig keeps only clips witho
   assert.deepEqual(transformPoint(document.rig.bones[0]!.restLocal, { x: 0, y: 0 }), { x: 150, y: 210 });
 });
 
+test('a clip that carries artwork out of the picture says when, where and how far', () => {
+  const move = (keys: unknown[], opacity?: unknown[]) => run(project, { do: 'clip', name: 'Up', duration: 1, loop: false, layers: { marker: { move: keys, ...(opacity ? { opacity } : {}) } } }).warnings.join();
+  assert.equal(move([[0, [0, 0]], [0.5, [0, -15]], [1, [0, 0]]]), '');
+  // The marker's top is at 40 of 240; 44 drawing units are 88 on the artboard.
+  assert.match(move([[0, [0, 0]], [0.5, [0, -44]], [1, [0, 0]]]), /"Up" leaves the picture between 0\.\d+ s and 0\.\d+ s .*: top by up to 20%/);
+  assert.equal(move([[0, [0, -44]]], [[0, 0]]), '');
+});
+
 test('a refused change explains itself and leaves the project alone', () => {
   for (const [change, reason] of [[{ do: 'explode' }, /Unknown "do"/], [{ do: 'style', layers: ['nose'], fill: 'red' }, /Unknown layer "nose"/], [{ do: 'style', layers: ['arm'], fill: 'url(#x)' }, /solid CSS color/],
     [{ do: 'style', layers: ['arm'], opacity: 7 }, /opacity/], [{ do: 'delete', layers: ['node-0'] }, /whole drawing/], [{ do: 'clip', name: 'A', duration: 1, bones: { tail: {} } }, /Unknown bone/]] as const) {

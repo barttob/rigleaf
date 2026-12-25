@@ -16,10 +16,28 @@ export const EASINGS: Readonly<Record<string, Easing>> = {
   smooth: cubic(0.42, 0, 0.58, 1), linear: 'linear', hold: 'stepped',
   in: cubic(0.55, 0, 1, 0.45), out: cubic(0, 0.55, 0.45, 1), overshoot: cubic(0.34, 1.56, 0.64, 1), anticipate: cubic(0.36, 0, 0.66, -0.56),
 };
-interface Key<T> { readonly time: number; readonly value: T; readonly easing: Easing }
+/** Without an easing, a key belongs to one continuous motion; see `flowing`. */
+interface Key<T> { readonly time: number; readonly value: T; readonly easing: Easing | null }
 
-function readEasing(value: unknown, at: string): Easing {
-  if (value === undefined) return EASINGS.smooth!;
+/** Give keys without an easing curves that keep their speed through the key, and slow down only where the value turns
+ * around, holds or ends. Tangents are the monotone ones of PCHIP, so a value never passes its keys. */
+function flowing(keys: readonly Key<number>[], seamless: boolean): readonly Easing[] {
+  const last = keys.length - 1;
+  const span = (i: number): number => keys[i + 1]!.time - keys[i]!.time, slope = (i: number): number => (keys[i + 1]!.value - keys[i]!.value) / span(i);
+  const speeds = keys.map((_, i) => {
+    const before = i > 0 ? i - 1 : seamless ? last - 1 : -1, after = i < last ? i : seamless ? 0 : -1;
+    if (before < 0 || after < 0 || keys[before]!.easing || keys[after]!.easing) return 0;
+    const a = slope(before), b = slope(after), h = span(before), k = span(after);
+    return a * b <= 0 ? 0 : 3 * (h + k) / ((2 * k + h) / a + (k + 2 * h) / b);
+  });
+  return keys.map((key, i) => {
+    if (key.easing) return key.easing;
+    if (i === last || keys[i + 1]!.value === key.value) return EASINGS.smooth!;
+    return cubic(1 / 3, round(speeds[i]! / slope(i) / 3, 6), 2 / 3, round(1 - speeds[i + 1]! / slope(i) / 3, 6));
+  });
+}
+function readEasing(value: unknown, at: string): Easing | null {
+  if (value === undefined) return null;
   if (typeof value === 'string' && Object.hasOwn(EASINGS, value)) return EASINGS[value]!;
   if (Array.isArray(value) && value.length === 4) {
     const [x1, y1, x2, y2] = value.map((part, i) => number(part, `${at}[${i}]`)) as [number, number, number, number];
@@ -51,10 +69,15 @@ function moveMatrix(root: Affine, parent: Affine): Affine {
 }
 
 type Subject = { readonly target: 'bone' | 'artwork'; readonly id: string; readonly label: string; readonly rest: BoneValues; readonly parent: Affine; readonly pivot?: Point };
-function subjectTracks(value: Record<string, unknown>, subject: Subject, at: string, duration: number, root: Affine): Track[] {
+function subjectTracks(value: Record<string, unknown>, subject: Subject, at: string, duration: number, loop: boolean, root: Affine): Track[] {
   const { target, id, rest } = subject, tracks: Track[] = [];
   const add = <T>(property: keyof ArtworkValues | keyof BoneValues, keys: readonly Key<T>[], read: (value: T) => number): void => {
-    const converted = keys.map((key): Keyframe => ({ time: key.time, value: read(key.value), easing: easingFor(property, key.easing) }));
+    const values = keys.map(key => ({ ...key, value: read(key.value) })), first = values[0]!, last = values.at(-1)!;
+    const turns = (last.value - first.value) / (2 * Math.PI);
+    const seamless = loop && values.length > 1 && first.time === 0 && sameKeyTime(last.time, duration)
+      && (Math.abs(turns) < 1e-6 || (property === 'rotation' && Math.abs(turns - Math.round(turns)) < 1e-6));
+    const easings = flowing(values, seamless);
+    const converted = values.map(({ time, value }, i): Keyframe => ({ time, value, easing: easingFor(property, easings[i]!) }));
     if (target === 'bone') tracks.push({ target, id, property: property as keyof BoneValues, keys: converted });
     else tracks.push({ target, id, property: property as keyof ArtworkValues, keys: converted,
       ...(subject.pivot && (property === 'rotation' || property === 'scaleX' || property === 'scaleY') ? { pivot: subject.pivot } : {}) });
@@ -98,7 +121,7 @@ function readClip(value: unknown, at: string, board: ProjectArtboard, map: Scene
         const loc = `${label}["${ref}"]`, { subject, fields } = read(ref, value, loc), key = `${subject.target}:${subject.id}`;
         if (used.has(key)) throw new Error(`${loc}: already animated under another name`);
         used.add(key);
-        const added = subjectTracks(fields, subject, loc, duration, map.root);
+        const added = subjectTracks(fields, subject, loc, duration, loop, map.root);
         tracks.push(...added);
         if (loop) for (const track of added) {
           const change = sampleTrack(track.keys, duration) - sampleTrack(track.keys, 0), turns = change / (2 * Math.PI);

@@ -99,7 +99,8 @@ The easing of a key shapes the motion **from that key to the next**.
 
 | Easing | Use |
 | --- | --- |
-| `smooth` (default) | Starts and ends gently. Most body motion. |
+| none (default) | Moves on through the key and slows down only where the motion turns around, holds or ends. Most body motion, and every key in the middle of a movement. |
+| `smooth` | Comes to a full stop at both keys. Only for poses that should visibly rest. |
 | `linear` | Constant speed. Spins and conveyor motion. |
 | `in` | Starts slowly, ends fast. Falling, winding into a hit. |
 | `out` | Starts fast, ends gently. Reaching a pose quickly. |
@@ -142,6 +143,7 @@ So a character facing right swings a leg forward with a **negative** angle, and 
 - Decide the 2 to 4 key poses first, then add the parts that react.
 - Let motion travel through the body: root first, then spine, head, upper arm, forearm, hand. Delay each by about 0.05 to 0.15 s.
 - Before a big action, move slightly the opposite way for about 0.1 to 0.25 s. After it, settle for 0.2 to 0.4 s.
+- Keep the motion inside the drawing area: whatever leaves it is cut off, and the command warns about it. Compare the box of the moving part with the drawing area before you choose a distance. Where there is little room above, as for a character that fills the picture, make a jump read through a deep crouch, stretch, tucked feet and the shadow, and lift only as far as there is room.
 - Never let the whole body stop dead. Keep a small motion in the spine or head.
 - Move limbs with `rotate`. Use `move` on the root for steps, bounces and jumps, and on IK targets for planted or stepping feet.
 - **Loops:** the first and last key of every motion must have the same value, or the loop jumps. The command warns about this. Offset different parts by moving their middle keys, not their ends.

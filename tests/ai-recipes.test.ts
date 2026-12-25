@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { armProject } from '../scripts/arm-asset.ts';
 import { applyAnimation } from '../src/ai/animation-recipe.ts';
 import type { AnimationResult } from '../src/ai/animation-recipe.ts';
+import { sampleTrack } from '../src/animation/clips.ts';
+import type { Keyframe } from '../src/animation/clips.ts';
 import { describeArtboard } from '../src/ai/layers.ts';
 import { buildRig } from '../src/ai/rig-recipe.ts';
 import { inverse, multiply, transformPoint } from '../src/math/affine.ts';
@@ -52,7 +54,7 @@ test('rig mistakes are reported together, and forgotten layers are named', () =>
     (error: Error) => /Unknown bone "nope"/.test(error.message) && /Unknown layer "missing"/.test(error.message));
   assert.throws(() => buildRig(scene, source, { ...recipe, bones: [{ name: 'a', parent: 'b', start: [0, 0], end: [1, 0] }, { name: 'b', parent: 'a', start: [1, 0], end: [2, 0] }] }), /cycle/);
   const { still: _still, ...rest } = recipe;
-  assert.match(buildRig(scene, source, rest).warnings.join(), /"marker" follows no bone/);
+  assert.match(buildRig(scene, source, rest).warnings.join(), /follow no bone.*: mirror\./);
 });
 
 test('move, rotate and pivot mean the same on screen for turned bones and mirrored, sheared layers', () => {
@@ -107,6 +109,22 @@ test('IK recipes bend to the asked side, plant the tip and report keys and targe
   const held = ik({ parent: 'crate', blend: 0.5 }, [...recipe.bones, { name: 'crate', start: [250, 110], end: [280, 110] }]).project.artboards[0]!.document.rig.bones, grip = held.find(bone => bone.name === 'grip')!;
   assert.equal(grip.parentId, held.find(bone => bone.name === 'crate')!.id);
   assert.equal(held.find(bone => bone.name === 'forearm')!.ik!.mix, 0.5);
+});
+
+test('keys without an easing keep the motion going, also across the loop, and never pass a key', () => {
+  const keysOf = (loop: boolean, rotate: unknown[]) => applyAnimation(project, { clips: [{ name: 'A', duration: 4, loop, bones: { upper: { rotate } } }] }).project.artboards[0]!.document.clips[0]!.tracks[0]!.keys;
+  const speed = (keys: readonly Keyframe[], time: number) => Math.abs(sampleTrack(keys, time + 1e-3) - sampleTrack(keys, time - 1e-3)) / 2e-3 * 180 / Math.PI;
+  const sway = [[0, 0], [1, 10], [2, 0], [3, -10], [4, 0]], keys = keysOf(true, sway);
+  // Average speed is 10° a second; passing the centre must be faster than that and turning around must be still.
+  assert.ok(speed(keys, 2) > 9.9, String(speed(keys, 2)));
+  assert.ok(speed(keys, 1) < 0.1);
+  assert.ok(Math.abs(speed(keys, 0.002) - speed(keys, 3.998)) < 0.1 && speed(keys, 0.002) > 9.5);
+  assert.ok(speed(keysOf(false, sway), 0.002) < 0.5);
+  assert.ok(speed(keysOf(true, sway.map(key => [...key, 'smooth'])), 2) < 0.1);
+  const uneven = keysOf(false, [[0, 0], [0.1, 9], [3, 10], [4, 10]]);
+  for (let time = 0, before = -1; time <= 4; time += 0.01) { const value = sampleTrack(uneven, time); assert.ok(value >= before - 1e-6 && value <= sampleTrack(uneven, 4) + 1e-6); before = value; }
+  // A full turn repeats without slowing down.
+  assert.ok(speed(keysOf(true, [[0, 0], [4, 360]]), 0.002) > 89);
 });
 
 test('animating again replaces the named clip, keeps the others and warns about loops that jump', () => {

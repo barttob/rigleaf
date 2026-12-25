@@ -158,6 +158,33 @@ test('ChatGPT answers too, Escape stops an answer before it closes the window, a
   });
 });
 
+test('a new clip plays from its start after a play-once clip has ended', { timeout: 60_000 }, async () => {
+  const clip = (name: string, duration: number, loop: boolean): string => block(`${name}.`, `{"do":"clip","name":"${name}","duration":${duration},"loop":${loop},"layers":{"hand":{"rotate":[[0,0],[${duration / 2},20],[${duration},0]]}}}`);
+  await withEditor([clip('Once', 0.3, false), clip('Forever', 30, true), clip('Once', 0.5, false)], undefined, async page => {
+    await page.locator('#svg-file').setInputFiles(ART);
+    await page.locator('#stage-host svg').first().waitFor();
+    await page.locator('#assistant-open').click();
+    await page.locator('#assistant-account-text[data-state="ready"]').waitFor();
+    const play = page.locator('#assistant-play'), time = page.locator('#assistant-time');
+    await ask(page, 'Once');
+    await time.getByText('0.30 s').waitFor();
+    await play.getByText('Play').waitFor();
+    await play.click();
+    await play.getByText('Pause').waitFor();
+    await time.getByText('0.30 s').waitFor();
+    await idle(page);
+    await ask(page, 'Forever');
+    await page.locator('#assistant-clip option:checked', { hasText: 'Forever' }).waitFor({ state: 'attached' });
+    await play.getByText('Pause').waitFor();
+    await page.waitForFunction(() => { const now = parseFloat(document.querySelector('#assistant-time')!.textContent!); return now > 0.5 && now < 10; });
+    // Another version of a pending clip takes its place in the list.
+    await idle(page);
+    await ask(page, 'Once again');
+    await time.getByText('0.50 s').waitFor();
+    assert.deepEqual(await page.locator('#assistant-change-list > li label span').allTextContents(), ['Clip “Forever”', 'Clip “Once”']);
+  });
+});
+
 test('only the local editor page can reach the accounts', { timeout: 60_000 }, async () => {
   const { folder, commands } = await standIn(['Hello']), server = await startEditorServer(0, commands), { host, port } = new URL(server.url);
   const send = (action: string, headers: Record<string, string>, body?: string): Promise<number> => new Promise((resolve, reject) => {

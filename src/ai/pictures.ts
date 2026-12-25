@@ -1,8 +1,9 @@
 import { bakePosterSvg } from '../export/bake.ts';
+import { transformPoint } from '../math/affine.ts';
 import type { Point } from '../math/affine.ts';
 import type { ProjectArtboard, ProjectFile } from '../project/types.ts';
 import { evaluateRig } from '../rig/authoring.ts';
-import { compileRuntimeAsset } from '../runtime/asset.ts';
+import { compileRuntimeAsset, evaluateRuntimeClip } from '../runtime/asset.ts';
 import type { RuntimeAsset } from '../runtime/asset.ts';
 import type { GroupNode, SceneNode } from '../scene/types.ts';
 import { round, SceneMap } from './layers.ts';
@@ -61,6 +62,50 @@ export function skeleton(board: ProjectArtboard): string {
     : `<path d="M${start.x} ${start.y}L${end.x} ${end.y}" stroke="#fff" stroke-width="${size * .7}" stroke-linecap="round"/><path d="M${start.x} ${start.y}L${end.x} ${end.y}" stroke="#d6006c" stroke-width="${size * .35}" stroke-linecap="round"/>`
     + `<circle cx="${start.x}" cy="${start.y}" r="${size * .5}" fill="#fff" stroke="#d6006c" stroke-width="${size * .25}"/>`
     + `<text x="${(start.x + end.x) / 2 + size * .6}" y="${(start.y + end.y) / 2}" font-size="${size * 1.3}" font-family="sans-serif" fill="#8a0045" stroke="#fff" stroke-width="${size * .3}" paint-order="stroke">${escapeXml(name)}</text>`).join('');
+}
+/** Clips that carry artwork out of the picture, where players and exports cut it off. Parts drawn outside count from there. */
+export function framingWarnings(project: ProjectFile, clipIds: readonly string[]): readonly string[] {
+  const { id, document: { scene, rig, bindings, clips } } = activeBoard(project), asset = boardAsset(project), map = new SceneMap(scene, rig, bindings), { width, height } = scene;
+  const path = (id: string): readonly string[] => { const result: string[] = []; for (let at: string | null = id; at !== null; at = map.parents.get(at)!) result.push(at); return result; };
+  // Only points on the outline: control points may lie outside a shape that is still in the picture.
+  const shapes = map.leaves(scene.root).flatMap(node => {
+    const ancestors = path(node.id);
+    return node.kind === 'path' && map.visible(node.id) && ancestors.every(id => map.nodes.get(id)!.clipPath === null)
+      ? [{ id: node.id, ancestors, points: node.commands.flatMap(command => command.type === 'Z' ? [] : [{ x: command.x, y: command.y }]) }] : [];
+  });
+  /** Per shape, how far it reaches past the top, bottom, left and right edge, as a share of the picture. */
+  const reach = (clip: string | null, time: number): readonly (readonly number[])[] => {
+    const { artwork, weighted } = evaluateRuntimeClip(asset, id, clip, time);
+    return shapes.map(shape => {
+      const past = [0, 0, 0, 0];
+      if (shape.ancestors.reduce((opacity, id) => opacity * artwork.get(id)!.opacity, 1) < 0.02) return past;
+      const world = artwork.get(shape.id)!.world, bent = weighted.get(shape.id)?.parts.flatMap(part => part.contours.flat());
+      for (const point of bent ?? shape.points) {
+        const { x, y } = bent ? point : transformPoint(world, point);
+        [-y / height, y / height - 1, -x / width, x / width - 1].forEach((value, side) => { past[side] = Math.max(past[side]!, value); });
+      }
+      return past;
+    });
+  };
+  const rest = reach(null, 0);
+  return clipIds.flatMap(clipId => {
+    const clip = clips.find(item => item.id === clipId)!, steps = Math.min(240, Math.max(1, Math.ceil(clip.duration * 24)));
+    const times = [...new Set([...Array.from({ length: steps + 1 }, (_, i) => clip.duration * i / steps), ...clip.tracks.flatMap(track => track.keys.map(key => key.time))])].sort((a, b) => a - b);
+    const worst = [0, 0, 0, 0];
+    let from = -1, to = -1;
+    for (const time of times) {
+      let out = false;
+      reach(clipId, time).forEach((past, shape) => past.forEach((value, side) => {
+        const extra = value - rest[shape]![side]!;
+        if (extra <= 0.01) return;
+        out = true; worst[side] = Math.max(worst[side]!, extra);
+      }));
+      if (out) { if (from < 0) from = time; to = time; }
+    }
+    if (from < 0) return [];
+    const sides = ['top', 'bottom', 'left', 'right'].flatMap((name, side) => worst[side] ? [`${name} by up to ${Math.ceil(worst[side]! * 100)}%`] : []);
+    return [`Clip "${clip.name}" leaves the picture between ${round(from, 2)} s and ${round(to, 2)} s and is cut off there: ${sides.join(', ')} of the picture's size.`];
+  });
 }
 /** One picture per visible shape with everything else faded: unnamed paths are otherwise impossible to tell apart. */
 export function layerPictures(project: ProjectFile, limit = Infinity): readonly { readonly label: string; readonly svg: string }[] {

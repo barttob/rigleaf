@@ -148,6 +148,7 @@ With the first choice, the shoe comes off the leg whenever the shin does not rea
 | Tail, hair strand, scarf, tentacle | `bend` with its chain |
 | Torso | `attach` to the spine; `bend` only if there are two or more spine bones and it must flex |
 
+- Everything that belongs to the character must follow a bone: also the face, every eye, cheek and brow, and the feet. A part left out stays behind as soon as the skeleton moves. `still` is only for the background and the ground shadow.
 - In `bend`, list only the bones of that limb. Adding the spine to an arm makes the body drag the arm's outline.
 - Small details lying on a bending limb, such as a cuff or a watch, should be attached to the nearest bone.
 - Clipped layers and dashed outlines cannot bend. Attach them.

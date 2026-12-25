@@ -8,7 +8,7 @@ import { recolor, solidColor } from '../scene/color.ts';
 import type { GroupNode, PaintStyle, PathNode, SceneNode, SvgImportResult } from '../scene/types.ts';
 import { applyAnimation } from './animation-recipe.ts';
 import { list, message, number, pair, record, SceneMap, text } from './layers.ts';
-import { activeBoard } from './pictures.ts';
+import { activeBoard, framingWarnings } from './pictures.ts';
 import { buildRig } from './rig-recipe.ts';
 
 /** The importer needs a browser DOM, so callers pass it in. */
@@ -198,7 +198,7 @@ const CHANGES: Readonly<Record<string, (project: ProjectFile, value: Fields, imp
   },
   clip: (project, value) => {
     const { do: _, ...clip } = value, { project: next, clipIds, warnings } = applyAnimation(project, { clips: [clip] });
-    return { project: next, warnings, clipId: clipIds[0]! };
+    return { project: next, warnings: [...warnings, ...framingWarnings(next, clipIds)], clipId: clipIds[0]! };
   },
 };
 

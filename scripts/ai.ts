@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import type { Browser } from 'playwright';
 import { applyAnimation } from '../src/ai/animation-recipe.ts';
 import { describeArtboard, message, RecipeError, round, SceneMap } from '../src/ai/layers.ts';
-import { activeBoard, escapeXml, grid, layerPictures, overlaySvg, poster, skeleton } from '../src/ai/pictures.ts';
+import { activeBoard, escapeXml, framingWarnings, grid, layerPictures, overlaySvg, poster, skeleton } from '../src/ai/pictures.ts';
 import { buildRig } from '../src/ai/rig-recipe.ts';
 import { ArtworkDocument } from '../src/editor/document.ts';
 import { ArtworkWorkspace } from '../src/editor/workspace.ts';
@@ -110,7 +110,7 @@ async function rig(browser: Browser, art: string, recipe: string, out: string): 
 async function animate(browser: Browser, input: string, recipe: string, out: string, frames: number): Promise<void> {
   const result = applyAnimation(decodeProject(await readFile(input, 'utf8')), await readRecipe(recipe));
   await save(out, result.project);
-  report(result.warnings);
+  report([...result.warnings, ...framingWarnings(result.project, result.clipIds)]);
   const clips = activeBoard(result.project).document.clips;
   for (const id of result.clipIds) {
     const clip = clips.find(item => item.id === id)!;

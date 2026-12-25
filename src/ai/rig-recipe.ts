@@ -5,7 +5,7 @@ import type { ProjectFile } from '../project/types.ts';
 import { evaluateRig } from '../rig/authoring.ts';
 import { ikBendOf } from '../rig/ik.ts';
 import { automaticWeightSettings } from '../rig/weighted.ts';
-import type { SvgScene } from '../scene/types.ts';
+import type { SceneNode, SvgScene } from '../scene/types.ts';
 import { list, message, number, pair, RecipeError, record, SceneMap, text } from './layers.ts';
 
 interface BonePlan { readonly name: string; readonly parent: string | null; readonly start: Point; readonly end: Point }
@@ -113,13 +113,14 @@ export function buildRig(scene: SvgScene, source: { readonly filename: string; r
     doc.select([id]);
     try { doc.bindRigid(plan.bone); } catch (error) { throw new Error(`${plan.at}, layer "${map.ref(id)}": ${message(error)}`); }
   });
+  const loose = new Set<string>();
   for (const leaf of map.leaves(scene.root)) {
     if (!map.visible(leaf.id)) continue;
     // The nearest listed layer decides, so a part can differ from the group around it.
     let owner: LayerPlan | undefined;
     for (let at: string | null = leaf.id; at !== null && !owner; at = map.parents.get(at)!) owner = plans.get(at);
     const ref = map.ref(leaf.id);
-    if (!owner) warnings.push(`Layer "${ref}" follows no bone and will stay still. Attach or bend it, or list it under "still".`);
+    if (!owner) loose.add(leaf.id);
     else if (owner.kind === 'bend') {
       const plan = owner;
       attempt(() => {
@@ -132,6 +133,12 @@ export function buildRig(scene: SvgScene, source: { readonly filename: string; r
     }
   }
   if (problems.length) throw new RecipeError(problems);
+  // Name whole groups where possible: "Left_Eye" says more than its four shapes.
+  const looseParts = (node: SceneNode): readonly string[] => {
+    const leaves = map.leaves(node).filter(leaf => map.visible(leaf.id));
+    return node.id !== scene.root.id && leaves.length && leaves.every(leaf => loose.has(leaf.id)) ? [map.ref(node.id)] : node.kind === 'group' ? node.children.flatMap(looseParts) : [];
+  };
+  if (loose.size) warnings.push(`These parts follow no bone, so they stay behind when the skeleton moves: ${looseParts(scene.root).join(', ')}.`);
   for (const binding of doc.weightedBindings.values()) for (const warning of binding.warnings) warnings.push(`Layer "${map.ref(binding.nodeId)}": ${warning}`);
   doc.select([]);
   doc.selectBone(null);
