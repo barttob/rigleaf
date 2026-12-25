@@ -77,7 +77,7 @@ test('wrong input names and kinds say what to use', () => {
 
 test('invalid machines are refused', () => {
   const clips = new Set(['clip-1', 'clip-2']);
-  validateStateMachine(walkAndJump, clips);
+  validateStateMachine(walkAndJump, clips, new Set());
   const states = walkAndJump.states;
   for (const [bad, message] of [
     [{ ...walkAndJump, initial: 'Gone' }, /state to start in/],
@@ -88,7 +88,7 @@ test('invalid machines are refused', () => {
     [machine(fires('Idle', 'Walk', 'walking')), /unknown trigger “walking”/],
     [machine(on('Walk', 'Walk', 'walking')), /cannot lead back to itself/],
     [machine({ ...ends('Idle', 'Walk'), duration: -1 }), /Transition times/],
-  ] as const) assert.throws(() => validateStateMachine(bad, clips), message);
+  ] as const) assert.throws(() => validateStateMachine(bad, clips, new Set()), message);
 });
 
 function withMachine(stateMachine: StateMachine): ProjectFile {

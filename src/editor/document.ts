@@ -531,7 +531,7 @@ export class ArtworkDocument {
   setStateMachine(label: string, machine: StateMachine | null): boolean {
     this.requireIdle();
     if (machine === this.stateMachine) return false;
-    if (machine) validateStateMachine(machine, new Set(this.clips.map(clip => clip.id)));
+    if (machine) validateStateMachine(machine, new Set(this.clips.map(clip => clip.id)), this.nodeIndex);
     const before = this.snapshot();
     this.currentMachine = machine;
     this.record(label, before);
@@ -1581,6 +1581,7 @@ export class ArtworkDocument {
       if (node.kind !== 'group') throw new Error('Ungroup requires selected groups');
       if (node.component) throw new Error(`“${node.name}” shows another artboard. Open that artboard to edit its layers.`);
       if (animated.has(node.id)) throw new Error(`Cannot ungroup “${node.name}” without losing its animation. Remove its keys first.`);
+      if (this.stateMachine?.pointers?.some(action => action.node === node.id)) throw new Error(`Cannot ungroup “${node.name}” without losing its pointer actions. Remove them in the State machine window first.`);
       if (node.opacity !== 1 || node.clipPath !== null) {
         throw new Error('Cannot ungroup artwork with group opacity or a clip without changing compositing');
       }
@@ -1803,6 +1804,14 @@ export class ArtworkDocument {
     if (changed) this.currentClips = Object.freeze(clips);
   }
 
+  /** Pointer actions go with their layer. */
+  private prunePointers(): void {
+    const machine = this.stateMachine;
+    if (machine?.pointers?.some(({ node }) => node !== null && !this.nodeIndex.has(node))) {
+      this.currentMachine = { ...machine, pointers: machine.pointers.filter(({ node }) => node === null || this.nodeIndex.has(node)) };
+    }
+  }
+
   private weightTarget(nodeId: string, boneId: string): WeightedBinding {
     this.requireSetup();
     rigLocal(this.rig, boneId, 'setup');
@@ -1973,6 +1982,7 @@ export class ArtworkDocument {
     this.selected = Object.freeze([...selection]);
     if (clips) this.currentClips = clips;
     else this.pruneClips();
+    this.prunePointers();
     this.record(label, before);
     return true;
   }

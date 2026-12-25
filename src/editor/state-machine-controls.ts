@@ -1,10 +1,11 @@
 import {
-  mapGraphs, STATE_MACHINE_LIMITS, validateStateMachine, type MachineState, type StateGraph, type StateInput, type StateLayer, type StateMachine,
+  mapGraphs, STATE_MACHINE_LIMITS, validateStateMachine, type MachineState, type PointerAction, type StateGraph, type StateInput, type StateLayer, type StateMachine,
   type StateTransition, type TransitionCondition,
 } from '../animation/state-machine.ts';
 import { AnimationPlayer } from '../player/player.ts';
 import type { ProjectFile } from '../project/types.ts';
 import { compileRuntimeAsset } from '../runtime/asset.ts';
+import type { SceneNode } from '../scene/types.ts';
 import type { ArtworkDocument } from './document.ts';
 import { copyName, numberedName } from './names.ts';
 
@@ -29,6 +30,7 @@ const replaced = <T>(items: readonly T[], index: number, item: T): T[] => items.
 const without = <T>(items: readonly T[], index: number): T[] => items.filter((_, i) => i !== index);
 const everyState = (machine: StateMachine): readonly MachineState[] => [machine, ...(machine.layers ?? [])].flatMap(graph => graph.states);
 const usesInput = (when: TransitionCondition, name: string): boolean => when.kind !== 'end' && when.input === name;
+const POINTER_CHOICES: readonly (readonly [string, PointerAction['on']])[] = [['clicks', 'click'], ['presses', 'press'], ['lets go of', 'release'], ['moves onto', 'enter'], ['moves off', 'leave']];
 
 /** Window for the artboard's state machine. Every change is one document command; the preview is the real player
  * running the compiled project, so it behaves as it will on a page. */
@@ -87,7 +89,7 @@ export class StateMachineControls {
     if (!doc) return false;
     let problem: string | null = null;
     try {
-      if (machine) validateStateMachine(machine, new Set(doc.clips.map(clip => clip.id)));
+      if (machine) validateStateMachine(machine, new Set(doc.clips.map(clip => clip.id)), doc.nodes);
       problem = this.options.command(message, current => current.setStateMachine(message.replace(/\.$/, ''), machine));
     } catch (error) { problem = error instanceof Error ? error.message : String(error); }
     this.report(problem);
@@ -202,19 +204,22 @@ export class StateMachineControls {
     const editInput = (index: number, next: StateInput): void => {
       const old = inputs[index]!;
       this.apply('Input changed.', { ...mapGraphs(machine, item => ({ ...item, transitions: item.transitions.map(transition => usesInput(transition.when, old.name)
-        ? { ...transition, when: { ...transition.when, input: next.name } as TransitionCondition } : transition) })), inputs: replaced(inputs, index, next) });
+        ? { ...transition, when: { ...transition.when, input: next.name } as TransitionCondition } : transition) })), inputs: replaced(inputs, index, next),
+      ...(machine.pointers ? { pointers: machine.pointers.map(action => action.send.input === old.name ? { ...action, send: { ...action.send, input: next.name } } : action) } : {}) });
     };
     const inputRows = inputs.map((input, index) => {
       const at = `input-${index}`;
       return this.row(this.name(`${at}-name`, input.name, 'Input name', name => editInput(index, { ...input, name })),
         input.kind === 'trigger' ? make('span', 'states-kind', 'Trigger') : this.check(`${at}-value`, input.value, 'Starts on', `${input.name} starts on`, value => editInput(index, { ...input, value })),
         this.button(`${at}-delete`, 'Delete', `Delete input ${input.name}`, () => this.apply('Input deleted.', { ...mapGraphs(machine, item => (
-          { ...item, transitions: item.transitions.filter(transition => !usesInput(transition.when, input.name)) })), inputs: without(inputs, index) })));
+          { ...item, transitions: item.transitions.filter(transition => !usesInput(transition.when, input.name)) })), inputs: without(inputs, index),
+        ...(machine.pointers ? { pointers: machine.pointers.filter(action => action.send.input !== input.name) } : {}) })));
     });
     const addInput = (kind: StateInput['kind']): void => {
       const name = numberedName(kind === 'trigger' ? 'Trigger' : 'Switch', names(inputs));
       this.apply('Input added.', { ...machine, inputs: [...inputs, kind === 'trigger' ? { name, kind } : { name, kind, value: false }] });
     };
+    const pointers = this.pointers(doc, machine);
     const conditions: (readonly [string, TransitionCondition])[] = [['its clip ends', { kind: 'end' }], ...inputs.flatMap(({ name, kind }): (readonly [string, TransitionCondition])[] =>
       kind === 'trigger' ? [[`${name} fires`, { kind, input: name }]] : [[`${name} is on`, { kind, input: name, value: true }], [`${name} is off`, { kind, input: name, value: false }]])];
     const editTransition = (index: number, change: Partial<StateTransition>): void => {
@@ -247,6 +252,7 @@ export class StateMachineControls {
       this.section('Inputs', 'What your page can send, shared by all layers. A trigger fires once; an on/off input keeps its value.', inputRows,
         this.button('add-trigger', 'Add trigger', 'Add trigger', () => addInput('trigger'), inputs.length >= STATE_MACHINE_LIMITS.inputs),
         this.button('add-toggle', 'Add on/off input', 'Add on/off input', () => addInput('toggle'), inputs.length >= STATE_MACHINE_LIMITS.inputs)),
+      pointers,
       this.section('Transitions', 'Checked from top to bottom; the first one that fits is taken.', transitionRows, this.button('add-transition', 'Add transition', 'Add transition', () => {
         const trigger = inputs.find(input => input.kind === 'trigger');
         edit('Transition added.', { transitions: [...transitions, { from: states[0]!.name, to: (states[1] ?? states[0]!).name,
@@ -254,6 +260,33 @@ export class StateMachineControls {
       }, transitions.length >= STATE_MACHINE_LIMITS.transitions),
       this.button('delete-machine', 'Delete state machine', 'Delete state machine', () => { this.apply('State machine deleted.', null); })),
     ];
+  }
+
+  /** What the mouse or a finger sends, without code on the page. */
+  private pointers(doc: ArtworkDocument, machine: StateMachine): HTMLElement {
+    const { inputs, pointers = [] } = machine, targets: (readonly [string, string | null])[] = [['the artboard', null]];
+    const list = (nodes: readonly SceneNode[], indent: string): void => {
+      for (const node of nodes) { targets.push([indent + node.name, node.id]); if (node.kind === 'group') list(node.children, `${indent}\u2003`); }
+    };
+    list(doc.scene.root.children, '');
+    const sends = inputs.flatMap(({ name, kind }): (readonly [string, PointerAction['send']])[] => kind === 'trigger' ? [[`fire ${name}`, { kind, input: name }]]
+      : [[`turn ${name} on`, { kind, input: name, value: true }], [`turn ${name} off`, { kind, input: name, value: false }], [`switch ${name}`, { kind, input: name, value: 'flip' }]]);
+    const change = (message: string, next: readonly PointerAction[]): void => { this.apply(message, { ...machine, pointers: next }); };
+    const rows = pointers.map((action, index) => {
+      const at = `pointer-${index}`, edit = (patch: Partial<PointerAction>): void => change('Pointer action changed.', replaced(pointers, index, { ...action, ...patch }));
+      return this.row(make('span', '', 'When the pointer'), this.choose(`${at}-on`, 'Pointer event', action.on, POINTER_CHOICES, on => edit({ on })),
+        this.choose(`${at}-node`, 'Layer', action.node, targets, node => edit({ node })),
+        this.choose(`${at}-send`, 'Input to send', action.send, sends, send => edit({ send })),
+        this.button(`${at}-delete`, 'Delete', 'Delete pointer action', () => change('Pointer action deleted.', without(pointers, index))));
+    });
+    return this.section('Pointer actions', 'Send an input when someone points at, presses or clicks a layer. Covered parts of a layer do not react. Try it in the preview.', rows,
+      this.button('add-pointer', 'Add pointer action', 'Add pointer action', () => {
+        const selected = doc.selection[0], node = selected === undefined || selected === doc.scene.root.id ? null : selected;
+        // The first action brings the trigger it needs.
+        const input = inputs[0] ?? { name: 'click', kind: 'trigger' };
+        this.apply('Pointer action added.', { ...machine, inputs: inputs.length ? inputs : [input],
+          pointers: [...pointers, { node, on: 'click', send: input.kind === 'trigger' ? { kind: 'trigger', input: input.name } : { kind: 'toggle', input: input.name, value: 'flip' } }] });
+      }, pointers.length >= STATE_MACHINE_LIMITS.pointers));
   }
 
   private async preview(machine: StateMachine | null): Promise<void> {
@@ -269,6 +302,7 @@ export class StateMachineControls {
       const player = await AnimationPlayer.load({ canvas: this.canvas, asset, artboard: artboardId, reducedMotion: 'ignore' });
       if (generation !== this.generation) { player.destroy(); return; }
       this.player = player;
+      player.on('input', ({ input, value }) => { element('states-note').textContent = value === null ? `“${input}” fired.` : ''; this.renderInputs(); });
       player.on('stateChange', () => { element('states-note').textContent = ''; this.renderInputs(); });
       player.on('error', event => this.report(event.error.message));
     } catch (error) { if (generation === this.generation) this.report(error instanceof Error ? error.message : String(error)); }

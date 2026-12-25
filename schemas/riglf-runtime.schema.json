@@ -1893,6 +1893,80 @@
         "additionalProperties": false
       }
     },
+    "pointerActions": {
+      "description": "Inputs sent by the mouse, pen or finger. The codec checks that the layer and the input exist. A null node is the whole artboard.",
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "$ref": "#/$defs/nullableId"
+          },
+          "on": {
+            "enum": [
+              "enter",
+              "leave",
+              "press",
+              "release",
+              "click"
+            ]
+          },
+          "send": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "trigger"
+                  },
+                  "input": {
+                    "type": "string",
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "kind",
+                  "input"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "toggle"
+                  },
+                  "input": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "value": {
+                    "enum": [
+                      true,
+                      false,
+                      "flip"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "input",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "node",
+          "on",
+          "send"
+        ],
+        "additionalProperties": false
+      }
+    },
     "stateLayer": {
       "description": "States that play over the main states. Clips replace only the channels they animate; a null clip shows what is below.",
       "type": "object",
@@ -1993,6 +2067,9 @@
             "$ref": "#/$defs/stateLayer"
           },
           "maxItems": 16
+        },
+        "pointers": {
+          "$ref": "#/$defs/pointerActions"
         }
       },
       "required": [

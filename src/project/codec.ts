@@ -1,7 +1,7 @@
 import { animationDefaults } from '../animation/authoring.ts';
 import { compileAnimation, isPivotProperty, isSettledProperty, isShapeProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y, settledName, valueProblem } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
-import { STATE_MACHINE_LIMITS, validateStateMachine } from '../animation/state-machine.ts';
+import { POINTER_EVENTS, STATE_MACHINE_LIMITS, validateStateMachine } from '../animation/state-machine.ts';
 import type { StateGraph, StateMachine, TransitionCondition } from '../animation/state-machine.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
@@ -586,7 +586,7 @@ class Reader {
     });
   }
   stateMachine(value: unknown, path: string): StateMachine {
-    const m = fields(value, path, ['initial','inputs','states','transitions'], ['layers']), limits = STATE_MACHINE_LIMITS;
+    const m = fields(value, path, ['initial','inputs','states','transitions'], ['layers','pointers']), limits = STATE_MACHINE_LIMITS;
     const machine: StateMachine = {
       ...this.stateGraph(m, path),
       inputs: array(m.inputs, `${path}.inputs`, limits.inputs).map((value, i) => {
@@ -598,8 +598,15 @@ class Reader {
         const at = `${path}.layers[${i}]`, layer = fields(value, at, ['name','initial','states','transitions']);
         return { name: text(layer.name, `${at}.name`, limits.name), ...this.stateGraph(layer, at) };
       }) } : {}),
+      ...(Object.hasOwn(m, 'pointers') ? { pointers: array(m.pointers, `${path}.pointers`, limits.pointers).map((value, i) => {
+        const at = `${path}.pointers[${i}]`, action = fields(value, at, ['node','on','send']), sendAt = `${at}.send`;
+        const kind = choice(record(action.send, sendAt).kind, `${sendAt}.kind`, ['trigger','toggle']);
+        const s = fields(action.send, sendAt, kind === 'toggle' ? ['kind','input','value'] : ['kind','input']), input = text(s.input, `${sendAt}.input`, limits.name);
+        return { node: nullableId(action.node, `${at}.node`), on: choice(action.on, `${at}.on`, POINTER_EVENTS),
+          send: kind === 'trigger' ? { kind, input } : { kind, input, value: s.value === 'flip' ? s.value : bool(s.value, `${sendAt}.value`) } };
+      }) } : {}),
     };
-    checked(path, () => validateStateMachine(machine, this.clipIds));
+    checked(path, () => validateStateMachine(machine, this.clipIds, this.nodes));
     return machine;
   }
   stateGraph(m: Record<string, unknown>, path: string): StateGraph {

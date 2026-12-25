@@ -73,7 +73,7 @@ test('state machine layers share inputs and move on their own', () => {
     transitions: [{ from: 'Idle', to: 'Walk', when: { kind: 'toggle', input: 'walking', value: true }, duration: 0 }],
     layers: [{ name: 'Wave', initial: 'Off', states, transitions: [{ from: 'Off', to: 'On', when: { kind: 'trigger', input: 'wave' }, duration: 0.1 }, { from: 'On', to: 'Off', when: { kind: 'end' }, duration: 0.2 }] },
       { name: 'Face', initial: 'Off', states, transitions: [{ from: 'Off', to: 'On', when: { kind: 'toggle', input: 'walking', value: true }, duration: 0 }] }] };
-  validateStateMachine(machine, new Set(['c']));
+  validateStateMachine(machine, new Set(['c']), new Set());
   const run = new StateMachineRun(machine);
   assert.deepEqual(run.set('walking', true).map(step => [step.layer, step.to]), [[null, 'Walk'], ['Face', 'On']]);
   assert.deepEqual(run.fire('wave').map(step => [step.layer, step.to]), [['Wave', 'On']]);
@@ -83,7 +83,7 @@ test('state machine layers share inputs and move on their own', () => {
   assert.equal(run.end('Wave')!.to, 'Off');
   assert.throws(() => run.state('Hat'), /Unknown layer Hat; available: Wave, Face/);
   const [wave] = machine.layers!;
-  assert.throws(() => validateStateMachine({ ...machine, layers: [wave!, wave!] }, new Set(['c'])), /already named “Wave”/);
-  assert.throws(() => validateStateMachine({ ...machine, layers: [{ ...wave!, initial: 'Walk' }] }, new Set(['c'])), /state to start in/);
-  assert.throws(() => validateStateMachine({ ...machine, layers: [{ ...wave!, states: [{ name: 'Off', clip: 'gone', loop: true }], transitions: [] }] }, new Set(['c'])), /unknown clip/);
+  assert.throws(() => validateStateMachine({ ...machine, layers: [wave!, wave!] }, new Set(['c']), new Set()), /already named “Wave”/);
+  assert.throws(() => validateStateMachine({ ...machine, layers: [{ ...wave!, initial: 'Walk' }] }, new Set(['c']), new Set()), /state to start in/);
+  assert.throws(() => validateStateMachine({ ...machine, layers: [{ ...wave!, states: [{ name: 'Off', clip: 'gone', loop: true }], transitions: [] }] }, new Set(['c']), new Set()), /unknown clip/);
 });

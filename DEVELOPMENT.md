@@ -279,11 +279,16 @@ A shape key stores another position for every point of one shape, such as a clos
 - A transition leads from one state, or any state, to another when a trigger fires, an input is on or off, or the clip ends. It has a crossfade time; 0 switches at once. The first fitting transition in the list is taken.
 - Each transition has one condition. For “either”, add a second transition. For “both”, go through an extra state.
 - **Layers** play more clips at the same time, for example blinking while walking. A layer has its own states and transitions and shares the inputs. Its clips replace only the channels they animate; a state set to Nothing shows what is below. Up to 16 layers.
+- **Pointer actions** let mouse, pen and touch send inputs without code on the page: when the pointer clicks, presses, lets go of, moves onto or moves off a layer, fire a trigger or turn an on/off input on, off or over. For a hover effect, turn an input on when the pointer moves onto the layer and off when it moves off.
+  - A group stands for everything in it, and “the artboard” for its whole area. As in a browser, only the topmost layer under the pointer reacts, together with the groups around it, so a label over a button belongs in the button's group. Clicking the unfilled inside of an outline does nothing; a fill with opacity 0 makes an invisible target, but a layer faded out completely does not react.
+  - “Lets go of” follows every press on the layer, wherever it ends; “clicks” needs both on the layer. A finger moves onto a layer when it touches it and off when it lifts.
+  - Hovering is checked when the pointer moves, presses or lets go, not when artwork moves under it.
+  - Deleting a layer or an input deletes its pointer actions. Copies of a layer do not get them, and a placed artboard reacts as one layer. Up to 128 per artboard. Not in animated SVG.
 - The window's preview is the real player running the compiled project. Every edit is one undo step (Ctrl/Cmd+Z works in the window).
 - Renaming a state or input keeps its transitions; deleting one deletes them. Deleting a clip leaves its states in the rest pose.
 - Limits: one machine per artboard, 64 states, 64 inputs, 256 transitions. Animated SVG exports a single clip, without the state machine.
 
-`src/animation/state-machine.ts` holds the format, validation and `StateMachineRun` (state and inputs, without clocks or drawing); the player adds time (`src/player/playhead.ts`), crossfades and events. `src/animation/layers.ts` puts one clip's channels over other values; the timeline and SVG export show single clips without layers.
+`src/animation/state-machine.ts` holds the format, validation and `StateMachineRun` (state and inputs, without clocks or drawing); the player adds time (`src/player/playhead.ts`), pointer handling (`src/player/pointer.ts`, with hit testing in `render.ts`), crossfades and events. `src/animation/layers.ts` puts one clip's channels over other values; the timeline and SVG export show single clips without layers.
 
 ### Components
 
@@ -464,7 +469,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > blend > clip > rest, per bone property, applied before skinning.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
 - **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
-- The core bundle measures 136,652 bytes minified and 50,144 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
+- The core bundle measures 141,349 bytes minified and 51,730 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
 - **Example asset:** the arm asset now has two clips, **Bend** and **Raise**, and bones named `upper` and `forearm`.
 
 Focused acceptance: `node --test tests/clips.test.ts` covers blend endpoints, midpoint, unwrapped turns, clamping and mismatched targets. `node --test tests/player-integration.browser.test.ts` runs the plain HTML example built against `dist/`:
@@ -630,7 +635,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 136,652 | 50,144 | 72 KiB |
+| Player core (`dist/index.js` + shared chunk) | 141,349 | 51,730 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |

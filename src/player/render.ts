@@ -92,6 +92,56 @@ export class CanvasRenderer {
     }
   }
 
+  /** The topmost artwork of a frame at a device pixel, as layer IDs from the root down to it.
+   * Like in SVG, an unfilled inside does not count and a fill of opacity 0 does; hidden and fully faded layers do not. */
+  hit(board: RuntimeArtboard, frame: AnimationPreview, view: Affine, point: Point): readonly string[] {
+    this.board = board; this.frame = frame;
+    const { ctx } = this;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    try { return this.find(board.scene.root, view, point) ?? []; }
+    finally { ctx.restore(); this.board = null; this.frame = null; }
+  }
+  private find(node: RuntimeNode, parent: Affine, point: Point): readonly string[] | null {
+    if (!node.visible) return null;
+    const { transform, opacity } = this.local(node);
+    if (opacity <= 0) return null;
+    const world = multiply(parent, transform), { ctx } = this;
+    /** In the path's own units, which also keeps strokes exact under uneven scaling. */
+    const inside = (space: Affine, test: (at: Point) => boolean): boolean => { const back = tryInverse(space); return back !== null && test(transformPoint(back, point)); };
+    const clip = node.clipPath === null ? undefined : index(this.board!).clipPaths.get(node.clipPath);
+    if (clip?.display) {
+      const frame = this.clipFrame(node, world, clip);
+      if (!frame || !clip.shapes.some(shape => shape.visible
+        && inside(multiply(frame, shape.transform), at => ctx.isPointInPath(commandsPath(shape.commands), at.x, at.y, shape.clipRule)))) return null;
+    }
+    if (node.kind === 'group' && node.component) {
+      const { board, frame } = this, placed = frame!.components!.get(node.id)!, { width, height } = placed.board.scene;
+      if (!inside(world, at => at.x >= 0 && at.y >= 0 && at.x <= width && at.y <= height)) return null;
+      this.board = placed.board; this.frame = placed.frame;
+      const found = this.find(placed.board.scene.root, world, point);
+      this.board = board; this.frame = frame;
+      return found && [node.id];
+    }
+    if (node.kind === 'group') {
+      for (const child of [...drawOrder(node.children, this.frame!.artwork)].reverse()) {
+        const found = this.find(child, world, point);
+        if (found) return [node.id, ...found];
+      }
+      return null;
+    }
+    const weighted = this.frame!.weightedLocal.get(node.id), style = node.paint;
+    const painted = inside(world, ({ x, y }) => {
+      if (weighted) return weighted.parts.some((_, i) => ctx.isPointInPath(this.weightedOutline(node.id, weighted.parts, i), x, y, 'evenodd'));
+      const path = commandsPath(this.outline(node));
+      if (style.fill !== null && ctx.isPointInPath(path, x, y, style.fillRule)) return true;
+      if (style.stroke === null || style.strokeWidth <= 0) return false;
+      this.strokeStyle(ctx, style);
+      return ctx.isPointInStroke(path, x, y);
+    });
+    return painted ? [node.id] : null;
+  }
+
   /** Releases scratch backing stores; the target canvas is left to its owner. */
   dispose(): void {
     this.layers.concat(this.scratch).forEach(layer => { layer.width = 0; layer.height = 0; });
@@ -334,13 +384,18 @@ export class CanvasRenderer {
     return `rgba(${mix(0)},${mix(1)},${mix(2)},${(a[3] * left.opacity) + ((b[3] * right.opacity) - (a[3] * left.opacity)) * t})`;
   }
 
+  private weightedOutline(nodeId: string, parts: readonly EvaluatedWeightedPart[], i: number): Path2D {
+    const part = parts[i]!;
+    let outline = outlines.get(part);
+    if (!outline) outlines.set(part, outline = new Path2D(smoothPath(part.contours, index(this.board!).rest.get(nodeId)![i]!)));
+    return outline;
+  }
+
   /** Same smoothed outline and material patches as the editor stage, from the shared frame. */
   private weighted(ctx: Context, node: RuntimePath, world: Affine, alpha: number, parts: readonly EvaluatedWeightedPart[]): void {
     const rest = index(this.board!).rest.get(node.id)!, look = this.frame!.artwork.get(node.id);
     for (const [i, part] of parts.entries()) {
-      const base = rest[i]!;
-      let outline = outlines.get(part);
-      if (!outline) outlines.set(part, outline = new Path2D(smoothPath(part.contours, base)));
+      const base = rest[i]!, outline = this.weightedOutline(node.id, parts, i);
       ctx.save();
       ctx.globalAlpha = alpha * part.opacity;
       setTransform(ctx, world);

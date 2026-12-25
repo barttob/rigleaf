@@ -27,14 +27,25 @@ export interface StateGraph {
 }
 /** Runs beside the main states. Its clips replace only the channels they animate. */
 export interface StateLayer extends StateGraph { readonly name: string }
+export const POINTER_EVENTS = ['enter', 'leave', 'press', 'release', 'click'] as const;
+/** Sends an input when the pointer (mouse, pen or finger) does something to a layer. */
+export interface PointerAction {
+  /** Layer ID; a group stands for everything in it. Null is the whole artboard. */
+  readonly node: string | null;
+  /** `release` follows every press on the layer, wherever it ends; `click` only one that ends on the layer. */
+  readonly on: typeof POINTER_EVENTS[number];
+  readonly send: { readonly kind: 'trigger'; readonly input: string } | { readonly kind: 'toggle'; readonly input: string; readonly value: boolean | 'flip' };
+}
 export interface StateMachine extends StateGraph {
   /** Shared by all layers. */
   readonly inputs: readonly StateInput[];
   /** Bottom to top, all above the main states. */
   readonly layers?: readonly StateLayer[];
+  /** Every action that applies is sent, in this order. */
+  readonly pointers?: readonly PointerAction[];
 }
 
-export const STATE_MACHINE_LIMITS = Object.freeze({ inputs: 64, states: 64, transitions: 256, layers: 16, name: 160, duration: 60 });
+export const STATE_MACHINE_LIMITS = Object.freeze({ inputs: 64, states: 64, transitions: 256, layers: 16, pointers: 128, name: 160, duration: 60 });
 
 /** Change the main states and every layer alike. */
 export function mapGraphs(machine: StateMachine, change: (graph: StateGraph) => StateGraph): StateMachine {
@@ -51,12 +62,12 @@ function uniqueNames(items: readonly { readonly name: string }[], what: string):
   return used;
 }
 /** Throws the first problem in words for the person editing. */
-export function validateStateMachine(machine: StateMachine, clipIds: ReadonlySet<string>): void {
-  const limited = (key: 'inputs' | 'states' | 'transitions' | 'layers', count: number): void => {
-    if (count > STATE_MACHINE_LIMITS[key]) throw new Error(`A state machine can have up to ${STATE_MACHINE_LIMITS[key]} ${key}`);
+export function validateStateMachine(machine: StateMachine, clipIds: ReadonlySet<string>, nodes: { has(id: string): boolean }): void {
+  const limited = (key: 'inputs' | 'states' | 'transitions' | 'layers' | 'pointers', count: number): void => {
+    if (count > STATE_MACHINE_LIMITS[key]) throw new Error(`A state machine can have up to ${STATE_MACHINE_LIMITS[key]} ${key === 'pointers' ? 'pointer actions' : key}`);
   };
-  const { inputs, layers = [] } = machine, kinds = new Map(inputs.map(input => [input.name, input.kind]));
-  limited('inputs', inputs.length); limited('layers', layers.length);
+  const { inputs, layers = [], pointers = [] } = machine, kinds = new Map(inputs.map(input => [input.name, input.kind]));
+  limited('inputs', inputs.length); limited('layers', layers.length); limited('pointers', pointers.length);
   uniqueNames(inputs, 'Input'); uniqueNames(layers, 'Layer');
   for (const { initial, states, transitions } of [machine, ...layers]) {
     limited('states', states.length); limited('transitions', transitions.length);
@@ -69,6 +80,10 @@ export function validateStateMachine(machine: StateMachine, clipIds: ReadonlySet
       if (when.kind === 'toggle' && from === to) throw new Error(`“${to}” cannot lead back to itself while “${when.input}” stays ${when.value ? 'on' : 'off'}`);
       if (!Number.isFinite(duration) || duration < 0 || duration > STATE_MACHINE_LIMITS.duration) throw new Error(`Transition times must be within 0–${STATE_MACHINE_LIMITS.duration} seconds`);
     }
+  }
+  for (const { node, send } of pointers) {
+    if (node !== null && !nodes.has(node)) throw new Error(`A pointer action uses the unknown layer ${node}`);
+    if (kinds.get(send.input) !== send.kind) throw new Error(`A pointer action uses the unknown ${send.kind} “${send.input}”`);
   }
 }
 
