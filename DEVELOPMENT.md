@@ -553,14 +553,13 @@ Cross-engine playback, including SVG inside `<img>`, is recorded in step 20 belo
 - **Tolerance:** the largest distance between both outlines, checked at four points per sample in every frame, including coordinate rounding and the artwork's scale. `BakeFidelity.outlineDeviation` reports it; the Export window shows it as **Bending outlines**. It comes on top of the interpolation error.
 - **Less repetition:** relative path commands, nine significant digits for transforms, no transform parts that stay neutral, and no samples inside a held value (such elements have key times of their own).
 
-Tuning fork example, 30/s, precision 2, tolerance 0.125 of 1254 units:
+Teapot from `examples/kitchen/`, 30/s, precision 2, tolerance 0.1 of 1000 units. All three clips bend the spout:
 
 | Clip | Full | Compact | Full, gzip | Compact, gzip |
 | --- | --- | --- | --- | --- |
-| Strike (bends) | 5,819 KB | 299 KB | 2,107 KB | 88 KB |
-| Happy Walk (bends) | 3,104 KB | 185 KB | 1,202 KB | 62 KB |
-| Idle | 253 KB | 79 KB | 40 KB | 5 KB |
-| Jump | 169 KB | 33 KB | 34 KB | 6 KB |
+| Idle | 3,120 KB | 250 KB | 1,168 KB | 85 KB |
+| Simmer | 1,186 KB | 110 KB | 433 KB | 37 KB |
+| Whistle | 2,372 KB | 231 KB | 827 KB | 74 KB |
 
 ### Adaptive sampling results
 
@@ -830,7 +829,7 @@ Static local clipping is supported by **import and the editor**, not by the defo
 Static local linear gradients are supported by **import/editor display, rigid attachments, and weighted deformation**, not production export. Definitions and stops are normalized into scene data; fill/stroke references resolve only validated local IDs and render with instance-unique DOM IDs. Weighted bindings capture the rest material frame and transport gradient paint with the mesh. External/data URLs, gradient inheritance/references, and unsupported gradient features reject rather than fetching resources or substituting a solid color. Static clipping remains import/display-only, so a clipped ancestor still prevents weighted binding.
 
 
-Inkscape `label` and `groupmode` metadata are accepted only in `http://www.inkscape.org/namespaces/inkscape`, independent of the chosen XML prefix. Labels supply readable node names after explicit accessibility/title labels. They are never inserted as markup. `fixtures/tuning-fork-layered.svg` preserves the supplied layered character as a regression case for pupil/tongue clipping and layer metadata.
+Inkscape `label` and `groupmode` metadata are accepted only in `http://www.inkscape.org/namespaces/inkscape`, independent of the chosen XML prefix. Labels supply readable node names after explicit accessibility/title labels. They are never inserted as markup. `examples/kitchen/art/teapot.svg` is the regression case for pupil/tongue clipping; the editor test adds layer metadata to it.
 
 ### Explicit limitations and safety
 
