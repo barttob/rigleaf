@@ -607,11 +607,20 @@ span.timeline-graph-key-0,span.timeline-graph-key-1,span.timeline-graph-key-2,sp
 .assistant-changes summary { cursor: pointer; color: var(--color-warning); }
 .assistant-changes details ul { margin: 0; padding-left: var(--space-4); }
 @media (max-width: 860px) {
-  .assistant-dialog[open] { display: block; }
+  /* The whole window scrolls, below its title bar. */
+  .assistant-dialog[open] { display: block; scroll-padding-top: var(--toolbar-height); }
+  .assistant-heading { position: sticky; top: 0; z-index: 1; background: var(--color-chrome); }
+  .assistant-changes { scroll-margin-bottom: var(--space-3); }
   .assistant-layout { grid-template-columns: minmax(0,1fr); }
   .assistant-preview { margin-left: var(--space-2); }
   .assistant-log { min-height: var(--assistant-preview-min-height); max-height: 40vh; }
   .assistant-canvas-frame { flex: none; height: 50vh; }
+}
+
+/* Playback on one row, the clip and its speed on the next. */
+@media (max-width: 480px) {
+  .assistant-transport .action-divider { display: none; }
+  #assistant-clip { flex: 1 0 60%; }
 }
 
 /* ---------- Context menu ---------- */

@@ -92,6 +92,7 @@ test('sign in, upload, ask, preview, choose, apply and undo', { timeout: 120_000
       return false;
     });
     assert.equal(await dot(), true);
+    await page.waitForTimeout(300); // the Play button fades to its paused color
     await page.screenshot({ path: '.proof/assistant.png' });
     await page.locator('#assistant-original').check();
     await page.waitForFunction(() => (document.querySelector('#assistant-clip') as HTMLSelectElement).options.length === 1);
@@ -125,6 +126,44 @@ test('sign in, upload, ask, preview, choose, apply and undo', { timeout: 120_000
     await page.reload();
     await page.locator('#status', { hasText: 'Recovered' }).waitFor();
     assert.ok((await stageFill(page)).includes('#1188ff'));
+  });
+});
+
+test('in a narrow window the title bar stays, and an answer brings its changes into view unless the next message is begun', { timeout: 60_000 }, async () => {
+  const add = (name: string): string => block('Added it.', '~700', `{"do":"add","name":"${name}","svg":"<circle cx='20' cy='20' r='9' fill='#aa00cc'/>"}`);
+  await withEditor([add('one'), add('two'), 'Only words.'], undefined, async page => {
+    await page.locator('#svg-file').setInputFiles(ART);
+    await page.locator('#stage-host svg').first().waitFor();
+    await page.locator('#assistant-open').click();
+    await page.locator('#assistant-account-text').getByText('Signed in to Claude').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const dialog = page.locator('#assistant-dialog'), rows = page.locator('#assistant-change-list > li');
+    const scrolled = (): Promise<number> => dialog.evaluate(item => item.scrollTop);
+    /** Whether something can really be clicked: in view and not covered. */
+    const reachable = (id: string): Promise<boolean> => page.locator(id).evaluate(item => {
+      const box = item.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return hit !== null && item.contains(hit);
+    });
+    assert.equal(await reachable('#assistant-apply'), false);
+    await ask(page, 'Add a dot');
+    await rows.nth(0).waitFor(); await idle(page);
+    await page.waitForTimeout(800);
+    assert.equal(await reachable('#assistant-apply'), true);
+    assert.equal(await reachable('#assistant-close'), true, 'The title bar stays while the window scrolls');
+    await page.screenshot({ path: '.proof/assistant-narrow.png' });
+
+    await dialog.evaluate(item => { item.scrollTop = 0; });
+    await ask(page, 'Another one');
+    await page.locator('#assistant-send', { hasText: 'Stop' }).waitFor();
+    await page.locator('#assistant-prompt').fill('And then');
+    await rows.nth(1).waitFor(); await idle(page);
+    await page.waitForTimeout(800);
+    assert.equal(await scrolled(), 0);
+
+    await ask(page, 'Just a question');
+    await page.locator('#assistant-log').getByText('Only words.').waitFor(); await idle(page);
+    await page.waitForTimeout(800);
+    assert.equal(await scrolled(), 0, 'An answer without changes stays in view');
   });
 });
 

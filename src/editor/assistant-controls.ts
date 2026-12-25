@@ -208,15 +208,19 @@ export class AssistantControls {
     if (element<HTMLButtonElement>('assistant-send').disabled || !text) return;
     this.prompt.value = '';
     this.message('user', text);
-    const first = this.items.length, answered = await this.ask(text);
+    const before = new Set(this.items), first = this.items.length, answered = await this.ask(text);
     if (answered === 'failed') { if (!this.prompt.value) this.prompt.value = text; this.renderAccount(); return; }
     const refused = this.items.slice(first).filter(item => item.result.problem !== null);
-    if (answered !== 'done' || !refused.length) return;
-    // Names and joints are easy to get slightly wrong, so the model gets one chance to correct what was refused.
-    this.items = this.items.filter(item => !refused.includes(item));
-    this.rebuild();
-    this.note(`Correcting ${refused.length === 1 ? 'a change' : `${refused.length} changes`} that did not fit the artwork…`);
-    await this.ask(`These changes were refused. Send corrected versions of only these:\n${refused.map(item => `${JSON.stringify(item.value)}\nReason: ${item.result.problem}`).join('\n\n')}`);
+    if (answered === 'done' && refused.length) {
+      // Names and joints are easy to get slightly wrong, so the model gets one chance to correct what was refused.
+      this.items = this.items.filter(item => !refused.includes(item));
+      this.rebuild();
+      this.note(`Correcting ${refused.length === 1 ? 'a change' : `${refused.length} changes`} that did not fit the artwork…`);
+      await this.ask(`These changes were refused. Send corrected versions of only these:\n${refused.map(item => `${JSON.stringify(item.value)}\nReason: ${item.result.problem}`).join('\n\n')}`);
+    }
+    // In a narrow window the changes are below the chat. Someone already writing the next message stays there.
+    if (!this.prompt.value && this.items.some(item => !before.has(item))) element('assistant-changes').scrollIntoView({
+      block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
   /** One request. Changes appear in the preview as soon as each has arrived. */
   private async ask(request: string): Promise<'done' | 'stopped' | 'failed'> {
