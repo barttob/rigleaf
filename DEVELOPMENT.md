@@ -626,6 +626,16 @@ The RGB share between samples comes from interpolated edges inside opaque overla
 
 Not verified: Safari itself, Firefox for Android, and physical mobile devices. WebKit is Playwright's WebKit build on Windows, and mobile rows use Playwright device emulation (viewport, DPR, touch and user agent), not real hardware or mobile GPUs. Firefox has no Playwright mobile emulation. Record those results here when they are run.
 
+### Testing on real devices
+
+```sh
+npm run device-test
+```
+
+This prints an address for phones and computers on the same Wi-Fi. The page shows placed buttons, the weighted arm and both kinds of SVG embedding, measures playback, and has a checklist with steps for touch, scrolling, rotation, zoom, app switching and reduced motion. **Send results** saves the answers, browser version and measurements to `.proof/device-results/` on the computer. If nothing arrives, allow Node.js through the computer's firewall for private networks.
+
+While it runs, the page is visible to everyone on that network; no other project file is. `.proof/device-test.html` is the same page as a single file for hosting elsewhere. There it shows the results as text to copy. Record outcomes here only from actual devices; `tests/device-test.browser.test.ts` checks the page itself in emulation.
+
 ### Embedding several SVGs on one page
 
 Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two exports with the same prefix duplicates IDs (invalid HTML), and `url(#…)` references for clips and gradients resolve to whichever definition comes first. For different exports this draws the wrong clips and gradients. Give each inline copy a distinct `idPrefix` (as the test does), or embed the files with `<img>`/`<picture>`, which isolates each document. The editor Export window always uses the default prefix, so prefer `<img>`/`<picture>` for several editor exports on one page.

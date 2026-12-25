@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Riglf device test</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0 auto; padding: 16px; max-width: 640px; font: 16px/1.45 system-ui, sans-serif; }
+    h1 { font-size: 24px; margin: 0 0 8px; } h2 { font-size: 19px; margin: 32px 0 8px; } h3 { font-size: 16px; margin: 0; }
+    p { margin: 6px 0; }
+    canvas, .baked { display: block; width: 100%; border: 1px solid #8886; border-radius: 8px; box-sizing: border-box; background: #fff; }
+    #buttons { aspect-ratio: 320 / 120; } #arm { aspect-ratio: 320 / 240; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .pair svg, .pair img { display: block; width: 100%; height: auto; }
+    button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #8888; margin: 8px 8px 0 0; }
+    input[type=text], textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #8888; margin-top: 8px; }
+    textarea { height: 200px; font: 12px ui-monospace, monospace; }
+    #list { list-style: none; margin: 0; padding: 0; } .check { border-top: 1px solid #8885; padding: 14px 0; }
+    .options { display: flex; gap: 8px; margin-top: 8px; } .options label { flex: 1; display: flex; gap: 8px; align-items: center; justify-content: center; padding: 10px 4px; border: 1px solid #8888; border-radius: 8px; }
+    .options label:has(:checked) { border-color: #2a7de1; box-shadow: inset 0 0 0 1px #2a7de1; }
+    .value { font-variant-numeric: tabular-nums; } #errors { color: #c22; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Riglf device test</h1>
+  <p>Try the animations, answer the checklist below them, then send the results. Skip what your device cannot do.</p>
+  <p id="errors" role="alert"></p>
+
+  <h2>Buttons</h2>
+  <canvas id="buttons" aria-label="Three animated buttons"></canvas>
+  <p id="clicks" class="value">Button 1: 0 · Button 2: 0 · Button 3: 0</p>
+  <p id="presses" class="value">Presses 0, releases 0</p>
+
+  <h2>Arm</h2>
+  <canvas id="arm" aria-label="Bending arm"></canvas>
+  <p id="motion"></p>
+  <button id="play" type="button">Play / pause</button><button id="measure" type="button">Measure speed</button>
+  <p id="speed" class="value" role="status"></p>
+
+  <h2>SVG export</h2>
+  <div class="pair"><div class="baked" id="svg-inline"><!--SVG--></div><div class="baked"><img alt="Bending arm" src="SVG_URL"></div></div>
+  <p>Left: SVG in the page. Right: the same file as an image.</p>
+
+  <h2>Checklist</h2>
+  <p id="progress" class="value"></p>
+  <ol id="list"></ol>
+
+  <h2>Results</h2>
+  <label>Device and browser, such as “iPhone 15, iOS 19, Safari”<input id="device" type="text" maxlength="200"></label>
+  <button id="send" type="button">Send results</button><button id="reset" type="button">Clear answers</button>
+  <p id="status" role="status"></p>
+  <textarea id="output" aria-label="Results" readonly hidden></textarea>
+  <!--DATA-->
+</body>
+</html>
