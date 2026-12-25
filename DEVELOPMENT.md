@@ -657,7 +657,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 ### Measured performance
 
-`node --test tests/performance.browser.test.ts` (in `test:browser`) measures first, then checks the budgets below, and writes `.proof/performance.json`. Reference machine: Intel Core i5-14600K (20 threads), 32 GiB, Windows 11 (10.0.26300), Node 24.21, Playwright 1.65.2. Mobile rows are Playwright device emulation; the Pixel 7 row adds Chromium's 4× CPU throttling as a rough mid-range phone stand-in. No physical phone has been measured.
+`node --test tests/performance.browser.test.ts` (last in `test:browser`, by itself, so that other tests do not slow it down) measures first, then checks the budgets below, and writes `.proof/performance.json`. Reference machine: Intel Core i5-14600K (20 threads), 32 GiB, Windows 11 (10.0.26300), Node 24.21, Playwright 1.65.2. Mobile rows are Playwright device emulation; the Pixel 7 row adds Chromium's 4× CPU throttling as a rough mid-range phone stand-in. No physical phone has been measured.
 
 **Sizes:**
 
