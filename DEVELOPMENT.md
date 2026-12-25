@@ -711,14 +711,14 @@ The player build drops Clipper (≈99.5 KB minified), which the shared geometry 
 
 | Profile | Load (ms) | Arm frame (ms) | 17-arm frame (ms) |
 | --- | --- | --- | --- |
-| Chromium 159 desktop 1× | 9.8 | 0.15 (0.4) | 2.17 (2.6) |
-| Chromium 159 desktop 2× | 10.2 | 0.18 (0.4) | 2.13 (2.6) |
-| Chromium 159 Pixel 7 emulation, CPU 4× | 44.6 | 0.75 (1.6) | 7.16 (14.3) |
-| Firefox 159 desktop | 11 | 0.46 (2) | 3.08 (5) |
-| WebKit 27.2 desktop | 22 | 0.38 (1) | 3.61 (5) |
-| WebKit 27.2 iPhone 14 emulation | 22 | 0.38 (1) | 3.60 (5) |
+| Chromium 159 desktop 1× | 9.9 | 0.12 (0.2) | 1.20 (1.6) |
+| Chromium 159 desktop 2× | 10.1 | 0.12 (0.3) | 1.19 (1.5) |
+| Chromium 159 Pixel 7 emulation, CPU 4× | 46.1 | 0.67 (1.1) | 5.87 (7.4) |
+| Firefox 159 desktop | 6 | 0.30 (1) | 1.74 (3) |
+| WebKit 27.2 desktop | 21 | 0.19 (1) | 1.73 (2) |
+| WebKit 27.2 iPhone 14 emulation | 22 | 0.21 (1) | 1.80 (2) |
 
-Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets, set after measuring: load ≤ 100 ms, arm frame ≤ 1 ms and 17-arm frame ≤ 8 ms on desktop, and arm frame ≤ 3 ms on the throttled Pixel 7 profile. They are regression alarms with at least twice the measured values, not promises for any device.
+Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets, set after measuring: load ≤ 100 ms, arm frame ≤ 1 ms and 17-arm frame ≤ 8 ms on desktop, and arm frame ≤ 3 ms on the throttled Pixel 7 profile. They are regression alarms with at least three times the measured values, not promises for any device.
 
 ### Release acceptance
 
