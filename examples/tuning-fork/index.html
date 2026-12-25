@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tuning fork · animation that follows the page</title>
+  <style>
+    :root { --ink: #084536; --muted: #4d7468; --line: #cfe6dc; --leaf: #218865; --paper: #f4fbf7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 1040px; margin: 0 auto; padding: 32px 20px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+    h1 { margin: 0 0 4px; font-size: 28px; line-height: 1.2; }
+    p { margin: 0; color: var(--muted); }
+    .hero { position: sticky; top: 24px; text-align: center; }
+    .stage { position: relative; aspect-ratio: 1; }
+    .stage > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+    /* The still picture shows until the first frame, or if loading fails. */
+    .stage[data-ready] img { visibility: hidden; }
+    .panel { display: grid; gap: 14px; margin-top: 24px; }
+    .card, details, form { display: block; padding: 16px 18px; background: #fff; border: 1px solid var(--line); border-radius: 14px; color: inherit; text-decoration: none; }
+    .card:hover, .card:focus-visible { border-color: var(--leaf); }
+    strong, summary { font-weight: 600; }
+    summary { cursor: pointer; }
+    small { display: block; color: var(--muted); }
+    button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 10px; background: var(--leaf); color: #fff; cursor: pointer; }
+    button:hover { background: #1a6f52; }
+    :focus-visible { outline: 3px solid #6be2a9; outline-offset: 2px; }
+    .row { display: flex; gap: 8px; margin: 8px 0 4px; }
+    input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; }
+    input[aria-invalid="true"] { border-color: #c2413a; }
+    #form-note { min-height: 1.5em; font-size: 14px; }
+    @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); gap: 16px; } .hero { position: static; max-width: 340px; margin: 0 auto; } }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero">
+      <div class="stage" id="stage">
+        <img src="./poster.svg" alt="">
+        <canvas id="fork" role="img" aria-label="A cheerful green tuning fork"></canvas>
+      </div>
+      <p>Now playing: <strong id="state">loading…</strong></p>
+    </section>
+
+    <section>
+      <h1>It reacts to the page</h1>
+      <p>Each element below only reports what happened. The blending is set up in the animation itself.</p>
+      <div class="panel">
+        <a class="card" id="card" href="#card"><strong>Hover over me</strong><small>Walks for as long as you stay here</small></a>
+        <details id="menu"><summary>Open this menu</summary><small>Also walks, until you close it again</small></details>
+        <div class="card"><button id="buy" type="button">Add to cart</button> <small>Jumps once, then picks up where the page is</small></div>
+        <form id="form" novalidate>
+          <label for="email"><strong>Newsletter</strong></label>
+          <div class="row"><input id="email" type="email" required placeholder="you@example.com" aria-describedby="form-note"><button>Join</button></div>
+          <p id="form-note" role="status">A wrong address gives it a shock, a good one makes it jump.</p>
+        </form>
+        <p>You can also click the character itself.</p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    // On your own site: copy packages/player/dist/ next to this page as riglf-player/ and import './riglf-player/index.js'.
+    import { AnimationPlayer } from '../../packages/player/dist/index.js';
+
+    const $ = id => document.getElementById(id);
+    try {
+      // No `clip` option: that is what lets the animation's own states run.
+      const player = await AnimationPlayer.load({ canvas: $('fork'), src: './tuning-fork.riglf.json' });
+      $('stage').dataset.ready = '';
+      $('state').textContent = player.state;
+      player.on('stateChange', event => { $('state').textContent = event.state; });
+
+      // An on/off input follows the state of elements. Two elements share it here, so it is worked out in one place.
+      const card = $('card'), menu = $('menu');
+      const update = () => player.setInput('walking', card.matches(':hover, :focus-visible') || menu.open);
+      for (const type of ['mouseenter', 'mouseleave', 'focus', 'blur']) card.addEventListener(type, update);
+      menu.addEventListener('toggle', update);
+      card.addEventListener('click', event => event.preventDefault());
+      update();
+
+      // Triggers are for things that happen once.
+      $('buy').addEventListener('click', () => player.fire('jump'));
+      $('form').addEventListener('submit', event => {
+        event.preventDefault();
+        const valid = $('email').checkValidity();
+        $('email').setAttribute('aria-invalid', String(!valid));
+        $('form-note').textContent = valid ? 'Welcome! (This demo sends nothing.)' : 'That address does not look right.';
+        player.fire(valid ? 'jump' : 'strike');
+      });
+    } catch (error) {
+      // The still picture stays in place.
+      $('state').textContent = 'the still picture';
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

@@ -85,6 +85,7 @@ button.onclick = () => player.fire('jump');   // trigger
 player.on('stateChange', e => console.log(e.from, '→', e.state));
 ```
 
+- `examples/tuning-fork/index.html` is a complete page: hovering, an open menu, a button, a form and a click on the character each change the state.
 - A state machine can have layers with states of their own, which react to the same inputs. `player.state` is the main state, `player.stateOf('Face')` a layer's, and `stateChange` names the layer (null for the main states). Clips from `playLayer` go above them.
 - Each state sets its own clip and looping, so `load`'s `loop` option does not apply. `player.inputs` lists the inputs with their current values.
 - A trigger acts only if the current state has a transition for it at that moment; it is not remembered. An on/off input keeps its value and also counts when a state is entered later.

@@ -6,7 +6,7 @@ import { decodeRuntimeAsset } from '../src/runtime/asset.ts';
 import { packagePlayer } from './package-player.ts';
 
 export interface PlayerServer { readonly url: string; close(): Promise<void> }
-/** Serves the player page (/player/) and the examples (/examples/html/, /examples/react/, /examples/svg/).
+/** Serves the player page (/player/) and the examples (/examples/html/, /examples/react/, /examples/svg/, /examples/tuning-fork/).
  * Builds packages/player first and writes the example arm asset, its baked SVG and poster to .proof/. */
 export async function startPlayerServer(port = 0): Promise<PlayerServer> {
   await mkdir('.proof', { recursive: true });
