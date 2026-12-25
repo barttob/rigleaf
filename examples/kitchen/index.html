@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kitchen friends · Riglf example</title>
+  <style>
+    :root { --ink: #3b2a4a; --muted: #6f6079; --line: #eadfd6; --paper: #fffaf4; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 48px; }
+    h1 { margin: 0; font-size: 30px; line-height: 1.2; }
+    h2 { margin: 0; font-size: 19px; }
+    p { margin: 4px 0 0; color: var(--muted); }
+    .stage { position: relative; }
+    .stage > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+    /* The still picture shows until the first frame, or if loading fails. */
+    .stage[data-ready] img { visibility: hidden; }
+    .scene { aspect-ratio: 16 / 9; margin-top: 20px; border-radius: 24px; overflow: hidden; }
+    .cast { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; margin-top: 28px; }
+    article { display: flex; flex-direction: column; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 20px; }
+    article .stage { aspect-ratio: 1; margin-bottom: 14px; border-radius: 14px; background: var(--tint); }
+    article p { flex: 1; font-size: 15px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    button { font: inherit; font-size: 15px; font-weight: 600; padding: 9px 16px; border: 0; border-radius: 10px; background: var(--accent, var(--ink)); color: #fff; cursor: pointer; }
+    button:hover { filter: brightness(1.12); }
+    button[aria-pressed] { background: #fff; color: var(--accent, var(--ink)); box-shadow: inset 0 0 0 2px currentColor; }
+    button[aria-pressed="true"] { background: var(--accent, var(--ink)); color: #fff; }
+    button:disabled { opacity: .5; cursor: default; filter: none; }
+    :focus-visible { outline: 3px solid #f3ab35; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Kitchen friends</h1>
+    <p id="intro">Click the window for day or night, or anyone on the table.</p>
+    <div class="stage scene" data-artboard="Kitchen">
+      <img src="./kitchen-poster.svg" alt="">
+      <canvas role="img" aria-label="A teapot, an alarm clock, a flower and a toaster on a kitchen table"></canvas>
+    </div>
+    <div class="row">
+      <button type="button" data-fire="party" data-for="Kitchen">Everyone at once</button>
+      <button type="button" data-toggle="day" data-for="Kitchen" aria-pressed="true">Daylight</button>
+    </div>
+
+    <section class="cast" aria-label="The characters">
+      <article style="--tint: #fff0ea; --accent: #b9452e">
+        <div class="stage" data-artboard="Teapot"><img src="./teapot-poster.svg" alt=""><canvas role="img" aria-label="A cheerful teapot"></canvas></div>
+        <h2>Teapot</h2>
+        <p>The spout bends across three bones. Heat changes the colors, and the mouth turns into a whistle.</p>
+        <div class="row"><button type="button" data-fire="whistle">Whistle</button><button type="button" data-toggle="hot" aria-pressed="false">Heat</button></div>
+      </article>
+      <article style="--tint: #eaf5ff; --accent: #2766ab">
+        <div class="stage" data-artboard="Clock"><img src="./clock-poster.svg" alt=""><canvas role="img" aria-label="An alarm clock with legs"></canvas></div>
+        <h2>Alarm clock</h2>
+        <p>Knees follow the feet with inverse kinematics. Blinking runs on a layer of its own, whatever the legs do.</p>
+        <div class="row"><button type="button" data-fire="ring">Ring</button><button type="button" data-toggle="walking" aria-pressed="false">Walk</button></div>
+      </article>
+      <article style="--tint: #f3eeff; --accent: #6443b8">
+        <div class="stage" data-artboard="Flower"><img src="./flower-poster.svg" alt=""><canvas role="img" aria-label="A flower in a smiling pot"></canvas></div>
+        <h2>Flower</h2>
+        <p>Every petal changes shape to close into a bud. Click the pot to put it to sleep, or the flower to dance.</p>
+        <div class="row"><button type="button" data-fire="dance">Dance</button><button type="button" data-toggle="awake" aria-pressed="true">Awake</button></div>
+      </article>
+      <article style="--tint: #fff6dd; --accent: #8f5410">
+        <div class="stage" data-artboard="Toaster"><img src="./toaster-poster.svg" alt=""><canvas role="img" aria-label="A toaster with a slice of toast"></canvas></div>
+        <h2>Toaster</h2>
+        <p>The toast is an animation inside this one. It leaves from behind the toaster and lands in front of it.</p>
+        <div class="row"><button type="button" data-fire="pop">Pop</button><button type="button" data-toggle="toasting" aria-pressed="false">Toast</button></div>
+      </article>
+    </section>
+  </main>
+
+  <script type="module">
+    // On your own site: copy packages/player/dist/ next to this page as riglf-player/ and import './riglf-player/index.js'.
+    import { AnimationPlayer, decodeRuntimeAsset } from '../../packages/player/dist/index.js';
+
+    const buttons = [...document.querySelectorAll('button')];
+    for (const button of buttons) button.disabled = true;
+    try {
+      // One file holds every artboard, so it is loaded once and shared by all players.
+      const response = await fetch('./kitchen.riglf.json');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const asset = decodeRuntimeAsset(await response.text());
+      await Promise.all([...document.querySelectorAll('.stage')].map(async stage => {
+        const { artboard: name } = stage.dataset;
+        // No `clip` option: that is what lets the animation's own states run.
+        const player = await AnimationPlayer.load({ canvas: stage.querySelector('canvas'), asset, artboard: asset.artboards.find(board => board.name === name).id });
+        stage.dataset.ready = '';
+        const own = buttons.filter(button => (button.dataset.for ?? button.closest('article')?.querySelector('.stage').dataset.artboard) === name);
+        for (const button of own) {
+          const { fire, toggle } = button.dataset;
+          button.disabled = false;
+          button.addEventListener('click', () => fire ? player.fire(fire) : player.setInput(toggle, button.getAttribute('aria-pressed') !== 'true'));
+        }
+        // Clicks and hovering on the canvas change the same inputs, so the buttons follow the player.
+        player.on('input', event => own.find(button => button.dataset.toggle === event.input)?.setAttribute('aria-pressed', String(event.value)));
+      }));
+    } catch (error) {
+      // The still pictures stay in place.
+      document.getElementById('intro').textContent = 'The animation could not be loaded, so these are still pictures.';
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

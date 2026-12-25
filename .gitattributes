@@ -1,2 +1,4 @@
 # Generated demo assets are compared byte-for-byte with their generator (tests/demo-assets.test.ts).
 examples/assets/* -text
+# The example project embeds its drawings, so their line endings matter too (tests/editor-example.browser.test.ts).
+examples/kitchen/** -text

@@ -1763,14 +1763,14 @@ async function openRecent(id: string): Promise<void> {
   } catch (error) { projectError(error); }
   finally { setFileBusy(false); }
 }
-/** Bundled example: every test_assets character with its rig guide and an Idle clip (scripts/example-characters.ts). */
-const EXAMPLE_PROJECT_URL = new URL('../examples/assets/characters.riglf-project.json',location.href);
+/** Bundled example: a kitchen scene and the characters placed in it (scripts/example-kitchen.ts). */
+const EXAMPLE_PROJECT_URL = new URL('../examples/kitchen/kitchen.riglf-project.json',location.href);
 async function openExample(): Promise<void> {
   stage.cancelInteractions(); timeline.cancelInteractions();
   if (timeline.hasPreview && !await timeline.resolvePreview()) return;
   if (!prepareProjectAction()) return;
   recoveryObsolete = true;
-  setFileBusy(true); status.textContent = 'Opening example characters…';
+  setFileBusy(true); status.textContent = 'Opening the example…';
   try {
     const response = await fetch(EXAMPLE_PROJECT_URL);
     if (!response.ok) throw new Error(`Example project could not be loaded (HTTP ${response.status}).`);

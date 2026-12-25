@@ -118,42 +118,24 @@ The guides use `format: "riglf-rig-guide"`, `version: 1`, `coordinate_system: "s
 
 Rig guides are untrusted JSON: malformed/version-mismatched files, cycles, missing parents, ambiguous/missing artwork targets, incompatible character/viewBox coordinates, invalid endpoints, and resource-limit violations reject atomically. Import never mounts source metadata as markup.
 
-### Example characters project
+### Example project
 
-In the **Projects** window (click the Riglf logo), **Example characters**, or **Open example** on the empty canvas, opens `examples/assets/characters.riglf-project.json`. It has one artboard for each of the 12 `test_assets/characters`. Each is rigged and has two clips: a looping **Idle** and a one-shot **Action** with clip events. The file is checked by the project codec like any opened file, and each board is fitted to the window once. Edits are autosaved as a new local project, so the committed example never changes.
+In the **Projects** window (click the Riglf logo), **Example: Kitchen friends**, or **Open example** on the empty canvas, opens `examples/kitchen/kitchen.riglf-project.json`. The file is checked by the project codec like any opened file, and each board is fitted to the window once. Edits are autosaved as a new local project, so the committed example never changes.
 
-`npm run demo:characters` (`scripts/example-characters.ts`) rebuilds it in Chromium, using the same document commands as the editor:
-1. Import the SVG.
-2. **Import rig** with the matching guide.
-3. Bind the art the guide left unbound, strictly per limb, using an explicit per-character plan (`PLANS` in the script). The plan maps an element (for example Ada's `left-arm`, Orbit's `tentacle-3` or Sprout's `tail`) to the bones of that limb only:
-   - a path under that element bends with the limb, using automatic weights restricted to those bones, when it covers two of their midpoints or is roughly as long as the limb;
-   - small details such as suckers and tips, and anything the weighting rejects (e.g. clipped art), attach rigidly to the nearest of those bones;
-   - no other bone influences a limb, so moving one limb never drags or stretches its neighbours;
-   - guide attachments stay as authored, except Momo's whole-artwork-to-root attachment, which is removed so each tentacle follows its own chain;
-   - remaining art (eyes, mantle, face) follows the plan's body bone.
-4. Author **Idle** (a different length per character, 2.6–4 s, so a page of them never moves in unison):
-   - every bone sways on a looping sum of sine waves, sampled into keys that join seamlessly at the loop point;
-   - the phase lags down each chain (follow-through), left and right sides move in opposite phase, and each chain gets its own seeded phase;
-   - tails, tentacles and leaves add a third harmonic, and heads add a second;
-   - the root bobs twice per loop and sways sideways once;
-   - pupils and glints blink twice at irregular times using **stepped** opacity keys on the artwork.
-5. Author **Action** (2.4 s):
-   - an anticipation dip, a fast cubic strike and an overlapping settle;
-   - the first bone of each arm swings wide, and limb chains curl one way, at most about 36° in total per chain;
-   - each chain is delayed by its depth plus a seeded offset;
-   - the root crouches, hops and lands;
-   - clip events `crouch`, `peak` and `land` mark the beats for the JSON player.
-6. Check folds. Every weighted part is evaluated at 65 times per clip, as the player and baker evaluate it. If anything folds, all of that character's motion is scaled by 0.8 and re-authored.
+| Artboard | Shows |
+| --- | --- |
+| Kitchen | Placed artboards that run their own states, connected inputs (`day`, `party`), day and night colors, a clickable window |
+| Teapot | A spout that bends across three bones, colors that heat up, a mouth shape key |
+| Clock | IK legs with planted feet, clip events, a blink layer that runs beside every state |
+| Flower | A bending stem and leaves, petals that close with shape keys, a state machine with sleep and wake transitions |
+| Toaster | A placed artboard that changes its draw order in mid-air, a bending cord |
+| Toast | The slice placed in the toaster |
 
-These bindings are an automatic heuristic for demonstration, not hand-tuned rigs. Sprout shows a static "reduce spacing for smoother curves" sampling note from its automatic binding.
+`npm run player` serves `/examples/kitchen/`, a page that plays all of them from one asset.
 
-`tests/editor-example.browser.test.ts` rebuilds the file and requires it to be byte-identical to the committed one. It also checks that:
-- every bone is animated in both clips, and Action has its events;
-- Idle loop lengths are unique;
-- no weighted part folds at any sampled time;
-- the example opens from the Projects window and a board plays.
+`npm run demo:kitchen` (`scripts/example-kitchen.ts`) rebuilds the project, the player asset and the posters from the drawings in `examples/kitchen/art/`. Rigs and clips use the recipe formats of `ai/RIGGING.md` and `ai/ANIMATION.md`; colors, shape keys, draw order, state machines and placed artboards are added on top. The build fails if any recipe check warns, for example about a fold, an unreachable IK target, a loop that jumps or motion that leaves the picture.
 
-The file is about 3 MB, mostly weighted samples, and each autosave of an edited copy writes that whole snapshot.
+`tests/editor-example.browser.test.ts` requires the committed project and asset to match a fresh build, opens the example from both places in the editor, and drives the page.
 
 ## Rigid binding and rest rebind (step 07)
 
@@ -735,7 +717,7 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
   - Bend loop and adaptive SVGs, a play-once Raise SVG and a poster.
 
   `tests/demo-assets.test.ts` fails if they are stale. `weighted-arm-editor.riglf-project.json` is the project saved by the release acceptance run through the editor UI; open it with **Open**.
-- Player API: `packages/player/README.md`. Examples: `examples/html/`, `examples/react/` and `examples/svg/`, served by `npm run player`.
+- Player API: `packages/player/README.md`. Examples: `examples/kitchen/`, `examples/html/`, `examples/react/` and `examples/svg/`, served by `npm run player`.
 
 ### Known limitations
 

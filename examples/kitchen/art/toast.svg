@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <title>A slice of toast</title>
+  <defs>
+    <clipPath id="Left_Eye_Shape"><ellipse rx="32" ry="35"/></clipPath>
+    <clipPath id="Right_Eye_Shape"><ellipse rx="32" ry="35"/></clipPath>
+    <clipPath id="Mouth_Shape"><path d="M-45 6C-46 -1 -43 -9 -34 -6C-12 3 10 4 32 -3C40 -6 46 -1 45 8C42 40 26 94 -2 97C-30 100 -44 59 -45 6Z"/></clipPath>
+  </defs>
+  <g id="Slice">
+    <path id="Crust" d="M78 22C18 22 0 100 44 130V276C44 300 56 312 80 312H240C264 312 276 300 276 276V130C320 100 302 22 242 22Z" fill="#c97b33"/>
+    <path id="Crumb" d="M84 38C36 38 24 94 60 118V268C60 288 68 296 86 296H224C242 296 250 288 250 268V118C286 94 278 38 230 38Z" fill="#ffe0a3"/>
+    <g id="Face">
+      <ellipse id="Left_Cheek" cx="84" cy="158" rx="17" ry="11.6" transform="rotate(12 84 158)" fill="#ffb08e"/>
+      <ellipse id="Right_Cheek" cx="226" cy="158" rx="17" ry="11.6" transform="rotate(-12 226 158)" fill="#ffb08e"/>
+      <g id="Left_Eye" transform="translate(118 112)">
+          <ellipse id="Left_Eye_White" rx="32" ry="35" fill="#fffef5"/>
+          <g id="Left_Eye_Clip" clip-path="url(#Left_Eye_Shape)">
+            <g id="Left_Pupil">
+              <ellipse id="Left_Iris" cx="3.8" cy="-2" rx="19.2" ry="25.6" transform="rotate(8 3.8 -2)" fill="#54290a"/>
+              <ellipse id="Left_Glint" cx="7.6" cy="-12.6" rx="6.4" ry="7.4" fill="#fffdf8"/>
+            </g>
+          </g>
+        </g>
+      <g id="Right_Eye" transform="translate(194 112)">
+          <ellipse id="Right_Eye_White" rx="32" ry="35" fill="#fffef5"/>
+          <g id="Right_Eye_Clip" clip-path="url(#Right_Eye_Shape)">
+            <g id="Right_Pupil">
+              <ellipse id="Right_Iris" cx="-3.8" cy="-2" rx="19.2" ry="25.6" transform="rotate(8 -3.8 -2)" fill="#54290a"/>
+              <ellipse id="Right_Glint" cx="0" cy="-12.6" rx="6.4" ry="7.4" fill="#fffdf8"/>
+            </g>
+          </g>
+        </g>
+      <path id="Left_Happy" d="M98 120C108 96 128 96 138 120" fill="none" stroke="#54290a" stroke-width="7.5" stroke-linecap="round" opacity="0"/>
+      <path id="Right_Happy" d="M174 120C184 96 204 96 214 120" fill="none" stroke="#54290a" stroke-width="7.5" stroke-linecap="round" opacity="0"/>
+      <g id="Mouth" transform="translate(155 154) scale(0.42)">
+          <path id="Mouth_Cavity" d="M-45 6C-46 -1 -43 -9 -34 -6C-12 3 10 4 32 -3C40 -6 46 -1 45 8C42 40 26 94 -2 97C-30 100 -44 59 -45 6Z" fill="#783c10"/>
+          <g id="Tongue_Clip" clip-path="url(#Mouth_Shape)"><path id="Tongue" d="M-35 60C-27 28 8 14 33 41C29 62 12 89 -4 89C-19 89 -29 74 -35 60Z" fill="#e98a83"/></g>
+        </g>
+    </g>
+  </g>
+</svg>

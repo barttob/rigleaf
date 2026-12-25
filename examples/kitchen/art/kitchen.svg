@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <title>A kitchen table with a window</title>
+  <defs>
+    <clipPath id="Pane_Shape"><path d="M580 60H1020V400H580Z"/></clipPath>
+  </defs>
+  <path id="Wall" d="M0 0H1600V900H0Z" fill="#fdeedd"/>
+  <g id="Window">
+    <path id="Sky" d="M580 60H1020V400H580Z" fill="#bfe6ff"/>
+    <g id="View" clip-path="url(#Pane_Shape)">
+      <path id="Star_1" transform="translate(650 120) scale(1)" d="M0 -12L3 -3L12 0L3 3L0 12L-3 3L-12 0L-3 -3Z" fill="#fff4c9" opacity="0"/>
+      <path id="Star_2" transform="translate(740 190) scale(0.8)" d="M0 -12L3 -3L12 0L3 3L0 12L-3 3L-12 0L-3 -3Z" fill="#fff4c9" opacity="0"/>
+      <path id="Star_3" transform="translate(960 250) scale(1)" d="M0 -12L3 -3L12 0L3 3L0 12L-3 3L-12 0L-3 -3Z" fill="#fff4c9" opacity="0"/>
+      <path id="Star_4" transform="translate(850 110) scale(0.7)" d="M0 -12L3 -3L12 0L3 3L0 12L-3 3L-12 0L-3 -3Z" fill="#fff4c9" opacity="0"/>
+      <g id="Sun" transform="translate(900 160)"><g id="Sun_Rays"><path d="M-7 -78H7L0 -104Z" transform="rotate(0)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(45)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(90)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(135)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(180)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(225)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(270)" fill="#ffd466"/><path d="M-7 -78H7L0 -104Z" transform="rotate(315)" fill="#ffd466"/></g><circle id="Sun_Disc" r="58" fill="#ffc93f"/></g>
+      <path id="Moon" d="M912 88C850 100 836 190 900 222C930 236 962 226 978 206C930 210 890 160 912 88Z" fill="#fff4c9" opacity="0"/>
+      <path id="Cloud_1" d="M640 236C612 236 610 200 640 198C642 164 694 160 706 188C740 178 756 236 722 236Z" fill="#ffffff"/>
+      <path id="Cloud_2" d="M842 286C820 286 818 258 842 256C844 230 884 226 894 248C920 240 932 286 906 286Z" fill="#ffffff"/>
+      <path id="Hill_Back" d="M580 350C680 270 780 290 860 340C920 300 980 290 1040 330V420H580Z" fill="#9adcae"/>
+      <path id="Hill_Front" d="M580 380C700 320 820 400 1040 350V420H580Z" fill="#6cc78f"/>
+    </g>
+    <path id="Frame" fill-rule="evenodd" d="M560 40H1040V420H560ZM584 64V396H788V64ZM812 64V396H1016V64Z" fill="#ffffff"/>
+    <path id="Sill" d="M540 408H1060C1068 408 1072 412 1072 420V432C1072 440 1068 444 1060 444H540C532 444 528 440 528 432V420C528 412 532 408 540 408Z" fill="#f3d9bd"/>
+  </g>
+  <g id="Left_Shelf">
+    <g id="Jar_1"><path d="M110 222H180V282C180 294 174 300 164 300H126C116 300 110 294 110 282Z" fill="#f7b7a3"/><path d="M106 204H184V224H106Z" fill="#d9785c"/></g>
+    <g id="Jar_2"><path d="M214 222H284V282C284 294 278 300 268 300H230C220 300 214 294 214 282Z" fill="#bcd9f5"/><path d="M210 204H288V224H210Z" fill="#5d97d1"/></g>
+    <g id="Jar_3"><path d="M318 222H388V282C388 294 382 300 372 300H334C324 300 318 294 318 282Z" fill="#cdbcf7"/><path d="M314 204H392V224H314Z" fill="#8260dc"/></g>
+    <path id="Left_Board" d="M70 300H430V322H70Z" fill="#dba877"/>
+  </g>
+  <g id="Right_Shelf">
+    <path id="Bowl" d="M1190 250H1310C1306 284 1286 300 1250 300C1214 300 1194 284 1190 250Z" fill="#79c9a4"/>
+    <path id="Mug" d="M1350 236H1420V282C1420 294 1414 300 1404 300H1366C1356 300 1350 294 1350 282Z" fill="#ffcf6b"/>
+    <path id="Mug_Handle" d="M1420 250C1448 248 1448 284 1420 282" fill="none" stroke="#ffcf6b" stroke-width="10"/>
+    <path id="Right_Board" d="M1150 300H1510V322H1150Z" fill="#dba877"/>
+  </g>
+  <path id="Table_Top" d="M0 640H1600V830H0Z" fill="#edc096"/>
+  <path id="Table_Edge" d="M0 830H1600V900H0Z" fill="#cf9764"/>
+</svg>

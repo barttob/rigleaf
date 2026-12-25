@@ -88,7 +88,7 @@ Both exports (JSON player and baked SVG) support solid paint, opacity, static li
 | `npm run package:player` | Build `packages/player/dist` and `types` |
 | `npm run ai` | Inspect, rig or animate from the command line (see [ai/RIGGING.md](ai/RIGGING.md)) |
 | `npm run demo:assets` | Regenerate `examples/assets/` (arm demos) |
-| `npm run demo:characters` | Rebuild the Example characters project (needs Chromium) |
+| `npm run demo:kitchen` | Regenerate the example project in `examples/kitchen/` |
 | `npm run check` | Typecheck, unit tests and browser tests |
 
 Browser tests need Chromium, Firefox and WebKit once: `npx playwright install chromium firefox webkit`.
@@ -121,6 +121,7 @@ fixtures/    Sample SVG files
 - [AGENTS.md](AGENTS.md): guidelines for contributors and coding agents
 - [schemas/](schemas/): JSON Schemas for `riglf-project` (v2, legacy v1) and `riglf-runtime` (v1–v3); the codecs stay authoritative
 - [packages/player/README.md](packages/player/README.md): player API
+- [examples/kitchen/](examples/kitchen/): five original characters and a scene that uses them, as SVG artwork, editable project, player asset and web page. **Open example** in the editor opens it; `npm run player` serves the page at `/examples/kitchen/`
 - [examples/](examples/): plain HTML, React and no-JavaScript SVG examples; `examples/assets/` holds the editable demo projects, runtime JSON, baked SVGs and poster (`npm run demo:assets` regenerates them)
 
 ## Roadmap

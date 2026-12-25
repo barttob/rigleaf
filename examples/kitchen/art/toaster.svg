@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-140 0 1140 1000" width="1140" height="1000">
+  <title>Crumb the toaster</title>
+  <defs>
+    <clipPath id="Left_Eye_Shape"><ellipse rx="74" ry="80"/></clipPath>
+    <clipPath id="Right_Eye_Shape"><ellipse rx="74" ry="80"/></clipPath>
+    <clipPath id="Mouth_Shape"><path d="M-45 6C-46 -1 -43 -9 -34 -6C-12 3 10 4 32 -3C40 -6 46 -1 45 8C42 40 26 94 -2 97C-30 100 -44 59 -45 6Z"/></clipPath>
+  </defs>
+  <ellipse id="Shadow" cx="420" cy="925" rx="350" ry="38.5" fill="#b86e16" opacity=".22"/>
+  <g id="Cord">
+    <path id="Cord_Line" d="M156.6 787.5C153.2 788.4 144.3 790.7 136.1 793C127.8 795.3 116.9 798.8 106.9 801.3C96.9 803.7 85.5 806.6 76.2 807.9C66.9 809.2 58.7 809.7 51.1 809.1C43.6 808.4 37.8 806.4 31.2 804C24.6 801.6 17.9 798.2 11.8 794.6C5.6 790.9 -0.4 786.5 -5.7 782C-11 777.5 -15.7 772.9 -20 767.7C-24.3 762.6 -27.9 757.2 -31.3 751.1C-34.6 745 -37.7 738.1 -40.2 731.3C-42.6 724.5 -44.7 717 -46.2 710C-47.7 703.1 -48.9 696.8 -49 689.8C-49.1 682.7 -48.4 675.7 -47 668C-45.6 660.2 -42.9 651.2 -40.5 643.3C-38.2 635.4 -35 626.9 -32.9 620.3C-30.7 613.8 -28.5 606.7 -27.6 604L-52.4 596C-53.2 598.7 -55.4 605.6 -57.6 612.2C-59.8 618.9 -63 627.4 -65.5 635.9C-68 644.5 -71 654.3 -72.6 663.4C-74.2 672.4 -75.2 681.6 -75 690.2C-74.8 698.9 -73.4 707.1 -71.6 715.4C-69.9 723.7 -67.5 732.1 -64.6 740.2C-61.6 748.3 -58.1 756.4 -54 763.7C-49.9 771.1 -45.3 777.9 -40 784.3C-34.8 790.6 -28.9 796.4 -22.5 801.8C-16.1 807.3 -9 812.5 -1.5 816.9C5.9 821.4 13.9 825.4 22.3 828.4C30.7 831.4 39.3 834.1 48.9 834.9C58.4 835.8 69 835.1 79.7 833.6C90.4 832.2 102.6 829.1 113.1 826.5C123.7 823.9 134.6 820.4 143 818.1C151.4 815.7 160 813.5 163.4 812.5Z" fill="#b86e16"/>
+    <g id="Plug" transform="translate(-40 604) rotate(16)">
+      <path id="Plug_Pins" d="M-20 -58H-10V-24H-20ZM10 -58H20V-24H10Z" fill="#54290a"/>
+      <path id="Plug_Body" d="M-32 -34H32V-14C32 8 18 20 0 20C-18 20 -32 8 -32 -14Z" fill="#efa22d"/>
+    </g>
+  </g>
+  <g id="Toaster">
+    <g id="Left_Foot"><path id="Left_Foot_Shape" transform="translate(300 900) scale(1 1)" d="M10 -110C0 -84 -2 -62 -12 -44C-50 -54 -88 -32 -100 -4C-107 12 -100 20 -80 23C-55 28 -6 26 20 21C40 18 42 6 36 -12L52 -110Z" fill="#b86e16"/></g>
+    <g id="Right_Foot"><path id="Right_Foot_Shape" transform="translate(540 900) scale(-1 1)" d="M10 -110C0 -84 -2 -62 -12 -44C-50 -54 -88 -32 -100 -4C-107 12 -100 20 -80 23C-55 28 -6 26 20 21C40 18 42 6 36 -12L52 -110Z" fill="#b86e16"/></g>
+    <g id="Back">
+      <path id="Back_Rim" d="M236 402H604C652 402 676 430 676 470V520H164V470C164 430 188 402 236 402Z" fill="#efa22d"/>
+      <path id="Slot" d="M262 424H578C598 424 606 434 606 450V500H234V450C234 434 242 424 262 424Z" fill="#7a430d"/>
+    </g>
+    <g id="Toast" transform="translate(268 268) scale(.95)"><path id="Toast_Placeholder" d="M44 22H276V312H44Z" fill="#ffe0a3"/></g>
+    <g id="Front">
+      <g id="Lever"><path id="Lever_Arm" d="M690 566H752V588H690Z" fill="#b86e16"/><path id="Lever_Knob" d="M746 548H772C784 548 790 554 790 566V588C790 600 784 606 772 606H746C734 606 728 600 728 588V566C728 554 734 548 746 548Z" fill="#54290a"/></g>
+      <path id="Body_Base" d="M232 456H608C682 456 710 504 714 580L726 796C728 846 704 868 654 868H186C136 868 112 846 114 796L126 580C130 504 158 456 232 456Z" fill="#efa22d"/>
+      <path id="Body_Light" d="M232 456H584C644 456 672 500 676 566L686 762C688 808 666 828 620 828H176C140 828 118 826 114 796L126 580C130 504 158 456 232 456Z" fill="#ffd363"/>
+      <g id="Face">
+        <ellipse id="Left_Cheek" cx="216" cy="718" rx="42" ry="28.6" transform="rotate(12 216 718)" fill="#ffa98a"/>
+        <ellipse id="Right_Cheek" cx="592" cy="718" rx="42" ry="28.6" transform="rotate(-12 592 718)" fill="#ffa98a"/>
+        <path id="Left_Eyebrow" transform="translate(302 520) scale(0.95 0.95)" d="M-36 14C-24 -6 2 -18 21 -11C36 -7 36 9 22 9C4 3 -15 13 -25 24C-32 30 -41 24 -36 14Z" fill="#54290a"/>
+        <path id="Right_Eyebrow" transform="translate(506 520) scale(-0.95 0.95)" d="M-36 14C-24 -6 2 -18 21 -11C36 -7 36 9 22 9C4 3 -15 13 -25 24C-32 30 -41 24 -36 14Z" fill="#54290a"/>
+        <g id="Left_Eye" transform="translate(306 626)">
+          <ellipse id="Left_Eye_White" rx="74" ry="80" fill="#fffef5"/>
+          <g id="Left_Eye_Clip" clip-path="url(#Left_Eye_Shape)">
+            <g id="Left_Pupil">
+              <ellipse id="Left_Iris" cx="7.4" cy="-2" rx="44.4" ry="58.4" transform="rotate(8 7.4 -2)" fill="#54290a"/>
+              <ellipse id="Left_Glint" cx="16.3" cy="-28.8" rx="14.8" ry="16.8" fill="#fffdf8"/>
+            </g>
+          </g>
+        </g>
+        <g id="Right_Eye" transform="translate(500 626)">
+          <ellipse id="Right_Eye_White" rx="74" ry="80" fill="#fffef5"/>
+          <g id="Right_Eye_Clip" clip-path="url(#Right_Eye_Shape)">
+            <g id="Right_Pupil">
+              <ellipse id="Right_Iris" cx="7.4" cy="-2" rx="44.4" ry="58.4" transform="rotate(8 7.4 -2)" fill="#54290a"/>
+              <ellipse id="Right_Glint" cx="16.3" cy="-28.8" rx="14.8" ry="16.8" fill="#fffdf8"/>
+            </g>
+          </g>
+        </g>
+        <g id="Mouth" transform="translate(404 704) scale(0.96)">
+          <path id="Mouth_Cavity" d="M-45 6C-46 -1 -43 -9 -34 -6C-12 3 10 4 32 -3C40 -6 46 -1 45 8C42 40 26 94 -2 97C-30 100 -44 59 -45 6Z" fill="#783c10"/>
+          <g id="Tongue_Clip" clip-path="url(#Mouth_Shape)"><path id="Tongue" d="M-35 60C-27 28 8 14 33 41C29 62 12 89 -4 89C-19 89 -29 74 -35 60Z" fill="#e98a83"/></g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
