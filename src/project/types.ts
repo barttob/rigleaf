@@ -1,4 +1,5 @@
 import type { AnimationClip } from '../animation/clips.ts';
+import type { StateMachine } from '../animation/state-machine.ts';
 import type { RigSelection, RigState } from '../rig/authoring.ts';
 import type { RigidBinding } from '../rig/binding.ts';
 import type { WeightedBinding } from '../rig/weighted.ts';
@@ -22,6 +23,7 @@ export interface ProjectDocument {
   readonly bindings: readonly RigidBinding[];
   readonly weightedBindings: readonly WeightedBinding[];
   readonly clips: readonly AnimationClip[];
+  readonly stateMachine?: StateMachine;
   readonly ids: ProjectIds;
 }
 export interface ProjectTimeline {

@@ -129,6 +129,7 @@
           <button id="timeline-rename" type="button">Rename</button>
           <button id="timeline-create" type="button">New clip</button>
           <button id="timeline-duplicate-clip" type="button" title="Copy this clip with its keys, length and events">Duplicate</button>
+          <button id="timeline-states" type="button" title="Let your page switch between clips with inputs">State machine</button>
           <label>Zoom (px/s) <input id="timeline-zoom" type="number" min="21" max="2000" step="1" data-scrub-step="20" value="120"></label>
           <details id="timeline-settings">
             <summary>Clip settings</summary>
@@ -268,6 +269,20 @@
     <div class="export-actions">
       <button id="export-poster" class="quiet-button" type="button" hidden>Download poster SVG</button>
       <button id="export-download" class="primary-button" type="button">Download</button>
+    </div>
+  </dialog>
+  <dialog id="states-dialog" class="states-dialog" aria-labelledby="states-title">
+    <div class="report-heading"><h2 id="states-title">State machine</h2><button id="states-close" class="icon-button" type="button" aria-label="Close state machine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <p id="states-error" class="export-error" role="alert" hidden></p>
+    <div class="states-layout">
+      <div id="states-editor"></div>
+      <section id="states-preview" class="states-preview" aria-label="Preview">
+        <canvas id="states-canvas" role="img" aria-label="State machine preview"></canvas>
+        <p>Current state: <output id="states-current" aria-live="polite"></output></p>
+        <div id="states-inputs" class="states-actions" role="group" aria-label="Send input"></div>
+        <p id="states-note" class="report-help" role="status"></p>
+        <button id="states-restart" class="quiet-button" type="button">Restart</button>
+      </section>
     </div>
   </dialog>
   <dialog id="projects-dialog" class="projects-dialog" aria-labelledby="projects-title">

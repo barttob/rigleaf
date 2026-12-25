@@ -31,6 +31,7 @@ import { evaluateWeighted } from '../rig/weighted.ts';
 import { createAutosaveStorage, LocalAutosave } from '../project/autosave.ts';
 import type { AutosaveStatus } from '../project/autosave.ts';
 import { ExportControls } from './export-controls.ts';
+import { StateMachineControls } from './state-machine-controls.ts';
 import { ContextMenu } from './context-menu.ts';
 import { keyLabel, SHORTCUT_GROUPS } from './shortcuts.ts';
 import type { MenuEntry } from './context-menu.ts';
@@ -316,7 +317,7 @@ function renderAutosaveStatus(value: AutosaveStatus): void {
 function updateContent(): void {
   const identity = [workspace.name,...workspace.artboards.flatMap(board => {
     const doc = board.document;
-    return [board.id,board.name,doc,doc.scene,doc.rig,doc.bindings,doc.weightedBindings,doc.clips];
+    return [board.id,board.name,doc,doc.scene,doc.rig,doc.bindings,doc.weightedBindings,doc.clips,doc.stateMachine];
   })];
   if (contentIdentity.length === identity.length && contentIdentity.every((value,index) => value === identity[index])) return;
   contentIdentity = identity; contentToken = crypto.randomUUID();
@@ -338,7 +339,7 @@ window.addEventListener('beforeunload',event => {
 function authoredIdentity(): readonly unknown[] {
   return [workspace.name,workspace.active?.id,...workspace.artboards.flatMap(board => {
     const doc = board.document,editor = doc === model ? captureEditor() : workspace.editor(board);
-    return [board.id,board.name,doc,doc.scene,doc.rig,doc.bindings,doc.weightedBindings,doc.clips,
+    return [board.id,board.name,doc,doc.scene,doc.rig,doc.bindings,doc.weightedBindings,doc.clips,doc.stateMachine,
       doc.selection,doc.rigSelection,doc.mode,doc.animating,editor.rigVisible,editor.meshVisible,editor.expanded.join(','),
       editor.camera.x,editor.camera.y,editor.camera.zoom,editor.camera.fitted,editor.timeline.clipId,editor.timeline.seconds,
       editor.timeline.fps,editor.timeline.speed,editor.timeline.loop];
@@ -448,7 +449,7 @@ function refreshDocument(): void {
     let parent = model.parentId(id);
     while (parent) { expanded.add(parent); parent = model.parentId(parent); }
   }
-  refreshScene(); renderTree(); rigControls.render(); renderInspector(); updateActions(); renderArtboards();
+  refreshScene(); renderTree(); rigControls.render(); renderInspector(); updateActions(); renderArtboards(); stateControls.render();
   element('layer-count').textContent = String(model.nodes.size);
   artboardButton.setAttribute('aria-pressed',String(model.selection.length === 1 && model.selection[0] === model.scene.root.id));
 }
@@ -1521,6 +1522,19 @@ const exportControls = new ExportControls({
   announce: message => { status.textContent = message; },
   signal,
 });
+const stateControls: StateMachineControls = new StateMachineControls({
+  getDocument:() => model,
+  source:() => ({project:captureProject(),artboardId:activeBoardId!}),
+  command:(message,run) => runCommand(message,run) ? null : status.textContent,
+  history:redo => { void historyCommand(redo); },
+  signal,
+});
+element('timeline-states').addEventListener('click',async () => {
+  stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
+  if (!model || !prepareProjectAction()) return;
+  stateControls.open();
+},{signal});
 exportButton.addEventListener('click',async () => {
   stage.cancelInteractions(); timeline.cancelInteractions();
   if (timeline.hasPreview && !await timeline.resolvePreview()) return;

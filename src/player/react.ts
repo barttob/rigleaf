@@ -13,7 +13,8 @@ export interface RiglfPlayerProps extends Omit<PlayerOptions, 'canvas' | 'signal
   readonly onError?: (error: Error) => void;
 }
 
-/** Thin wrapper: loads on mount or source change, destroys on unmount; `clip`, `loop`, `speed` and `fit` update live. */
+/** Thin wrapper: loads on mount or source change, destroys on unmount; `clip`, `loop`, `speed` and `fit` update live.
+ * A running state machine decides about looping itself. */
 export function RiglfPlayer(props: RiglfPlayerProps): ReactElement {
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<AnimationPlayer | null>(null);
@@ -52,7 +53,7 @@ export function RiglfPlayer(props: RiglfPlayerProps): ReactElement {
   }, [ready, clip]);
   useEffect(() => {
     const current = player.current;
-    if (current && loop !== undefined && current.loop !== loop) current.setLoop(loop);
+    if (current && current.state === null && loop !== undefined && current.loop !== loop) current.setLoop(loop);
   }, [ready, loop]);
   useEffect(() => { if (speed !== undefined) player.current?.setSpeed(speed); }, [ready, speed]);
   useEffect(() => {

@@ -270,6 +270,20 @@ A shape key stores another position for every point of one shape, such as a clos
 - Deleting a shape key deletes its animation keys. Undo restores both.
 - Shapes with keys are stored as `M`, `L`, `C` and `Z` commands of matching types. The player and SVG exports blend them with the editor's evaluator; animated SVG writes the outline per sample.
 
+### State machine
+
+**State machine** in the timeline opens a window where an artboard's clips become states that a page switches between. Clips can still be played directly.
+
+- Each state plays one clip (or the rest pose), looping or once. One state is the start.
+- Inputs are triggers, which fire once, or on/off inputs, which keep their value. The page refers to them by name.
+- A transition leads from one state, or any state, to another when a trigger fires, an input is on or off, or the clip ends. It has a crossfade time; 0 switches at once. The first fitting transition in the list is taken.
+- Each transition has one condition. For “either”, add a second transition. For “both”, go through an extra state.
+- The window's preview is the real player running the compiled project. Every edit is one undo step (Ctrl/Cmd+Z works in the window).
+- Renaming a state or input keeps its transitions; deleting one deletes them. Deleting a clip leaves its states in the rest pose.
+- Limits: one machine per artboard, 64 states, 64 inputs, 256 transitions. Animated SVG exports a single clip, without the state machine.
+
+`src/animation/state-machine.ts` holds the format, validation and `StateMachineRun` (state and inputs, without clocks or drawing); the player adds time, crossfades and events.
+
 ### Color and draw-order channels
 
 Select a layer in Animate, choose **Fill color**, **Stroke color** or **Draw order** as the channel, set the value and use **Key channel**.
@@ -376,7 +390,7 @@ Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.br
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
 - `evaluateRuntimeClip(asset, artboardId, clipId | null, seconds, loop?)` (null = rest pose) returns the same `AnimationPreview` as the editor, through the shared `evaluateAnimationPreview`.
 
-Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, color or draw-order tracks. All versions use the same scene and track fields.
+Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, a state machine, color or draw-order tracks. All versions use the same scene and track fields.
 
 ```text
 { format, version, name, artboards: [ {
@@ -436,7 +450,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > blend > clip > rest, per bone property, applied before skinning.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
 - **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
-- The core bundle measures 121,490 bytes minified and 44,968 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
+- The core bundle measures 127,575 bytes minified and 47,054 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
 - **Example asset:** the arm asset now has two clips, **Bend** and **Raise**, and bones named `upper` and `forearm`.
 
 Focused acceptance: `node --test tests/clips.test.ts` covers blend endpoints, midpoint, unwrapped turns, clamping and mismatched targets. `node --test tests/player-integration.browser.test.ts` runs the plain HTML example built against `dist/`:
@@ -602,7 +616,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 121,490 | 44,968 | 72 KiB |
+| Player core (`dist/index.js` + shared chunk) | 127,575 | 47,054 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |

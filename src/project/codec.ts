@@ -1,6 +1,8 @@
 import { animationDefaults } from '../animation/authoring.ts';
 import { compileAnimation, isPivotProperty, isSettledProperty, isShapeProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y, settledName, valueProblem } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
+import { STATE_MACHINE_LIMITS, validateStateMachine } from '../animation/state-machine.ts';
+import type { StateMachine, TransitionCondition } from '../animation/state-machine.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
 import { MAX_SHAPE_KEYS, shapesMatch } from '../geometry/shape-keys.ts';
@@ -573,6 +575,31 @@ class Reader {
       return { id: clipId, name, duration, tracks, ...(events.length ? { events } : {}) };
     });
   }
+  stateMachine(value: unknown, path: string): StateMachine {
+    const m = fields(value, path, ['initial','inputs','states','transitions']), limits = STATE_MACHINE_LIMITS;
+    const machine: StateMachine = {
+      initial: text(m.initial, `${path}.initial`, limits.name),
+      inputs: array(m.inputs, `${path}.inputs`, limits.inputs).map((value, i) => {
+        const at = `${path}.inputs[${i}]`, kind = choice(record(value, at).kind, `${at}.kind`, ['trigger','toggle']);
+        const input = fields(value, at, kind === 'toggle' ? ['name','kind','value'] : ['name','kind']), name = text(input.name, `${at}.name`, limits.name);
+        return kind === 'toggle' ? { name, kind, value: bool(input.value, `${at}.value`) } : { name, kind };
+      }),
+      states: array(m.states, `${path}.states`, limits.states).map((value, i) => {
+        const at = `${path}.states[${i}]`, state = fields(value, at, ['name','clip','loop']);
+        return { name: text(state.name, `${at}.name`, limits.name), clip: nullableId(state.clip, `${at}.clip`), loop: bool(state.loop, `${at}.loop`) };
+      }),
+      transitions: array(m.transitions, `${path}.transitions`, limits.transitions).map((value, i) => {
+        const at = `${path}.transitions[${i}]`, t = fields(value, at, ['from','to','when','duration']), whenAt = `${at}.when`;
+        const kind = choice(record(t.when, whenAt).kind, `${whenAt}.kind`, ['end','trigger','toggle']);
+        const w = fields(t.when, whenAt, kind === 'end' ? ['kind'] : kind === 'trigger' ? ['kind','input'] : ['kind','input','value']);
+        const input = kind === 'end' ? '' : text(w.input, `${whenAt}.input`, limits.name);
+        const when: TransitionCondition = kind === 'end' ? { kind } : kind === 'trigger' ? { kind, input } : { kind, input, value: bool(w.value, `${whenAt}.value`) };
+        return { from: t.from === null ? null : text(t.from, `${at}.from`, limits.name), to: text(t.to, `${at}.to`, limits.name), when, duration: num(t.duration, `${at}.duration`, 0, limits.duration) };
+      }),
+    };
+    checked(path, () => validateStateMachine(machine, this.clipIds));
+    return machine;
+  }
   editor(value: unknown, path: string, clips: readonly AnimationClip[]): ProjectEditor {
     const e = fields(value, path, ['mode','selection','boneSelection','rigVisible','meshVisible','expanded','camera','timeline']);
     const selected = new Set<string>(), expandedIds = new Set<string>();
@@ -609,6 +636,7 @@ export interface PlaybackDocument {
   readonly bindings: readonly RigidBinding[];
   readonly weightedBindings: readonly WeightedBinding[];
   readonly clips: readonly AnimationClip[];
+  readonly stateMachine?: StateMachine;
 }
 function readPlayback(reader: Reader, doc: Record<string, unknown>, at: string): PlaybackDocument {
   const scene = reader.scene(doc.scene, `${at}.scene`), rig = reader.rig(doc.rig, `${at}.rig`);
@@ -619,7 +647,7 @@ function readPlayback(reader: Reader, doc: Record<string, unknown>, at: string):
   });
   const clips = reader.clips(doc.clips, `${at}.clips`);
   if (clips.length) checked(`${at}.clips`, () => compileAnimation({ artboardId: scene.root.id, defaults: animationDefaults(scene, rig), clips }));
-  return { scene, rig, bindings, weightedBindings, clips };
+  return { scene, rig, bindings, weightedBindings, clips, ...(Object.hasOwn(doc, 'stateMachine') ? { stateMachine: reader.stateMachine(doc.stateMachine, `${at}.stateMachine`) } : {}) };
 }
 /** Parse untrusted JSON under the project character, byte, depth and value budgets. */
 export function parseBoundedJson(source: string): unknown {
@@ -629,17 +657,17 @@ export function parseBoundedJson(source: string): unknown {
   inspect(value);
   return value;
 }
-/** Validates `{scene,rig,bindings,weightedBindings,clips}` documents against one cumulative budget. */
+/** Validates `{scene,rig,bindings,weightedBindings,clips,stateMachine?}` documents against one cumulative budget. */
 export function playbackValidator(): (value: unknown, path: string) => PlaybackDocument {
   const budget = new Budget();
-  return (value, path) => freeze(readPlayback(new Reader(budget), fields(value, path, ['scene','rig','bindings','weightedBindings','clips']), path));
+  return (value, path) => freeze(readPlayback(new Reader(budget), fields(value, path, ['scene','rig','bindings','weightedBindings','clips'], ['stateMachine']), path));
 }
 function readArtboard(root: Record<string, unknown>, path: string, budget: Budget, boardId: string, name: string, legacy = false): ProjectArtboard {
   const source = fields(root.source, `${path}.source`, ['filename','originalSource']);
   const originalSource = text(source.originalSource, `${path}.source.originalSource`, PROJECT_LIMITS.originalSource);
   budget.add('originalSource', originalSource.length, `${path}.source.originalSource`, 'original source character');
-  const at = `${path}.document`, doc = fields(root.document, at, ['scene','rig','bindings','weightedBindings','clips','ids']);
-  const reader = new Reader(budget, legacy), { scene, rig, bindings, weightedBindings, clips } = readPlayback(reader, doc, at);
+  const at = `${path}.document`, doc = fields(root.document, at, ['scene','rig','bindings','weightedBindings','clips','ids'], legacy ? [] : ['stateMachine']);
+  const reader = new Reader(budget, legacy), playback = readPlayback(reader, doc, at);
   const allocator = fields(doc.ids, `${at}.ids`, ['nextNode','nextBone','nextClip','usedNodeIds']), reservations = new Set<string>();
   const values = array(allocator.usedNodeIds, `${at}.ids.usedNodeIds`, PROJECT_LIMITS.reservations);
   budget.add('reservations', values.length, `${at}.ids.usedNodeIds`, 'ID reservation');
@@ -648,7 +676,7 @@ function readArtboard(root: Record<string, unknown>, path: string, budget: Budge
   const nextNode = integer(allocator.nextNode, `${at}.ids.nextNode`, 1), nextBone = integer(allocator.nextBone, `${at}.ids.nextBone`, 1), nextClip = integer(allocator.nextClip, `${at}.ids.nextClip`, 1);
   counter(nextNode, reservations, 'edit-', `${at}.ids.nextNode`); counter(nextBone, reader.bones, 'bone-', `${at}.ids.nextBone`); counter(nextClip, reader.clipIds, 'clip-', `${at}.ids.nextClip`);
   return { id: boardId, name, source: { filename: text(source.filename, `${path}.source.filename`), originalSource },
-    document: { scene, rig, bindings, weightedBindings, clips, ids: { nextNode, nextBone, nextClip, usedNodeIds } }, editor: reader.editor(root.editor, `${path}.editor`, clips) };
+    document: { ...playback, ids: { nextNode, nextBone, nextClip, usedNodeIds } }, editor: reader.editor(root.editor, `${path}.editor`, playback.clips) };
 }
 function reconstruct(value: unknown, allowLegacy = false): ProjectFile {
   inspect(value);

@@ -39,7 +39,7 @@ async function gzipSize(text: string): Promise<number | null> {
 const safeName = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'animation';
 const attribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const EXPLAIN: Record<Format, string> = {
-  json: 'Interactive playback: all artboards and clips in one file. Use the JavaScript player to switch clips and control bones.',
+  json: 'Interactive playback: all artboards and clips in one file. Use the JavaScript player to switch clips, send state machine inputs and control bones.',
   svg: 'Baked motion: one animation that plays without JavaScript. Use the poster as a still image. Smaller error values mean closer playback.',
 };
 
@@ -253,15 +253,16 @@ export class ExportControls {
         const text = this.runtimeSource;
         this.output = { filename: `${this.name}.riglf-runtime.json`, text, type: 'application/json' };
         this.poster = null;
-        const clip = this.board.clips.find(c => c.id === this.clip.value);
+        const clip = this.board.clips.find(c => c.id === this.clip.value), machine = this.board.stateMachine;
         rows.push(['Format', `riglf-runtime v${this.asset.version}`],
           ['Artboards', String(this.asset.artboards.length)],
-          ['Preview & embed', `${this.board.name} · ${clip?.name ?? 'rest pose'}`],
+          ['Preview & embed', `${this.board.name} · ${machine ? 'state machine' : clip?.name ?? 'rest pose'}`],
           ['Clips on this artboard', this.board.clips.map(c => c.name).join(', ') || 'none'],
+          ...(machine ? [['State machine', `Starts in “${machine.initial}”${machine.inputs.length ? ` · inputs: ${machine.inputs.map(input => input.name).join(', ')}` : ''}`] as [string, string]] : []),
           ['Fidelity', 'Exact: same motion as in the editor']);
         this.setPreview(bakePosterSvg(this.asset, { artboard: this.board.id, clip: clip?.id ?? null }));
         const src = JSON.stringify('./' + encodeURIComponent(this.output.filename));
-        const selection = `artboard: ${JSON.stringify(this.board.id)}` + (clip ? `, clip: ${JSON.stringify(clip.id)}` : '');
+        const selection = `artboard: ${JSON.stringify(this.board.id)}` + (clip && !machine ? `, clip: ${JSON.stringify(clip.id)}` : '');
         this.snippet(`<!-- Run npm run package:player in Riglf, then copy packages/player/dist/ as riglf-player/ beside this HTML. Serve the HTML, JSON and riglf-player/ over HTTP. -->\n<canvas id="arm" style="width:${this.board.scene.width}px;height:${this.board.scene.height}px"></canvas>\n<script type="module">\n  import { AnimationPlayer } from './riglf-player/index.js';\n  const player = await AnimationPlayer.load({ canvas: document.getElementById('arm'), src: ${src}, ${selection} });\n</script>`);
       } else {
         const options = this.bakeOptions(), clip = this.board.clips.find(c => c.id === options.clip)!;

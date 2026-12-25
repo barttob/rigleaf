@@ -525,6 +525,30 @@ span.timeline-graph-key-0,span.timeline-graph-key-1,span.timeline-graph-key-2,sp
 .export-error { color: var(--color-error); font-size: var(--font-sm); }
 .export-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
 
+/* ---------- State machine ---------- */
+.states-dialog { width: min(var(--states-dialog-max-width),94vw); }
+.states-layout { display: grid; grid-template-columns: minmax(0,1fr) var(--states-preview-width); gap: var(--space-4); align-items: start; }
+.states-layout:has(#states-preview[hidden]) { grid-template-columns: minmax(0,1fr); }
+.states-preview[hidden] { display: none; }
+.states-preview { position: sticky; top: 0; display: grid; gap: var(--space-2); font-size: var(--font-sm); }
+.states-preview p { margin: 0; }
+.states-preview output { font-weight: 600; }
+#states-canvas { width: 100%; background: var(--color-artboard); border-radius: var(--radius-sm); }
+.states-section { margin-bottom: var(--space-4); }
+.states-section h3 { margin: 0; font-size: var(--font-body); }
+.states-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1); border-left: 2px solid transparent; font-size: var(--font-sm); color: var(--color-muted); }
+.states-row[data-current] { border-left-color: var(--color-accent); }
+.states-row :is(input[type="text"],input[type="number"],select) { min-width: 0; height: var(--control-height); border: 1px solid transparent; border-radius: var(--radius-sm); background-color: var(--color-field); color: var(--color-fg); padding: 0 var(--space-2); font-size: var(--font-sm); }
+.states-row :is(input[type="text"],select) { flex: 1 1 var(--states-field-min-width); }
+.states-row select { padding-right: var(--space-5); }
+.states-row :is(input,select):focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+.states-row .states-kind { flex: 1 1 auto; }
+.states-check, .states-fade { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.states-fade input { width: 7ch; }
+.states-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.states-actions [aria-pressed="true"], .states-actions [aria-pressed="true"]:hover { background: var(--color-accent-bg); color: var(--color-accent); border-color: var(--color-accent); }
+@media (max-width: 860px) { .states-layout { grid-template-columns: minmax(0,1fr); } .states-preview { position: static; } }
+
 /* ---------- Context menu ---------- */
 /* A manual popover: reset the UA centring so it opens at the pointer. */
 .context-menu { position: fixed; inset: auto; margin: 0; min-width: var(--context-menu-min-width); max-width: var(--context-menu-max-width); max-height: calc(100vh - 2 * var(--space-2)); overflow-y: auto; padding: var(--space-1); color: var(--color-fg); background: var(--color-panel); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-dialog); }

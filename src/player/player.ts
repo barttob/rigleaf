@@ -1,4 +1,5 @@
 import { blendClipValues, type AnimationClip, type BoneValues, type ClipValues } from '../animation/clips.ts';
+import { StateMachineRun, type StateInput, type StateStep } from '../animation/state-machine.ts';
 import type { Affine } from '../math/affine.ts';
 import { decodeRuntimeAsset, evaluateRuntimeValues, sampleRuntimeClip, type RuntimeArtboard, type RuntimeAsset } from '../runtime/asset.ts';
 import { CanvasRenderer } from './render.ts';
@@ -17,7 +18,7 @@ export interface PlayerOptions {
   readonly asset?: RuntimeAsset;
   /** Artboard ID; defaults to the first. */
   readonly artboard?: string;
-  /** Clip ID or name; defaults to the artboard's first clip (rest pose when it has none). */
+  /** Clip ID or name. Without it the artboard's state machine runs, or else its first clip (rest pose when it has none). */
   readonly clip?: string;
   /** Default true. Suppressed when the user prefers reduced motion and `reducedMotion` is `'respect'`. */
   readonly autoplay?: boolean;
@@ -53,11 +54,14 @@ export interface PlayerEventMap {
   pause: PlayerEvent<'pause'>;
   /** The current looping clip wrapped past its end. */
   loop: PlayerEvent<'loop'>;
-  /** A play-once clip reached its final frame (after any crossfade finished); playback stopped. */
+  /** A play-once clip reached its final frame (after any crossfade finished); playback stopped. A state machine that
+   * holds the final frame emits this too and stays ready for inputs. */
   animationEnd: PlayerEvent<'animationEnd'>;
   crossFadeEnd: PlayerEvent<'crossFadeEnd'>;
   /** A named marker on the active clip. Time is the authored marker time. */
   clipEvent: PlayerEvent<'clipEvent'> & { readonly clip: string; readonly name: string };
+  /** The state machine entered `state`, whose clip is `clip`. */
+  stateChange: PlayerEvent<'stateChange'> & { readonly state: string; readonly from: string };
   /** A frame failed to evaluate or draw; playback paused. Unhandled errors go to `reportError`. */
   error: PlayerEvent<'error'> & { readonly error: Error };
 }
@@ -120,6 +124,10 @@ export class AnimationPlayer {
   private seconds = 0;
   private atClipStart = true;
   private fade: Fade | null = null;
+  private run: StateMachineRun | null = null;
+  /** The state machine shows a still frame until an input, so no frames are requested. */
+  private resting = false;
+  private endHandled = false;
   private looping: boolean;
   private rate: number;
   private fitMode: Fit;
@@ -152,6 +160,7 @@ export class AnimationPlayer {
     this.artboard = artboard;
     this.clipId = options.clip === undefined ? artboard.clips[0]?.id ?? null : this.findClip(options.clip);
     this.looping = options.loop ?? true;
+    if (options.clip === undefined && artboard.stateMachine) this.beginMachine();
     this.rate = positive(options.speed ?? 1, 'Speed');
     this.fitMode = this.checkFit(options.fit ?? 'contain');
     this.fixedRatio = options.pixelRatio === undefined ? undefined : positive(options.pixelRatio, 'Pixel ratio');
@@ -194,6 +203,35 @@ export class AnimationPlayer {
   get pixelRatio(): number { return this.fixedRatio ?? (globalThis.devicePixelRatio || 1); }
   get prefersReducedMotion(): boolean { return this.motionQuery?.matches ?? false; }
 
+  /** Current state name, or null when no state machine is running. */
+  get state(): string | null { return this.run?.state.name ?? null; }
+  /** Inputs of the artboard's state machine with their current values. Triggers have none. */
+  get inputs(): readonly StateInput[] {
+    return (this.artboard.stateMachine?.inputs ?? []).map(input => input.kind === 'toggle' && this.run ? { ...input, value: this.run.value(input.name) } : input);
+  }
+
+  /** Fire a trigger. False when the current state has no transition waiting for it. While paused, inputs skip the
+   * motion and show where it would come to rest. */
+  fire(trigger: string): boolean {
+    const step = this.machine().fire(trigger, !this.wantPlay);
+    if (step) this.enter(step);
+    return step !== null;
+  }
+  /** Turn an on/off input on or off. */
+  setInput(input: string, value: boolean): void {
+    if (typeof value !== 'boolean') throw new Error(`Input ${input} must be true or false`);
+    const step = this.machine().set(input, value, !this.wantPlay);
+    if (step) this.enter(step);
+  }
+  /** Start the artboard's state machine over, also after a clip was chosen by hand. Keeps the play/pause state. */
+  resetStateMachine(): void {
+    this.alive();
+    if (!this.artboard.stateMachine) throw new Error('This artboard has no state machine');
+    this.beginMachine();
+    this.schedule();
+    this.draw();
+  }
+
   /** Subscribe; returns an unsubscribe function. Handler exceptions are reported, never break playback. */
   on<K extends keyof PlayerEventMap>(type: K, handler: Handler<K>): () => void {
     this.alive();
@@ -204,28 +242,35 @@ export class AnimationPlayer {
     return () => { set.delete(entry); };
   }
 
-  /** Select a clip by ID or name, keeping the current play/pause state. */
+  /** Select a clip by ID or name, keeping the current play/pause state. Leaves the state machine. */
   setClip(clip: string): void {
     this.alive();
-    const id = this.findClip(clip);
-    if (id === this.clipId) return;
+    const id = this.findClip(clip), ran = this.run !== null;
+    this.run = null;
+    if (id === this.clipId && !ran) return;
     this.resetClip(id);
+    this.schedule();
     this.draw();
   }
-  /** Plays the current clip, or switches to `clip` (ID or name) from time 0. Cancels a crossfade when switching. */
+  /** Plays the current clip or state machine, or leaves it for `clip` (ID or name) from time 0. Cancels a crossfade when switching. */
   play(clip?: string, options: { readonly loop?: boolean } = {}): void {
     this.alive();
-    if (clip !== undefined) this.resetClip(this.findClip(clip));
+    if (clip !== undefined) {
+      const id = this.findClip(clip);
+      this.run = null;
+      this.resetClip(id);
+    }
     if (options.loop !== undefined) this.looping = options.loop;
-    if (this.clipId !== null && !this.looping && this.seconds >= this.duration && !this.fade) this.resetClip(this.clipId);
+    if (!this.run && this.clipId !== null && !this.looping && this.seconds >= this.duration && !this.fade) this.resetClip(this.clipId);
     this.start();
     this.draw();
   }
-  /** Blends from the current pose into `clip` (from time 0) over `duration` seconds and plays. */
+  /** Blends from the current pose into `clip` (from time 0) over `duration` seconds and plays. Leaves the state machine. */
   crossFade(clip: string, options: { readonly duration?: number; readonly loop?: boolean } = {}): void {
     this.alive();
     const target = this.findClip(clip), duration = positive(options.duration ?? DEFAULT_CROSSFADE_SECONDS, 'Crossfade duration');
-    const from = this.fade ? this.blendedValues() : { clipId: this.clipId, seconds: this.seconds, loop: this.looping };
+    const from = this.outgoing();
+    this.run = null;
     this.resetClip(target);
     this.fade = { from, elapsed: 0, duration };
     if (options.loop !== undefined) this.looping = options.loop;
@@ -246,10 +291,20 @@ export class AnimationPlayer {
     this.fade = null;
     this.seconds = this.normalize(seconds, this.clipId, this.looping);
     this.atClipStart = false;
+    this.resting = this.endHandled = false;
+    this.schedule();
     this.draw();
   }
   setSpeed(speed: number): void { this.alive(); this.rate = positive(speed, 'Speed'); }
-  setLoop(loop: boolean): void { this.alive(); this.looping = loop; this.seconds = this.normalize(this.seconds, this.clipId, loop); this.draw(); }
+  /** For the current clip; a state machine sets it again with each state. */
+  setLoop(loop: boolean): void {
+    this.alive();
+    this.looping = loop;
+    this.seconds = this.normalize(this.seconds, this.clipId, loop);
+    this.resting = this.endHandled = false;
+    this.schedule();
+    this.draw();
+  }
   setFit(fit: Fit): void { this.alive(); this.fitMode = this.checkFit(fit); this.draw(); }
   /** Replace animated values of a bone (ID or name); omitted properties stay animated. `null` clears. */
   setBoneOverride(bone: string, override: BoneOverride | null): void {
@@ -308,6 +363,33 @@ export class AnimationPlayer {
     this.destroyed = true;
   }
 
+  private machine(): StateMachineRun {
+    this.alive();
+    if (!this.run) throw new Error(this.artboard.stateMachine ? 'The state machine is not running; call resetStateMachine()' : 'This artboard has no state machine');
+    return this.run;
+  }
+  private beginMachine(): void {
+    this.run = new StateMachineRun(this.artboard.stateMachine!);
+    this.resetClip(this.run.state.clip);
+    this.looping = this.run.state.loop;
+  }
+  private outgoing(): Fade['from'] {
+    return this.fade ? this.blendedValues() : { clipId: this.clipId, seconds: this.seconds, loop: this.looping };
+  }
+  /** Shows the state `step` led to. Returns its event for the caller to send once the frame is drawn. */
+  private change(step: StateStep): PlayerEventMap['stateChange'] {
+    const { clip, loop } = this.run!.state, from = this.outgoing();
+    this.resetClip(clip);
+    this.looping = loop;
+    if (!this.wantPlay) { this.seconds = loop ? 0 : this.duration; this.endHandled = !loop; }
+    else if (step.duration > 0) this.fade = { from, elapsed: 0, duration: step.duration };
+    return { type: 'stateChange', state: step.to, from: step.from, clip, time: this.seconds };
+  }
+  private enter(step: StateStep): void {
+    const event = this.change(step);
+    this.schedule();
+    if (this.draw()) this.dispatch(event);
+  }
   private start(): void {
     const was = this.wantPlay;
     this.wantPlay = true;
@@ -315,7 +397,7 @@ export class AnimationPlayer {
     if (!was) this.emit('play');
   }
   private schedule(): void {
-    const run = this.wantPlay && !this.suspended && !this.destroyed;
+    const run = this.wantPlay && !this.suspended && !this.destroyed && !this.resting;
     if (run && this.frame === 0) { this.last = null; this.frame = requestAnimationFrame(this.tick); }
     else if (!run && this.frame !== 0) { cancelAnimationFrame(this.frame); this.frame = 0; }
   }
@@ -324,32 +406,37 @@ export class AnimationPlayer {
     if (this.destroyed || !this.wantPlay) return;
     const step = this.last === null ? 0 : Math.min(MAX_STEP_SECONDS, (now - this.last) / 1000) * this.rate;
     this.last = now;
-    const events: ('crossFadeEnd' | 'loop' | 'animationEnd')[] = [];
+    const events: PlayerEventMap[keyof PlayerEventMap][] = [];
+    const note = (type: 'crossFadeEnd' | 'loop' | 'animationEnd'): void => { events.push({ type, clip: this.clipId, time: this.seconds }); };
+    let fadeEnded = false;
     const fade = this.fade;
     if (fade) {
       if ('clipId' in fade.from) fade.from.seconds = this.normalize(fade.from.seconds + step, fade.from.clipId, fade.from.loop);
       fade.elapsed += step;
-      if (fade.elapsed >= fade.duration) { this.fade = null; events.push('crossFadeEnd'); }
+      if (fade.elapsed >= fade.duration) { this.fade = null; fadeEnded = true; }
     }
     const clip = this.artboard.clips.find(candidate => candidate.id === this.clipId);
     const duration = clip?.duration ?? 0, previous = this.seconds, next = previous + step;
     const wrapped = duration > 0 && this.looping && next >= duration;
     let ended = false;
     if (duration > 0 && !this.looping && next >= duration) { this.seconds = duration; ended = true; }
-    else {
-      if (wrapped) events.push('loop');
-      this.seconds = this.normalize(next, this.clipId, this.looping);
-    }
-    if (ended && !this.fade) { this.wantPlay = false; events.push('animationEnd'); }
-    if (!this.draw()) return;
-    const markers = clip && this.listeners.get('clipEvent')?.size
-      ? this.crossedMarkers(clip, previous, next, wrapped) : [];
+    else this.seconds = this.normalize(next, this.clipId, this.looping);
+    // Collected before a state change replaces the clip they belong to.
+    if (clip && this.listeners.get('clipEvent')?.size) events.push(...this.crossedMarkers(clip, previous, next, wrapped));
     this.atClipStart = false;
-    const playbackEvents = events.map(type => ({ type, clip: this.clipId, time: this.seconds }));
+    if (fadeEnded) note('crossFadeEnd');
+    if (wrapped) note('loop');
+    const finishes = wrapped || (ended && !this.endHandled), state = finishes ? this.run?.end() ?? null : null;
+    this.endHandled = ended;
+    if (state) events.push(this.change(state));
+    else if (!this.fade && (ended || (this.run && duration === 0))) {
+      if (this.run) this.resting = true; else this.wantPlay = false;
+      if (ended) note('animationEnd');
+    }
+    if (!this.draw()) return;
     // Continue the same clock; schedule() would restart it with a zero step.
-    if (this.wantPlay && !this.suspended && !this.destroyed && this.frame === 0) this.frame = requestAnimationFrame(this.tick);
-    for (const marker of markers) this.dispatch(marker);
-    for (const event of playbackEvents) this.dispatch(event);
+    if (this.wantPlay && !this.suspended && !this.destroyed && !this.resting && this.frame === 0) this.frame = requestAnimationFrame(this.tick);
+    for (const event of events) this.dispatch(event);
   };
 
   private crossedMarkers(clip: AnimationClip, previous: number, next: number, wrapped: boolean): PlayerEventMap['clipEvent'][] {
@@ -393,11 +480,12 @@ export class AnimationPlayer {
     if (!found) throw new Error(`Unknown clip ${clip}; available: ${this.artboard.clips.map(c => c.name).join(', ') || 'none'}`);
     return found.id;
   }
-  private resetClip(id: string): void {
+  private resetClip(id: string | null): void {
     this.clipId = id;
     this.seconds = 0;
     this.atClipStart = true;
     this.fade = null;
+    this.resting = this.endHandled = false;
   }
   private findBone(bone: string): string {
     const bones = this.artboard.rig.bones;

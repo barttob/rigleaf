@@ -1738,6 +1738,192 @@
       ],
       "additionalProperties": false
     },
+    "stateMachine": {
+      "description": "States that each play a clip (null: rest pose), inputs from the page, and transitions with crossfade seconds. The codec checks unique names, references, and that a toggle never leads a state back to itself. Requires version 3.",
+      "type": "object",
+      "properties": {
+        "initial": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "inputs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "\\S"
+                  },
+                  "kind": {
+                    "const": "trigger"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "\\S"
+                  },
+                  "kind": {
+                    "const": "toggle"
+                  },
+                  "value": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "\\S"
+              },
+              "clip": {
+                "$ref": "#/$defs/nullableId"
+              },
+              "loop": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "clip",
+              "loop"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "transitions": {
+          "description": "The first transition that applies wins. A null from means every state except to.",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "when": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "end"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "trigger"
+                      },
+                      "input": {
+                        "type": "string",
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "input"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "toggle"
+                      },
+                      "input": {
+                        "type": "string",
+                        "maxLength": 160
+                      },
+                      "value": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "input",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "duration": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "when",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "initial",
+        "inputs",
+        "states",
+        "transitions"
+      ],
+      "additionalProperties": false
+    },
     "artboardV3": {
       "title": "Version 3 artboard",
       "type": "object",
@@ -1751,6 +1937,9 @@
         },
         "scene": {
           "$ref": "#/$defs/scene"
+        },
+        "stateMachine": {
+          "$ref": "#/$defs/stateMachine"
         },
         "rig": {
           "$ref": "#/$defs/rigV3"

@@ -162,6 +162,31 @@ test('shape keys validate alike in schemas and codecs', () => {
   }
 });
 
+test('state machines validate alike in schemas and codecs', () => {
+  const project = armProject(), board = project.artboards[0]!;
+  const stateMachine = { initial: 'A', inputs: [{ name: 'go', kind: 'trigger' as const }, { name: 'on', kind: 'toggle' as const, value: true }],
+    states: [{ name: 'A', clip: 'clip-1', loop: true }, { name: 'B', clip: null, loop: false }],
+    transitions: [{ from: null, to: 'B', when: { kind: 'trigger' as const, input: 'go' }, duration: 0 }, { from: 'A', to: 'B', when: { kind: 'toggle' as const, input: 'on', value: false }, duration: 1 },
+      { from: 'B', to: 'A', when: { kind: 'end' as const }, duration: 60 }] };
+  const authored = { ...project, artboards: [{ ...board, document: { ...board.document, stateMachine } }] };
+  const file = JSON.parse(encodeProject(authored)), asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(authored)));
+  for (const [doc, content, validate, decode] of [
+    [file, file.artboards[0].document, validateProject, decodeProject], [asset, asset.artboards[0], validateRuntime, decodeRuntimeAsset],
+  ] as const) {
+    assert.deepEqual(validate(doc), []);
+    decode(JSON.stringify(doc));
+    for (const change of [{ states: [] }, { extra: 1 }, { inputs: [{ name: 'go', kind: 'trigger', value: true }] }, { states: [{ name: ' ', clip: null, loop: true }] },
+      { transitions: [{ ...stateMachine.transitions[0], duration: 61 }] }, { transitions: [{ ...stateMachine.transitions[0], when: { kind: 'end', input: 'go' } }] }]) {
+      content.stateMachine = { ...stateMachine, ...change };
+      assert.ok(validate(doc).length, JSON.stringify(change));
+      assert.throws(() => decode(JSON.stringify(doc)), /stateMachine/);
+    }
+    content.stateMachine = stateMachine;
+  }
+  asset.version = 2;
+  assert.ok(validateRuntime(asset).length);
+});
+
 test('both schemas and codecs restrict pivots to bounded artwork rotation and scale centers', () => {
   const project = JSON.parse(encodeProject(armProject())), runtime = JSON.parse(armAssetJson());
   for (const [file, doc, validate, decode] of [

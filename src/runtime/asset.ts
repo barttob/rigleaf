@@ -1,5 +1,6 @@
 import { evaluateAnimationValues, sampleAnimation, type AnimationPreview } from '../animation/preview.ts';
 import { isShapeProperty, type AnimationClip, type ClipValues } from '../animation/clips.ts';
+import type { StateMachine } from '../animation/state-machine.ts';
 import type { PathCommand } from '../import/path.ts';
 import type { Affine } from '../math/affine.ts';
 import { parseBoundedJson, playbackValidator, stringifyBounded, type PlaybackDocument } from '../project/codec.ts';
@@ -87,11 +88,12 @@ export interface RuntimeArtboard {
   readonly bindings: readonly RigidBinding[];
   readonly weightedBindings: readonly RuntimeWeightedBinding[];
   readonly clips: readonly AnimationClip[];
+  readonly stateMachine?: StateMachine;
 }
 /** Playback-only asset: no editor state, history, authoring metadata or original SVG source. */
 export interface RuntimeAsset {
   readonly format: typeof RUNTIME_FORMAT;
-  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK, shape keys, color and draw-order tracks. */
+  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK, shape keys, state machines, color and draw-order tracks. */
   readonly version: 1 | 2 | typeof RUNTIME_VERSION;
   readonly name: string;
   readonly artboards: readonly RuntimeArtboard[];
@@ -106,9 +108,9 @@ function fail(path: string, message: string): never { throw new Error(`${path}: 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-function only(value: unknown, path: string, keys: readonly string[]): Record<string, unknown> {
+function only(value: unknown, path: string, keys: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!isRecord(value)) fail(path, 'Expected an object');
-  for (const key of Object.keys(value)) if (!keys.includes(key)) fail(`${path}.${key}`, 'Unknown field');
+  for (const key of Object.keys(value)) if (!keys.includes(key) && !optional.includes(key)) fail(`${path}.${key}`, 'Unknown field');
   for (const key of keys) if (!Object.hasOwn(value, key)) fail(`${path}.${key}`, 'Missing required field');
   return value;
 }
@@ -154,6 +156,7 @@ function hydrate(board: Record<string, unknown>, path: string): unknown {
       return withDefaults(b, at, { warnings: [] });
     }),
     clips: board.clips,
+    ...(Object.hasOwn(board, 'stateMachine') ? { stateMachine: board.stateMachine } : {}),
   };
 }
 function runtimeNode(node: SceneNode): RuntimeNode {
@@ -176,7 +179,7 @@ function runtimeArtboard(id: string, name: string, doc: PlaybackDocument): Runti
     bindings: doc.bindings.map(b => ({ nodeId: b.nodeId, boneId: b.boneId, inverseBind: b.inverseBind, bindWorld: b.bindWorld })),
     weightedBindings: doc.weightedBindings.map(b => ({ nodeId: b.nodeId, boneIds: b.boneIds, inverseBinds: b.inverseBinds, parts: b.parts,
       ...(b.manual?.length ? { spacing: b.spacing, automatic: b.automatic ?? automaticWeightSettings(doc.rig, b.spacing, 'balanced', b), manual: b.manual } : {}) })),
-    clips: doc.clips,
+    clips: doc.clips, ...(doc.stateMachine ? { stateMachine: doc.stateMachine } : {}),
   };
 }
 function freeze<T>(value: T): T {
@@ -200,13 +203,14 @@ function validate(value: unknown): RuntimeAsset {
   if (!Array.isArray(root.artboards) || !root.artboards.length || root.artboards.length > 256) fail('$.artboards', 'Expected 1–256 artboards');
   const check = playbackValidator(), ids = new Set<string>(), boards = new Map<RuntimeArtboard, PlaybackDocument>();
   const artboards = root.artboards.map((value: unknown, i) => {
-    const path = `$.artboards[${i}]`, board = only(value, path, ['id', 'name', 'scene', 'rig', 'bindings', 'weightedBindings', 'clips']);
+    const path = `$.artboards[${i}]`, board = only(value, path, ['id', 'name', 'scene', 'rig', 'bindings', 'weightedBindings', 'clips'], ['stateMachine']);
     if (typeof board.id !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,255}$/.test(board.id)) fail(`${path}.id`, 'Expected a safe local ID');
     if (ids.has(board.id)) fail(`${path}.id`, `Duplicate ID ${board.id}`);
     ids.add(board.id);
     if (version === 1 && Array.isArray(board.clips)) for (const [index, clip] of board.clips.entries()) {
       if (isRecord(clip) && Object.hasOwn(clip, 'events')) fail(`${path}.clips[${index}].events`, 'Clip events require runtime version 2');
     }
+    if (version < RUNTIME_VERSION && Object.hasOwn(board, 'stateMachine')) fail(`${path}.stateMachine`, `State machines require runtime version ${RUNTIME_VERSION}`);
     if (version < RUNTIME_VERSION && isRecord(board.rig) && Array.isArray(board.rig.bones)) for (const [index, bone] of board.rig.bones.entries()) {
       if (isRecord(bone) && Object.hasOwn(bone, 'ik')) fail(`${path}.rig.bones[${index}].ik`, `IK requires runtime version ${RUNTIME_VERSION}`);
     }
@@ -230,7 +234,7 @@ function validate(value: unknown): RuntimeAsset {
 /** Compile a validated project into a playback asset. The project is read, never mutated;
  * the result shares no mutable structure with it. */
 export function compileRuntimeAsset(project: ProjectFile): RuntimeAsset {
-  const version = project.artboards.some(({ document }) => document.rig.bones.some(bone => bone.ik) || hasShapes(document.scene.root)
+  const version = project.artboards.some(({ document }) => document.rig.bones.some(bone => bone.ik) || hasShapes(document.scene.root) || document.stateMachine
     || document.clips.some(clip => clip.tracks.some(track => needsVersion3(track.property)))) ? RUNTIME_VERSION
     : project.artboards.some(board => board.document.clips.some(clip => clip.events !== undefined)) ? 2 : 1;
   return validate(JSON.parse(stringifyBounded({ format: RUNTIME_FORMAT, version, name: project.name,

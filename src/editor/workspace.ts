@@ -24,7 +24,7 @@ export function defaultEditor(): ProjectEditor {
     camera:{x:0,y:0,zoom:1},timeline:{clipId:null,seconds:0,fps:24,speed:1,loop:true}};
 }
 function identity(document: ArtworkDocument): readonly unknown[] {
-  return [document.scene,document.rig,document.bindings,document.weightedBindings,document.clips];
+  return [document.scene,document.rig,document.bindings,document.weightedBindings,document.clips,document.stateMachine];
 }
 
 /** A single ordered history routes document commands and artboard structure changes alike. */

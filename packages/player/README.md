@@ -45,16 +45,32 @@ The wrapper loads on mount and whenever `src`/`source`/`asset`/`artboard` change
 | `setClip(clip)` | Selects a clip by ID or name. A different clip starts at time 0 and keeps the current play or pause state. |
 | `crossFade(clip, { duration = 0.25, loop? })` | Starts `clip` at time 0 and blends from the current pose over `duration` seconds. The outgoing clip keeps running. An interrupted fade uses the displayed blend as a fixed outgoing pose. Rotations blend in unwrapped radians. When scale signs differ, magnitudes blend and the sign changes at the midpoint. |
 | `setBoneOverride(bone, { x?, y?, rotation?, scaleX?, scaleY?, ikMix? } \| null)`, `setBoneRotation(bone, degrees \| null)`, `clearBoneOverrides()` | `bone` is an ID or name. Values are absolute bone-local (rotation in degrees). Omitted properties stay animated. Rotation has no effect on bones moved entirely by IK; override `x` and `y` of the IK target instead. `ikMix` (0–1) needs the lower bone of an IK limb. |
-| `on(type, handler) → unsubscribe` | `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. A `clipEvent` carries `{ type, clip, time, name }`. Its time is the authored marker time. Handler exceptions go to `reportError`. |
+| `on(type, handler) → unsubscribe` | `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `stateChange`, `error`. A `stateChange` carries `{ type, state, from, clip, time }`. A `clipEvent` carries `{ type, clip, time, name }`. Its time is the authored marker time. Handler exceptions go to `reportError`. |
+| `fire(trigger) → boolean`, `setInput(input, on)`, `resetStateMachine()` | State machine inputs by name; see below. `fire` returns false when no transition is waiting for the trigger. |
 | `setSpeed`, `setLoop`, `setFit`, `resize(w?, h?)` | `resize` sets the CSS size when given; size and `devicePixelRatio` changes are otherwise observed. |
 | `destroy()` | Idempotent. Stops playback and removes all observers, listeners and subscribers, frees scratch canvases and clears the canvas. Later calls throw. |
-| `clips`, `bones`, `clip`, `time`, `duration`, `playing`, `suspended`, `crossFading`, `speed`, `loop`, `fit`, `pixelRatio`, `prefersReducedMotion` | Read-only state. |
+| `clips`, `bones`, `inputs`, `state`, `clip`, `time`, `duration`, `playing`, `suspended`, `crossFading`, `speed`, `loop`, `fit`, `pixelRatio`, `prefersReducedMotion` | Read-only state. |
 
 **Precedence, per bone property:** bone override > crossfade blend > clip track > rest default. Overrides apply after blending and before skinning, so they affect weighted and rigidly attached art exactly like animation. Artwork tracks cannot be overridden.
 
 **Inverse kinematics:** Version 3 assets can include two-bone IK. It is solved after overrides, so moving a target with `setBoneOverride` makes the limb reach for it. An `ikMix` override of 0 on the limb's lower bone returns the limb to its rotations.
 
 **Color and draw order:** Version 3 assets can also animate solid fill and stroke colors and the order of sibling layers. A crossfade mixes colors and switches draw order halfway.
+
+**State machines:** Version 3 assets can include a state machine per artboard. It runs when `load` gets no `clip`, and the page only sends inputs:
+
+```js
+const player = await AnimationPlayer.load({ canvas, src: '/hero.riglf.json' });
+player.setInput('walking', true);             // on/off input
+button.onclick = () => player.fire('jump');   // trigger
+player.on('stateChange', e => console.log(e.from, '→', e.state));
+```
+
+- Each state sets its own clip and looping, so `load`'s `loop` option does not apply. `player.inputs` lists the inputs with their current values.
+- A trigger acts only if the current state has a transition for it at that moment; it is not remembered. An on/off input keeps its value and also counts when a state is entered later.
+- “Clip ends” means the last frame of a play-once clip, or the end of a round of a looping one.
+- Choosing a clip yourself (`play(clip)`, `setClip`, `crossFade`) leaves the state machine: `state` becomes null, and inputs throw until `resetStateMachine()` starts it over.
+- While paused, also under reduced motion, inputs switch without moving: a play-once state shows its last frame and passes on to the state that follows it.
 
 **Clip markers:** Assets from version 2 on can include named markers. Forward playback emits markers as their times are crossed, in time order. Starting or restarting a clip includes its zero-time markers. A loop emits end markers and then start markers at the wrap. If one render step spans several loops, each marker is delivered at most once that frame. Seeking emits no markers. During a crossfade, markers come from the incoming clip.
 
@@ -64,4 +80,4 @@ The wrapper loads on mount and whenever `src`/`source`/`asset`/`artboard` change
 
 **Poster fallback:** put an exported poster under the canvas and hide it once `load` resolves, as the HTML example does with `data-ready`. The React wrapper supports this through its `poster` prop.
 
-State machines, data binding and artwork overrides remain outside the player API.
+Data binding and artwork overrides remain outside the player API.

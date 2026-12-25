@@ -7,6 +7,7 @@ import { boneRestChanges, shiftWithRest } from '../animation/rest-shift.ts';
 import type { RestChange } from '../animation/rest-shift.ts';
 import { compileAnimation, easingFor, isColorProperty, isShapeProperty, isTransformProperty, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ChannelProperty, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
+import { validateStateMachine, type StateMachine } from '../animation/state-machine.ts';
 import { IDENTITY, inverse, multiply } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
 import type { Point } from '../math/affine.ts';
@@ -41,6 +42,7 @@ interface Snapshot {
   readonly weightedBindings: WeightedBindings;
   readonly rigSelection: RigSelection | null;
   readonly clips: readonly AnimationClip[];
+  readonly stateMachine: StateMachine | null;
 }
 interface HistoryEntry {
   readonly label: string;
@@ -281,6 +283,7 @@ export class ArtworkDocument {
   private readonly past: HistoryEntry[] = [];
   private readonly future: HistoryEntry[] = [];
   private gesture: Gesture | BoneGesture | WeightGesture | PathGesture | ClipGesture | null = null;
+  private currentMachine: StateMachine | null = null;
   private commitValidator: ((state: ProjectDocument) => void) | null = null;
 
   constructor(scene: SvgScene) {
@@ -310,6 +313,7 @@ export class ArtworkDocument {
     document.currentBindings = new Map(state.bindings.map(binding => [binding.nodeId, binding]));
     document.currentWeightedBindings = new Map(state.weightedBindings.map(binding => [binding.nodeId, binding]));
     document.currentClips = Object.freeze(state.clips.map(freezeClip));
+    document.currentMachine = state.stateMachine ?? null;
     document.selected = Object.freeze([...editor.selection]);
     document.selectedBone = editor.boneSelection ? Object.freeze({ ...editor.boneSelection }) : null;
     document.currentMode = editor.mode === 'setup' ? 'setup' : 'pose';
@@ -339,7 +343,7 @@ export class ArtworkDocument {
       scene: this.scene, rig: this.rig,
       bindings: Object.freeze([...this.bindings.values()]),
       weightedBindings: Object.freeze([...this.weightedBindings.values()]),
-      clips: this.clips,
+      clips: this.clips, ...(this.stateMachine ? { stateMachine: this.stateMachine } : {}),
       ids: Object.freeze({
         nextNode: this.nextId, nextBone: this.nextBoneId, nextClip: this.nextClipId,
         usedNodeIds: Object.freeze([...this.nodeIndex.keys(), ...this.scene.clipPaths.map(clip => clip.id),
@@ -356,6 +360,7 @@ export class ArtworkDocument {
   get rigSelection(): RigSelection | null { return this.selectedBone; }
   get mode(): RigMode { return this.currentMode; }
   get clips(): readonly AnimationClip[] { return this.currentClips; }
+  get stateMachine(): StateMachine | null { return this.currentMachine; }
   get animating(): boolean { return this.animationActive; }
   get nodes(): ReadonlyMap<string, SceneNode> { return this.nodeIndex; }
   get hasActiveGesture(): boolean { return this.gesture !== null; }
@@ -495,11 +500,25 @@ export class ArtworkDocument {
     return this.replaceClip('Rename clip', { ...clip, name });
   }
 
+  /** States that played it show the rest pose. */
   deleteClip(id: string): boolean {
     this.requireIdle();
     this.requireAnimating();
     this.clip(id);
-    return this.replaceClips('Delete clip', this.clips.filter(clip => clip.id !== id));
+    const machine = this.stateMachine;
+    return this.replaceClips('Delete clip', this.clips.filter(clip => clip.id !== id),
+      machine?.states.some(state => state.clip === id) ? { ...machine, states: machine.states.map(state => state.clip === id ? { ...state, clip: null } : state) } : machine);
+  }
+
+  /** Replace or, with null, remove the artboard's state machine. The caller passes a new object; it is not copied. */
+  setStateMachine(label: string, machine: StateMachine | null): boolean {
+    this.requireIdle();
+    if (machine === this.stateMachine) return false;
+    if (machine) validateStateMachine(machine, new Set(this.clips.map(clip => clip.id)));
+    const before = this.snapshot();
+    this.currentMachine = machine;
+    this.record(label, before);
+    return true;
   }
 
   setClipDuration(id: string, duration: number): boolean {
@@ -1738,11 +1757,12 @@ export class ArtworkDocument {
     }
   }
 
-  private replaceClips(label: string, clips: readonly AnimationClip[]): boolean {
+  private replaceClips(label: string, clips: readonly AnimationClip[], machine = this.stateMachine): boolean {
     this.validateClips(clips);
     if (clips.length === this.clips.length && clips.every((clip, index) => sameClip(clip, this.clips[index]!))) return false;
     const before = this.snapshot();
     this.currentClips = Object.freeze(clips.map(clip => freezeClip(clip)));
+    this.currentMachine = machine;
     this.record(label, before);
     return true;
   }
@@ -1873,7 +1893,7 @@ export class ArtworkDocument {
 
   private snapshot(): Snapshot {
     return { scene: this.scene, selection: this.selected, rig: this.rig, bindings: this.bindings,
-      weightedBindings: this.weightedBindings, rigSelection: this.selectedBone, clips: this.clips };
+      weightedBindings: this.weightedBindings, rigSelection: this.selectedBone, clips: this.clips, stateMachine: this.stateMachine };
   }
 
   private restore(snapshot: Snapshot): void {
@@ -1884,6 +1904,7 @@ export class ArtworkDocument {
     this.currentWeightedBindings = snapshot.weightedBindings;
     this.selectedBone = snapshot.rigSelection;
     this.currentClips = snapshot.clips;
+    this.currentMachine = snapshot.stateMachine;
   }
 
   private replaceRig(label: string, rig: RigState, selection = this.selectedBone): boolean {

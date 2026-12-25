@@ -135,6 +135,9 @@
   --project-tile-min-width: 170px;
   --export-dialog-max-width: 760px;
   --confirm-dialog-max-width: 420px;
+  --states-dialog-max-width: 1080px;
+  --states-preview-width: 300px;
+  --states-field-min-width: 90px;
   --context-menu-min-width: 200px;
   --shortcuts-dialog-max-width: 860px;
   --shortcuts-column-width: 360px;
