@@ -7,7 +7,7 @@ import { boneRestChanges, shiftWithRest } from '../animation/rest-shift.ts';
 import type { RestChange } from '../animation/rest-shift.ts';
 import { compileAnimation, easingFor, isColorProperty, isShapeProperty, isTransformProperty, sameKeyTime, stepSignChanges } from '../animation/clips.ts';
 import type { AnimationClip, ChannelProperty, ClipEvent, Easing, Keyframe, Track } from '../animation/clips.ts';
-import { validateStateMachine, type StateMachine } from '../animation/state-machine.ts';
+import { mapGraphs, validateStateMachine, type StateMachine } from '../animation/state-machine.ts';
 import { IDENTITY, inverse, multiply } from '../math/affine.ts';
 import type { Affine } from '../math/affine.ts';
 import type { Point } from '../math/affine.ts';
@@ -505,9 +505,8 @@ export class ArtworkDocument {
     this.requireIdle();
     this.requireAnimating();
     this.clip(id);
-    const machine = this.stateMachine;
-    return this.replaceClips('Delete clip', this.clips.filter(clip => clip.id !== id),
-      machine?.states.some(state => state.clip === id) ? { ...machine, states: machine.states.map(state => state.clip === id ? { ...state, clip: null } : state) } : machine);
+    return this.replaceClips('Delete clip', this.clips.filter(clip => clip.id !== id), this.stateMachine && mapGraphs(this.stateMachine, graph => (
+      { ...graph, states: graph.states.map(state => state.clip === id ? { ...state, clip: null } : state) })));
   }
 
   /** Replace or, with null, remove the artboard's state machine. The caller passes a new object; it is not copied. */

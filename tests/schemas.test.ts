@@ -167,7 +167,8 @@ test('state machines validate alike in schemas and codecs', () => {
   const stateMachine = { initial: 'A', inputs: [{ name: 'go', kind: 'trigger' as const }, { name: 'on', kind: 'toggle' as const, value: true }],
     states: [{ name: 'A', clip: 'clip-1', loop: true }, { name: 'B', clip: null, loop: false }],
     transitions: [{ from: null, to: 'B', when: { kind: 'trigger' as const, input: 'go' }, duration: 0 }, { from: 'A', to: 'B', when: { kind: 'toggle' as const, input: 'on', value: false }, duration: 1 },
-      { from: 'B', to: 'A', when: { kind: 'end' as const }, duration: 60 }] };
+      { from: 'B', to: 'A', when: { kind: 'end' as const }, duration: 60 }],
+    layers: [{ name: 'Face', initial: 'Off', states: [{ name: 'Off', clip: null, loop: true }], transitions: [] }] };
   const authored = { ...project, artboards: [{ ...board, document: { ...board.document, stateMachine } }] };
   const file = JSON.parse(encodeProject(authored)), asset = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(authored)));
   for (const [doc, content, validate, decode] of [
@@ -176,7 +177,7 @@ test('state machines validate alike in schemas and codecs', () => {
     assert.deepEqual(validate(doc), []);
     decode(JSON.stringify(doc));
     for (const change of [{ states: [] }, { extra: 1 }, { inputs: [{ name: 'go', kind: 'trigger', value: true }] }, { states: [{ name: ' ', clip: null, loop: true }] },
-      { transitions: [{ ...stateMachine.transitions[0], duration: 61 }] }, { transitions: [{ ...stateMachine.transitions[0], when: { kind: 'end', input: 'go' } }] }]) {
+      { transitions: [{ ...stateMachine.transitions[0], duration: 61 }] }, { layers: [{ ...stateMachine.layers[0], inputs: [] }] }, { layers: [{ ...stateMachine.layers[0], states: [] }] }, { transitions: [{ ...stateMachine.transitions[0], when: { kind: 'end', input: 'go' } }] }]) {
       content.stateMachine = { ...stateMachine, ...change };
       assert.ok(validate(doc).length, JSON.stringify(change));
       assert.throws(() => decode(JSON.stringify(doc)), /stateMachine/);

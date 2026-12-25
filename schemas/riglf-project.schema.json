@@ -1719,6 +1719,154 @@
       ],
       "additionalProperties": false
     },
+    "machineStates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "\\S"
+          },
+          "clip": {
+            "$ref": "#/$defs/nullableId"
+          },
+          "loop": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "clip",
+          "loop"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "machineTransitions": {
+      "description": "The first transition that applies wins. A null from means every state except to.",
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "when": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "end"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "trigger"
+                  },
+                  "input": {
+                    "type": "string",
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "kind",
+                  "input"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "toggle"
+                  },
+                  "input": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "value": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "input",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "when",
+          "duration"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "stateLayer": {
+      "description": "States that play over the main states. Clips replace only the channels they animate; a null clip shows what is below.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        },
+        "initial": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "states": {
+          "$ref": "#/$defs/machineStates"
+        },
+        "transitions": {
+          "$ref": "#/$defs/machineTransitions"
+        }
+      },
+      "required": [
+        "name",
+        "initial",
+        "states",
+        "transitions"
+      ],
+      "additionalProperties": false
+    },
     "stateMachine": {
       "description": "States that each play a clip (null: rest pose), inputs from the page, and transitions with crossfade seconds. The codec checks unique names, references, and that a toggle never leads a state back to itself. Not in version 1.",
       "type": "object",
@@ -1778,123 +1926,18 @@
           }
         },
         "states": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 64,
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 160,
-                "pattern": "\\S"
-              },
-              "clip": {
-                "$ref": "#/$defs/nullableId"
-              },
-              "loop": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "name",
-              "clip",
-              "loop"
-            ],
-            "additionalProperties": false
-          }
+          "$ref": "#/$defs/machineStates"
         },
         "transitions": {
-          "description": "The first transition that applies wins. A null from means every state except to.",
+          "$ref": "#/$defs/machineTransitions"
+        },
+        "layers": {
+          "description": "Bottom to top. All share the inputs.",
           "type": "array",
-          "maxItems": 256,
           "items": {
-            "type": "object",
-            "properties": {
-              "from": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 160
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "to": {
-                "type": "string",
-                "maxLength": 160
-              },
-              "when": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "const": "end"
-                      }
-                    },
-                    "required": [
-                      "kind"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "const": "trigger"
-                      },
-                      "input": {
-                        "type": "string",
-                        "maxLength": 160
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "input"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "const": "toggle"
-                      },
-                      "input": {
-                        "type": "string",
-                        "maxLength": 160
-                      },
-                      "value": {
-                        "type": "boolean"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "input",
-                      "value"
-                    ],
-                    "additionalProperties": false
-                  }
-                ]
-              },
-              "duration": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 60
-              }
-            },
-            "required": [
-              "from",
-              "to",
-              "when",
-              "duration"
-            ],
-            "additionalProperties": false
-          }
+            "$ref": "#/$defs/stateLayer"
+          },
+          "maxItems": 16
         }
       },
       "required": [

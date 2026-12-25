@@ -2,7 +2,7 @@ import { animationDefaults } from '../animation/authoring.ts';
 import { compileAnimation, isPivotProperty, isSettledProperty, isShapeProperty, MAX_CLIP_EVENT_NAME, MAX_EASING_Y, MIN_EASING_Y, settledName, valueProblem } from '../animation/clips.ts';
 import type { AnimationClip, Easing, Keyframe, Track } from '../animation/clips.ts';
 import { STATE_MACHINE_LIMITS, validateStateMachine } from '../animation/state-machine.ts';
-import type { StateMachine, TransitionCondition } from '../animation/state-machine.ts';
+import type { StateGraph, StateMachine, TransitionCondition } from '../animation/state-machine.ts';
 import type { ContourSample } from '../geometry/contours.ts';
 import { assertDisjointParts } from '../geometry/deformation.ts';
 import { MAX_SHAPE_KEYS, shapesMatch } from '../geometry/shape-keys.ts';
@@ -576,14 +576,26 @@ class Reader {
     });
   }
   stateMachine(value: unknown, path: string): StateMachine {
-    const m = fields(value, path, ['initial','inputs','states','transitions']), limits = STATE_MACHINE_LIMITS;
+    const m = fields(value, path, ['initial','inputs','states','transitions'], ['layers']), limits = STATE_MACHINE_LIMITS;
     const machine: StateMachine = {
-      initial: text(m.initial, `${path}.initial`, limits.name),
+      ...this.stateGraph(m, path),
       inputs: array(m.inputs, `${path}.inputs`, limits.inputs).map((value, i) => {
         const at = `${path}.inputs[${i}]`, kind = choice(record(value, at).kind, `${at}.kind`, ['trigger','toggle']);
         const input = fields(value, at, kind === 'toggle' ? ['name','kind','value'] : ['name','kind']), name = text(input.name, `${at}.name`, limits.name);
         return kind === 'toggle' ? { name, kind, value: bool(input.value, `${at}.value`) } : { name, kind };
       }),
+      ...(Object.hasOwn(m, 'layers') ? { layers: array(m.layers, `${path}.layers`, limits.layers).map((value, i) => {
+        const at = `${path}.layers[${i}]`, layer = fields(value, at, ['name','initial','states','transitions']);
+        return { name: text(layer.name, `${at}.name`, limits.name), ...this.stateGraph(layer, at) };
+      }) } : {}),
+    };
+    checked(path, () => validateStateMachine(machine, this.clipIds));
+    return machine;
+  }
+  stateGraph(m: Record<string, unknown>, path: string): StateGraph {
+    const limits = STATE_MACHINE_LIMITS;
+    return {
+      initial: text(m.initial, `${path}.initial`, limits.name),
       states: array(m.states, `${path}.states`, limits.states).map((value, i) => {
         const at = `${path}.states[${i}]`, state = fields(value, at, ['name','clip','loop']);
         return { name: text(state.name, `${at}.name`, limits.name), clip: nullableId(state.clip, `${at}.clip`), loop: bool(state.loop, `${at}.loop`) };
@@ -597,8 +609,6 @@ class Reader {
         return { from: t.from === null ? null : text(t.from, `${at}.from`, limits.name), to: text(t.to, `${at}.to`, limits.name), when, duration: num(t.duration, `${at}.duration`, 0, limits.duration) };
       }),
     };
-    checked(path, () => validateStateMachine(machine, this.clipIds));
-    return machine;
   }
   editor(value: unknown, path: string, clips: readonly AnimationClip[]): ProjectEditor {
     const e = fields(value, path, ['mode','selection','boneSelection','rigVisible','meshVisible','expanded','camera','timeline']);

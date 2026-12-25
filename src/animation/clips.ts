@@ -443,7 +443,8 @@ export function compileAnimation(animation: ArtboardAnimation): readonly ClipEva
 export function blendClipValues(from: ClipValues, to: ClipValues, weight: number): ClipValues {
   finite(weight);
   const w = Math.max(0, Math.min(1, weight));
-  const lerp = (a: number, b: number): number => a * (1 - w) + b * w;
+  // What both sides share, such as everything a layer leaves alone, must not drift by rounding.
+  const lerp = (a: number, b: number): number => a === b ? a : a * (1 - w) + b * w;
   const scale = (a: number, b: number): number => lerp(Math.abs(a), Math.abs(b)) * Math.sign(w < 0.5 ? a : b);
   const trs = (a: TransformValues, b: TransformValues): TransformValues => ({ x: lerp(a.x, b.x), y: lerp(a.y, b.y),
     rotation: lerp(a.rotation, b.rotation), scaleX: scale(a.scaleX, b.scaleX), scaleY: scale(a.scaleY, b.scaleY) });

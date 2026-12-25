@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { armProject } from '../scripts/arm-asset.ts';
-import { StateMachineRun, validateStateMachine, type StateMachine, type StateTransition } from '../src/animation/state-machine.ts';
+import { StateMachineRun, validateStateMachine, type StateMachine, type StateStep, type StateTransition } from '../src/animation/state-machine.ts';
 import { ArtworkDocument } from '../src/editor/document.ts';
 import { decodeProject, encodeProject } from '../src/project/codec.ts';
 import type { ProjectFile } from '../src/project/types.ts';
@@ -14,51 +14,58 @@ function machine(...transitions: readonly StateTransition[]): StateMachine {
   return { initial: 'Idle', inputs: [{ name: 'walking', kind: 'toggle', value: false }, { name: 'jump', kind: 'trigger' }],
     states: [{ name: 'Idle', clip: null, loop: true }, { name: 'Walk', clip: 'clip-1', loop: true }, { name: 'Jump', clip: 'clip-2', loop: false }], transitions };
 }
+/** Just the main states, whose single step is all these tests look at. */
+function start(machine: StateMachine) {
+  const run = new StateMachineRun(machine);
+  const only = (steps: readonly StateStep[]) => { assert.ok(steps.length <= 1); return steps[0] ?? null; };
+  return { get state() { return run.state(); }, end: () => run.end(), fire: (input: string, settle?: boolean) => only(run.fire(input, settle)),
+    set: (input: string, value: boolean, settle?: boolean) => only(run.set(input, value, settle)) };
+}
 const walkAndJump = machine(on('Idle', 'Walk', 'walking'), on('Walk', 'Idle', 'walking', false), fires(null, 'Jump', 'jump'), ends('Jump', 'Idle'));
 
 test('inputs and clip ends move between states, and a finished jump returns to walking', () => {
-  const run = new StateMachineRun(walkAndJump);
+  const run = start(walkAndJump);
   assert.equal(run.state.name, 'Idle');
   assert.equal(run.end(), null);
-  assert.deepEqual(run.set('walking', true), { from: 'Idle', to: 'Walk', duration: 0.2 });
+  assert.deepEqual(run.set('walking', true), { layer: null, from: 'Idle', to: 'Walk', duration: 0.2 });
   assert.equal(run.set('walking', true), null, 'an unchanged input does nothing');
-  assert.deepEqual(run.fire('jump'), { from: 'Walk', to: 'Jump', duration: 0.1 });
+  assert.deepEqual(run.fire('jump'), { layer: null, from: 'Walk', to: 'Jump', duration: 0.1 });
   assert.equal(run.fire('jump'), null, '“any state” leaves the target state alone');
   // Idle is only passed through, because walking is still on.
-  assert.deepEqual(run.end(), { from: 'Jump', to: 'Walk', duration: 0.2 });
+  assert.deepEqual(run.end(), { layer: null, from: 'Jump', to: 'Walk', duration: 0.2 });
   // An input can change while no transition listens; it counts once a state is entered.
   run.fire('jump'); assert.equal(run.set('walking', false), null);
   assert.equal(run.end()!.to, 'Idle');
 });
 
 test('the first fitting transition wins, unused triggers are dropped, and circles stop', () => {
-  assert.equal(new StateMachineRun(machine(fires('Idle', 'Jump', 'jump'), fires('Idle', 'Walk', 'jump'))).fire('jump')!.to, 'Jump');
-  const late = new StateMachineRun(machine(on('Idle', 'Walk', 'walking'), fires('Walk', 'Jump', 'jump')));
+  assert.equal(start(machine(fires('Idle', 'Jump', 'jump'), fires('Idle', 'Walk', 'jump'))).fire('jump')!.to, 'Jump');
+  const late = start(machine(on('Idle', 'Walk', 'walking'), fires('Walk', 'Jump', 'jump')));
   assert.equal(late.fire('jump'), null);
   assert.equal(late.set('walking', true)!.to, 'Walk');
-  const circle = new StateMachineRun(machine(on('Idle', 'Walk', 'walking'), on('Walk', 'Idle', 'walking')));
+  const circle = start(machine(on('Idle', 'Walk', 'walking'), on('Walk', 'Idle', 'walking')));
   assert.equal(circle.set('walking', true)!.to, 'Walk');
   // A state may restart itself, but only once per signal.
-  const again = new StateMachineRun(machine(fires('Idle', 'Jump', 'jump'), fires('Jump', 'Jump', 'jump'), ends('Jump', 'Jump')));
+  const again = start(machine(fires('Idle', 'Jump', 'jump'), fires('Jump', 'Jump', 'jump'), ends('Jump', 'Jump')));
   again.fire('jump');
-  assert.deepEqual(again.fire('jump'), { from: 'Jump', to: 'Jump', duration: 0.1 });
+  assert.deepEqual(again.fire('jump'), { layer: null, from: 'Jump', to: 'Jump', duration: 0.1 });
   assert.equal(again.fire('jump', true)!.to, 'Jump');
   // Jumping repeats for as long as the input stays on.
-  const repeats = new StateMachineRun(machine(on('Idle', 'Jump', 'walking'), ends('Jump', 'Idle')));
+  const repeats = start(machine(on('Idle', 'Jump', 'walking'), ends('Jump', 'Idle')));
   repeats.set('walking', true);
-  assert.deepEqual(repeats.end(), { from: 'Jump', to: 'Jump', duration: 0.2 });
+  assert.deepEqual(repeats.end(), { layer: null, from: 'Jump', to: 'Jump', duration: 0.2 });
   const starts = { ...walkAndJump, inputs: [{ name: 'walking', kind: 'toggle' as const, value: true }, walkAndJump.inputs[1]!] };
-  assert.equal(new StateMachineRun(starts).state.name, 'Walk');
+  assert.equal(start(starts).state.name, 'Walk');
 });
 
 test('settling skips a play-once state and follows where it leads', () => {
-  const run = new StateMachineRun(walkAndJump);
+  const run = start(walkAndJump);
   assert.equal(run.fire('jump', true)!.to, 'Idle');
-  assert.equal(new StateMachineRun(machine(fires('Idle', 'Jump', 'jump'))).fire('jump', true)!.to, 'Jump');
+  assert.equal(start(machine(fires('Idle', 'Jump', 'jump'))).fire('jump', true)!.to, 'Jump');
   // Jumping for as long as an input is on never comes to rest; skipping it must still finish.
   const forever = machine(on('Idle', 'Jump', 'walking'), ends('Jump', 'Idle'));
-  assert.equal(new StateMachineRun(forever).set('walking', true, true)!.to, 'Idle');
-  assert.equal(new StateMachineRun(machine(fires('Idle', 'Jump', 'jump'), ends('Jump', 'Jump'))).fire('jump', true)!.to, 'Jump');
+  assert.equal(start(forever).set('walking', true, true)!.to, 'Idle');
+  assert.equal(start(machine(fires('Idle', 'Jump', 'jump'), ends('Jump', 'Jump'))).fire('jump', true)!.to, 'Jump');
 });
 
 test('wrong input names and kinds say what to use', () => {
