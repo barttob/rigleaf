@@ -9,7 +9,7 @@ import type { GroupNode, PaintStyle, PathNode, SceneNode, SvgImportResult } from
 import { applyAnimation } from './animation-recipe.ts';
 import { list, message, number, pair, record, SceneMap, text } from './layers.ts';
 import { activeBoard, framingWarnings } from './pictures.ts';
-import { buildRig } from './rig-recipe.ts';
+import { rigArtwork } from './rig-recipe.ts';
 
 /** The importer needs a browser DOM, so callers pass it in. */
 export type ImportSvg = (source: string) => SvgImportResult;
@@ -170,7 +170,7 @@ function add(project: ProjectFile, value: Fields, importSvg: ImportSvg): Outcome
 }
 function rig(project: ProjectFile, value: Fields): Outcome {
   const { do: _, ...recipe } = value, board = activeBoard(project), { document } = board;
-  const built = buildRig(document.scene, board.source, { ...recipe, name: board.name }), next = built.project.artboards[0]!.document;
+  const built = rigArtwork(document.scene, { ...recipe, name: board.name }), next = built.doc.projectState();
   // Layer IDs are unchanged, so clips that never touch a bone still fit.
   const clips = document.clips.filter(clip => clip.tracks.every(track => track.target === 'artwork')), kept = new Set(clips.map(clip => clip.id));
   const lost = document.clips.filter(clip => !kept.has(clip.id)), { stateMachine } = document;

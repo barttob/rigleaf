@@ -7,8 +7,9 @@ import { decodeProject, encodeProject } from '../project/codec.ts';
 import type { ProjectArtboard, ProjectFile } from '../project/types.ts';
 import { evaluateRig, ikMixOf } from '../rig/authoring.ts';
 import { isPoseWarning } from '../rig/weighted.ts';
-import { compileRuntimeAsset, evaluateRuntimeClip } from '../runtime/asset.ts';
+import { evaluateRuntimeClip } from '../runtime/asset.ts';
 import { list, message, number, pair, RecipeError, record, round, SceneMap, text } from './layers.ts';
+import { activeBoard, boardAsset } from './pictures.ts';
 
 const cubic = (x1: number, y1: number, x2: number, y2: number): Easing => ({ kind: 'cubic', x1, y1, x2, y2 });
 /** How a key travels to the next one. */
@@ -194,15 +195,15 @@ export function applyAnimation(project: ProjectFile, recipe: unknown): Animation
   const next: ProjectArtboard = { ...board, document: { ...board.document, clips, ids: { ...board.document.ids, nextClip } },
     editor: { ...board.editor, mode: 'animate', timeline: { ...board.editor.timeline, clipId: clipIds[0]!, seconds: 0, loop: read[0]!.loop } } };
   const result = decodeProject(encodeProject({ ...project, activeArtboardId: board.id, artboards: project.artboards.map(item => item === board ? next : item) }));
-  return { project: result, clipIds, warnings: [...warnings, ...poseWarnings(result, board.id, clipIds)] };
+  return { project: result, clipIds, warnings: [...warnings, ...poseWarnings(result, clipIds)] };
 }
 
-/** Where bending artwork folds or tears, or an IK limb cannot reach its target, during these clips, as time ranges. */
-function poseWarnings(project: ProjectFile, artboardId: string, clipIds: readonly string[]): readonly string[] {
-  const board = project.artboards.find(item => item.id === artboardId)!, { document } = board, result: string[] = [];
+/** Where bending artwork folds or tears, or an IK limb cannot reach its target, during these clips of the active artboard, as time ranges. */
+function poseWarnings(project: ProjectFile, clipIds: readonly string[]): readonly string[] {
+  const { id: artboardId, document } = activeBoard(project), result: string[] = [];
   const limbs = document.rig.bones.filter(bone => bone.ik);
   if (!document.weightedBindings.length && !limbs.length) return result;
-  const map = new SceneMap(document.scene, document.rig, document.bindings), asset = compileRuntimeAsset({ ...project, activeArtboardId: artboardId, artboards: [board] });
+  const map = new SceneMap(document.scene, document.rig, document.bindings), asset = boardAsset(project);
   for (const id of clipIds) {
     const clip = document.clips.find(item => item.id === id)!, steps = Math.min(240, Math.max(1, Math.ceil(clip.duration * 24)));
     // Keys are the extremes of a motion, so they are always checked, not only the even steps.

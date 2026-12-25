@@ -1,7 +1,7 @@
 import { bakePosterSvg } from '../export/bake.ts';
 import { transformPoint } from '../math/affine.ts';
 import type { Point } from '../math/affine.ts';
-import type { ProjectArtboard, ProjectFile } from '../project/types.ts';
+import type { ProjectArtboard, ProjectDocument, ProjectFile } from '../project/types.ts';
 import { evaluateRig } from '../rig/authoring.ts';
 import { compileRuntimeAsset, evaluateRuntimeClip } from '../runtime/asset.ts';
 import type { RuntimeAsset } from '../runtime/asset.ts';
@@ -10,6 +10,13 @@ import { round, SceneMap } from './layers.ts';
 
 export function escapeXml(text: string): string { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 export function activeBoard(project: ProjectFile): ProjectArtboard { return project.artboards.find(board => board.id === project.activeArtboardId)!; }
+
+/** Only the drawing: no clips and no state machine. Placed artboards lose their connections to its inputs along with it. */
+function drawingOnly({ stateMachine: _, ...document }: ProjectDocument): ProjectDocument {
+  const disconnect = (node: SceneNode): SceneNode => node.kind === 'path' ? node
+    : node.component?.states ? { ...node, component: { ...node.component, states: { links: [] } } } : { ...node, children: node.children.map(disconnect) };
+  return { ...document, clips: [], scene: { ...document.scene, root: disconnect(document.scene.root) as GroupNode } };
+}
 
 /** The active artboard and the artboards placed in it. `rest` leaves out its own clips and state machine, so players hold the drawing. */
 export function boardAsset(project: ProjectFile, rest = false): RuntimeAsset {
@@ -25,11 +32,8 @@ export function boardAsset(project: ProjectFile, rest = false): RuntimeAsset {
     node.children.forEach(visit);
   };
   board(project.activeArtboardId);
-  return compileRuntimeAsset({ ...project, artboards: project.artboards.filter(item => needed.has(item.id)).map(item => {
-    if (!rest || item.id !== project.activeArtboardId) return item;
-    const { stateMachine: _, ...document } = item.document;
-    return { ...item, document: { ...document, clips: [] } };
-  }) });
+  return compileRuntimeAsset({ ...project, artboards: project.artboards.filter(item => needed.has(item.id))
+    .map(item => rest && item.id === project.activeArtboardId ? { ...item, document: drawingOnly(item.document) } : item) });
 }
 export function poster(project: ProjectFile, clip: string | null = null, time = 0): string {
   return bakePosterSvg(boardAsset(project), { artboard: project.activeArtboardId, clip, time });
@@ -109,13 +113,12 @@ export function framingWarnings(project: ProjectFile, clipIds: readonly string[]
 }
 /** One picture per visible shape with everything else faded: unnamed paths are otherwise impossible to tell apart. */
 export function layerPictures(project: ProjectFile, limit = Infinity): readonly { readonly label: string; readonly svg: string }[] {
-  const board = activeBoard(project), { document } = board, map = new SceneMap(document.scene, document.rig, document.bindings);
-  const focus = (node: SceneNode, id: string): SceneNode => node.kind === 'group'
+  const board = activeBoard(project), document = drawingOnly(board.document), map = new SceneMap(document.scene, document.rig, document.bindings);
+  const focus = (node: SceneNode, id: string): SceneNode => node.kind === 'group' && !node.component
     ? { ...node, children: node.children.map(child => focus(child, id)) } : node.id === id ? node : { ...node, opacity: node.opacity * 0.08 };
-  const { stateMachine: _, ...rest } = document;
   return map.leaves(document.scene.root).filter(node => map.visible(node.id)).slice(0, limit).map(leaf => {
     const root = focus(document.scene.root, leaf.id) as GroupNode;
-    const next = { ...board, document: { ...rest, scene: { ...document.scene, root }, bindings: [], weightedBindings: [], clips: [] } };
+    const next = { ...board, document: { ...document, scene: { ...document.scene, root }, bindings: [], weightedBindings: [] } };
     return { label: map.ref(leaf.id), svg: poster({ ...project, artboards: project.artboards.map(item => item === board ? next : item) }) };
   });
 }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { armProject } from '../scripts/arm-asset.ts';
 import { applyChange } from '../src/ai/changes.ts';
 import type { ImportSvg } from '../src/ai/changes.ts';
 import { buildPrompt, parseReply } from '../src/ai/conversation.ts';
 import { SceneMap } from '../src/ai/layers.ts';
+import { boardAsset, layerPictures } from '../src/ai/pictures.ts';
 import { parsePath } from '../src/import/path.ts';
 import { transformPoint } from '../src/math/affine.ts';
 import { decodeProject, encodeProject } from '../src/project/codec.ts';
@@ -94,6 +96,20 @@ test('a clip that carries artwork out of the picture says when, where and how fa
   // The marker's top is at 40 of 240; 44 drawing units are 88 on the artboard.
   assert.match(move([[0, [0, 0]], [0.5, [0, -44]], [1, [0, 0]]]), /"Up" leaves the picture between 0\.\d+ s and 0\.\d+ s .*: top by up to 20%/);
   assert.equal(move([[0, [0, -44]]], [[0, 0]]), '');
+});
+
+test('artboards that show and control other artboards can be pictured, rigged and animated', () => {
+  const kitchen = decodeProject(readFileSync('examples/kitchen/kitchen.riglf-project.json', 'utf8'));
+  for (const [name, layer] of [['Kitchen', 'Sill'], ['Toaster', 'Front']] as const) {
+    const id = kitchen.artboards.find(item => item.name === name)!.id, project = { ...kitchen, activeArtboardId: id };
+    const placed = (from: ProjectFile) => from.artboards.find(item => item.id === id)!.document.scene.root;
+    assert.ok(boardAsset(project, true).artboards.length > 1);
+    assert.ok(layerPictures(project, 2).every(({ svg }) => svg.startsWith('<svg')));
+    const animated = ok(project, { do: 'clip', name: 'Test', duration: 1, layers: { [layer]: { rotate: [[0, 0], [1, 0]] } } });
+    const rigged = ok(project, { do: 'rig', bones: [{ name: 'base', start: [100, 100], end: [200, 100] }], attach: [{ bone: 'base', layers: [layer] }] });
+    // The placed artboards and their connections stay as they were.
+    for (const next of [animated, rigged]) assert.deepEqual(placed(next), placed(project));
+  }
 });
 
 test('a refused change explains itself and leaves the project alone', () => {

@@ -61,8 +61,15 @@ function addIk(doc: ArtworkDocument, value: unknown, ids: Map<string, string>, w
   });
 }
 
-/** Build an editable project from imported artwork and a rig recipe, using the editor's own commands. */
+/** Build an editable project from imported artwork and a rig recipe. */
 export function buildRig(scene: SvgScene, source: { readonly filename: string; readonly originalSource: string }, recipe: unknown): { project: ProjectFile; warnings: readonly string[] } {
+  const { name, doc, warnings } = rigArtwork(scene, recipe), workspace = new ArtworkWorkspace();
+  workspace.add(doc, name, source);
+  workspace.name = name;
+  return { project: workspace.capture(), warnings };
+}
+/** Rig a scene with the editor's own commands. It may show artboards of a project this function does not know. */
+export function rigArtwork(scene: SvgScene, recipe: unknown): { name: string; doc: ArtworkDocument; warnings: readonly string[] } {
   const root = record(recipe, 'Rig recipe', ['name', 'bones', 'ik', 'attach', 'bend', 'still']);
   const name = text(root.name, 'name'), bones = readBones(root.bones);
   const doc = new ArtworkDocument(scene), toArtboard = new SceneMap(scene, doc.rig, []);
@@ -142,8 +149,5 @@ export function buildRig(scene: SvgScene, source: { readonly filename: string; r
   for (const binding of doc.weightedBindings.values()) for (const warning of binding.warnings) warnings.push(`Layer "${map.ref(binding.nodeId)}": ${warning}`);
   doc.select([]);
   doc.selectBone(null);
-  const workspace = new ArtworkWorkspace();
-  workspace.add(doc, name, source);
-  workspace.name = name;
-  return { project: workspace.capture(), warnings };
+  return { name, doc, warnings };
 }
