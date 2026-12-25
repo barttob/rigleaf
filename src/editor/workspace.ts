@@ -139,6 +139,16 @@ export class ArtworkWorkspace {
     const copy = ArtworkDocument.fromProject({id:board.id,name:board.name,source:board.source,document:board.document.projectState(),editor});
     return this.add(copy,copyName(board.name,new Set(this.artboards.map(item => item.name))),board.source,editor);
   }
+  /** Swap an artboard's whole document as one history entry. Undo brings back the old document with its own history. */
+  replaceDocument(project: ProjectArtboard,label: string): void {
+    this.observe();
+    const old = this.artboards.find(board => board.id === project.id);
+    if (!old) throw new Error('Unknown artboard');
+    const board = {...old,document:ArtworkDocument.fromProject(project)};
+    this.contexts.set(board.document,project.editor);
+    this.change(label,{...this.structure,boards:this.artboards.map(item => item === old ? board : item)});
+    this.watch(board);
+  }
   remove(id: string): boolean {
     this.observe();
     if (this.artboards.length < 2) return false;

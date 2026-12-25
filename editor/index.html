@@ -34,6 +34,7 @@
     <button id="shortcuts-button" class="icon-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Shift+?" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3Z M6 10h.01 M9 10h.01 M12 10h.01 M15 10h.01 M18 10h.01 M8 14h8"/></svg></button>
     <a id="github-link" class="icon-button" href="https://github.com/barttob/riglf" target="_blank" rel="noopener noreferrer" aria-label="Riglf on GitHub" title="Riglf on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.500 M15 21v-3.500c0-1 .1-1.400-.5-2 2.800-.3 5.500-1.400 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.200 4.200 0 0 0-.1-3.200s-1.100-.3-3.500 1.300a12 12 0 0 0-6.200 0C6.500 2.800 5.400 3.100 5.400 3.100a4.200 4.200 0 0 0-.1 3.200A4.600 4.600 0 0 0 4 9.500c0 4.600 2.700 5.700 5.500 6-.6.600-.6 1.200-.5 2V21"/></svg></a>
     <button id="report-trigger" class="quiet-button warn-button" type="button" aria-label="View import report" title="View import report" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5 M12 16.5v.01"/></svg><span class="button-label">Report</span></button>
+    <button id="assistant-open" class="quiet-button" type="button" aria-haspopup="dialog" aria-label="Ask AI" title="Describe a change and let Claude or ChatGPT prepare it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800Z M18.500 15.500l.8 2.200 2.200.8-2.200.8-.8 2.200-.8-2.200-2.200-.8 2.200-.8Z"/></svg><span class="button-label">Ask AI</span></button>
     <button id="open-project" class="quiet-button" type="button" aria-label="Open project" title="Open a .riglf.json project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="button-label">Open</span></button>
     <button id="save-project" class="quiet-button" type="button" aria-label="Save project" title="Download an editable .riglf.json backup" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11 M7.5 10.5 12 15l4.5-4.5 M5 20h14"/></svg><span class="button-label">Save</span></button>
     <button id="export-open" class="quiet-button" type="button" aria-haspopup="dialog" aria-label="Export" title="Export an interactive JSON asset or an animated SVG" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4 M7.5 8.5 12 4l4.5 4.5 M5 14v5h14v-5"/></svg><span class="button-label">Export</span></button>
@@ -103,7 +104,7 @@
       <div id="autosave-error" class="autosave-error" role="alert" hidden><span id="autosave-error-text"></span> <button id="autosave-keep" class="quiet-button" type="button" hidden>Keep my version as a new project</button></div>
       <div id="deformation-warning" class="deformation-warning" role="status" hidden></div>
       <div id="stage-host" class="stage-host">
-        <div id="empty-stage" class="empty-stage"><div class="empty-artboard" aria-hidden="true"><img src="../logo.svg" alt="" width="40" height="40"></div><h2>Bring your artwork in</h2><p>Import an SVG to rig and animate it, open a saved project, or explore the rigged example characters.</p><div class="empty-actions"><button id="empty-import" class="primary-button" type="button">Import an SVG</button><button id="empty-open" class="quiet-button" type="button" aria-haspopup="dialog">Open a project</button><button id="empty-example" class="quiet-button" type="button">Open example</button></div><span class="empty-caption">Runs locally · nothing is uploaded</span></div>
+        <div id="empty-stage" class="empty-stage"><div class="empty-artboard" aria-hidden="true"><img src="../logo.svg" alt="" width="40" height="40"></div><h2>Bring your artwork in</h2><p>Import an SVG to rig and animate it, open a saved project, or explore the rigged example characters.</p><div class="empty-actions"><button id="empty-import" class="primary-button" type="button">Import an SVG</button><button id="empty-open" class="quiet-button" type="button" aria-haspopup="dialog">Open a project</button><button id="empty-example" class="quiet-button" type="button">Open example</button></div><span class="empty-caption">Runs locally · nothing is uploaded unless you use Ask AI</span></div>
       </div>
       <section id="timeline-panel" class="timeline-panel" aria-label="Animation timeline" tabindex="-1" hidden>
         <div id="timeline-separator" role="separator" aria-label="Resize timeline" aria-controls="timeline-panel" aria-orientation="horizontal" tabindex="0" title="Drag or use ↑ and ↓ to resize the timeline"></div>
@@ -270,6 +271,55 @@
     <div class="export-actions">
       <button id="export-poster" class="quiet-button" type="button" hidden>Download poster SVG</button>
       <button id="export-download" class="primary-button" type="button">Download</button>
+    </div>
+  </dialog>
+  <dialog id="assistant-dialog" class="assistant-dialog" aria-labelledby="assistant-title">
+    <div class="report-heading"><h2 id="assistant-title">Ask AI</h2><div class="assistant-heading-actions"><button id="assistant-import" class="quiet-button" type="button">Upload SVG</button><button id="assistant-new" class="quiet-button" type="button" title="Forget this conversation and its pending changes">New chat</button><button id="assistant-close" class="icon-button" type="button" aria-label="Close AI assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
+    <input id="assistant-file" type="file" accept=".svg,image/svg+xml" aria-label="Choose an SVG file for the assistant" hidden>
+    <div class="assistant-layout">
+      <section class="assistant-chat" aria-label="Conversation">
+        <div class="assistant-account">
+          <div class="mode-switch assistant-providers" role="radiogroup" aria-label="Assistant">
+            <label><input id="assistant-claude" type="radio" name="assistant-provider"> Claude</label>
+            <label><input id="assistant-chatgpt" type="radio" name="assistant-provider"> ChatGPT</label>
+          </div>
+          <label class="edit-field"><span class="visually-hidden">Model</span><input id="assistant-model" type="text" placeholder="Default model" aria-label="Model" title="Leave empty for your account’s default model" autocomplete="off" spellcheck="false"></label>
+          <p id="assistant-account-text" class="assistant-account-text" role="status"></p>
+          <button id="assistant-login" class="primary-button" type="button" hidden>Sign in</button>
+          <button id="assistant-recheck" class="quiet-button" type="button" hidden>Check again</button>
+          <div id="assistant-login-steps" class="assistant-login-steps" hidden>
+            <a id="assistant-link" target="_blank" rel="noopener noreferrer" hidden>No tab opened? Open the sign-in page</a>
+            <div id="assistant-code-row" class="assistant-code"><input id="assistant-code" type="text" placeholder="Code, if the page shows one" aria-label="Sign-in code" autocomplete="off" spellcheck="false"><button id="assistant-code-send" class="quiet-button" type="button">Use code</button></div>
+          </div>
+        </div>
+        <div id="assistant-log" class="assistant-log" role="log" aria-label="Messages" tabindex="0"></div>
+        <div id="assistant-ideas" class="assistant-ideas" role="group" aria-label="Suggestions"></div>
+        <div class="assistant-composer">
+          <textarea id="assistant-prompt" rows="3" aria-label="What should change?" placeholder="Describe what should change or move…" aria-describedby="assistant-privacy"></textarea>
+          <button id="assistant-send" class="primary-button" type="button" disabled>Send</button>
+        </div>
+        <p id="assistant-privacy" class="assistant-privacy">Sends this artboard’s SVG, pictures of it and your messages to the selected service, using your own account.</p>
+      </section>
+      <section class="assistant-preview" aria-label="Preview">
+        <div class="assistant-canvas-frame"><canvas id="assistant-canvas" role="img" aria-label="Preview with the proposed changes"></canvas><p id="assistant-empty">Upload an SVG to start.</p></div>
+        <p id="assistant-error" class="export-error" role="alert" hidden></p>
+        <div class="assistant-transport">
+          <button id="assistant-play" class="quiet-button" type="button">Play</button>
+          <input id="assistant-seek" type="range" min="0" max="1" step="any" value="0" aria-label="Preview time">
+          <output id="assistant-time">0.00 s</output>
+        </div>
+        <div class="assistant-transport">
+          <select id="assistant-clip" aria-label="Clip to preview"></select>
+          <select id="assistant-speed" aria-label="Preview speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+          <label class="states-check"><input id="assistant-loop" type="checkbox" checked> Loop</label>
+          <label class="states-check"><input id="assistant-original" type="checkbox"> Show original</label>
+        </div>
+        <div id="assistant-changes" class="assistant-changes" hidden>
+          <h3>Proposed changes</h3>
+          <ul id="assistant-change-list"></ul>
+          <div class="export-actions"><button id="assistant-discard" class="quiet-button" type="button">Discard</button><button id="assistant-apply" class="primary-button" type="button">Apply to artboard</button></div>
+        </div>
+      </section>
     </div>
   </dialog>
   <dialog id="states-dialog" class="states-dialog" aria-labelledby="states-title">

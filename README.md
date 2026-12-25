@@ -17,7 +17,7 @@
 
 ---
 
-Riglf lets you import a vector illustration, draw a skeleton on top of it, bind the artwork to bones (rigidly or with smooth weighted deformation), and animate it on a timeline. Everything runs locally in your browser. No account, no upload, no server-side processing.
+Riglf lets you import a vector illustration, draw a skeleton on top of it, bind the artwork to bones (rigidly or with smooth weighted deformation), and animate it on a timeline. Everything runs locally in your browser. No account, no upload, no server-side processing. The optional AI assistant is the one exception: it sends the open artboard to Claude or ChatGPT when you ask it something.
 
 > 🚧 **Work in progress.** Riglf is in early development: expect bugs, missing features and breaking changes. Editing, rigging, animation, project save/load and the runtime player work today. The animated SVG / JSON exports are **not implemented yet**. See the [roadmap](roadmap.md).
 
@@ -31,6 +31,7 @@ Riglf lets you import a vector illustration, draw a skeleton on top of it, bind 
 - **Weighted deformation.** Automatically weight filled shapes and strokes to several bones so they bend smoothly at joints.
 - **Weight correction.** Fix weights by number, with a brush, or with smoothing.
 - **Timeline animation.** Clips with transform and opacity keys, linear/stepped/cubic easing, a graph editor, auto-key, looping playback, and named clip events for the JSON player.
+- **AI assistant.** Describe a change and Claude or ChatGPT prepares it with your own account: colors, new shapes, a skeleton or animation clips. Preview it live, switch single changes off, then apply or discard.
 - **Projects and autosave.** Save and open editable `.riglf.json` projects. Work is checkpointed to IndexedDB and restored after a reload.
 
 ## Getting started
@@ -54,6 +55,15 @@ Open <http://127.0.0.1:2137/editor/> in a Chromium-based browser.
 4. Switch to **Pose** and drag bones to check the deformation. Correct weights in Setup if needed.
 5. Switch to **Animate**, move bones on the canvas to create keys, and press play.
 6. Click **Save project** to download a `.riglf.json` file. **Open project** loads it back.
+
+### Ask AI
+
+**Ask AI** in the top bar uses the official command-line programs of your own accounts. Install the one you want:
+
+- Claude: `npm install -g @anthropic-ai/claude-code`
+- ChatGPT: `npm install -g @openai/codex`
+
+Then open **Ask AI**, click **Sign in**, and describe what you want. It works only with `npm run dev`, not in the Docker image or another static copy. Each request sends the artboard's SVG, pictures of it and the conversation to the service you selected, and counts toward your plan's limits.
 
 Useful shortcuts: **V** / **R** / **S** select, rotate and scale. **F** fits the view. **H** or Space-drag pans. **Ctrl/Cmd+Z** undoes.
 
@@ -104,6 +114,7 @@ fixtures/    Sample SVG files
 ## Documentation
 
 - [DEVELOPMENT.md](DEVELOPMENT.md): detailed behavior, coordinate contracts, limits and test methods
+- [ai/ASSISTANT.md](ai/ASSISTANT.md): what the built-in assistant is told, including every change it can make
 - [ai/RIGGING.md](ai/RIGGING.md) and [ai/ANIMATION.md](ai/ANIMATION.md): instructions to give an AI assistant so it can rig and animate an SVG into a project you open here
 - [docs.md](docs.md): product requirements
 - [roadmap.md](roadmap.md): planned steps and exit criteria

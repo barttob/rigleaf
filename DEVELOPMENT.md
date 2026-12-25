@@ -640,6 +640,18 @@ While it runs, the page is visible to everyone on that network; no other project
 
 Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two exports with the same prefix duplicates IDs (invalid HTML), and `url(#…)` references for clips and gradients resolve to whichever definition comes first. For different exports this draws the wrong clips and gradients. Give each inline copy a distinct `idPrefix` (as the test does), or embed the files with `<img>`/`<picture>`, which isolates each document. The editor Export window always uses the default prefix, so prefer `<img>`/`<picture>` for several editor exports on one page.
 
+## AI assistant
+
+**Ask AI** opens a window with a conversation on the left and the real `AnimationPlayer` on the right (`src/editor/assistant-controls.ts`). Answers are lists of changes applied to a copy of the project. The document changes only on **Apply**, which is one undo step (`ArtworkWorkspace.replaceDocument`).
+
+- **Accounts.** `scripts/assistant.ts` runs the user's installed `claude` and `codex` programs, which keep the sign-in themselves; Riglf never reads a token. Sign-in runs `claude auth login` or `codex login` and shows the address they print. API keys in the environment that starts `npm run dev` are passed on to these programs.
+- **Requests.** `npm run dev` puts a small loopback server in front of esbuild. `/api/assistant/` answers only requests addressed to `127.0.0.1` or `localhost` and sent by that same page. Prompts travel through stdin and files, never as arguments. Both programs start in an empty temporary folder: Claude without any tools, Codex in its read-only sandbox with shell and web search off. Closing the window or pressing Stop ends the program.
+- **Prompt.** Every request is self-contained: `ai/ASSISTANT.md`, the recipe sections of `ai/RIGGING.md` and `ai/ANIMATION.md`, the layer list with coordinates, the imported SVG up to 60,000 characters, two pictures (coordinate grid; up to 42 shapes by name) and the last 12 messages.
+- **Changes.** `src/ai/changes.ts` runs each change through the editor's document commands, the recipe engine and the project codec. New shapes go through the normal SVG importer. A refused change leaves the project as it was; refused changes are sent back once for correction. Switching a change off applies the others again from the open project.
+- **Limits.** Claude's text and changes appear while they are written; Codex delivers its answer in one piece. The assistant cannot edit the points of an existing path, shape keys, state machines or color keys, and sees only the names and lengths of clips it did not write in the same conversation. A new skeleton replaces the old one and removes the clips made for it. The conversation is not saved.
+
+`tests/ai-changes.test.ts` covers the changes and the reply parser. `tests/assistant.browser.test.ts` runs sign-in, preview, apply, undo and the request checks against a stand-in program (`tests/assistant-cli.ts`), so no test uses a real account.
+
 ## Performance and release (step 21)
 
 ### Measured performance

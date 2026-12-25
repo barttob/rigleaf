@@ -33,6 +33,7 @@ import { createAutosaveStorage, LocalAutosave } from '../project/autosave.ts';
 import type { AutosaveStatus } from '../project/autosave.ts';
 import { ExportControls } from './export-controls.ts';
 import { StateMachineControls } from './state-machine-controls.ts';
+import { AssistantControls } from './assistant-controls.ts';
 import { ContextMenu } from './context-menu.ts';
 import { keyLabel, SHORTCUT_GROUPS } from './shortcuts.ts';
 import type { MenuEntry } from './context-menu.ts';
@@ -1568,6 +1569,26 @@ const stateControls: StateMachineControls = new StateMachineControls({
   history:redo => { void historyCommand(redo); },
   signal,
 });
+const assistant = new AssistantControls({
+  source:() => model ? {project:captureProject(),key:projectId+':'+activeBoardId} : null,
+  apply:async project => {
+    const board = project.artboards.find(candidate => candidate.id === project.activeArtboardId)!;
+    if (!await changeArtboards(() => {
+      validateProjectView(board,ArtworkDocument.fromProject(board));
+      workspace.replaceDocument(board,'AI changes');
+    })) return status.textContent;
+    scheduleCompletedAutosave();
+    status.textContent = 'AI changes applied. Undo takes them back in one step.';
+    return null;
+  },
+  importFile:file => importFile(file),
+  signal,
+});
+element('assistant-open').addEventListener('click',async () => {
+  stage.cancelInteractions(); timeline.cancelInteractions();
+  if (timeline.hasPreview && !await timeline.resolvePreview()) return;
+  if (prepareProjectAction()) assistant.open();
+},{signal});
 element('timeline-states').addEventListener('click',async () => {
   stage.cancelInteractions(); timeline.cancelInteractions();
   if (timeline.hasPreview && !await timeline.resolvePreview()) return;
