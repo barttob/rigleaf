@@ -9,9 +9,18 @@ import { EMPTY_BINDINGS, evaluateRigid, type RigidBindings } from '../rig/bindin
 import { EMPTY_WEIGHTED_BINDINGS, evaluateWeighted, transformWeightedEvaluation, type WeightedBinding, type WeightedBindings, type WeightedEvaluation, type WeightedPart, isPoseWarning } from '../rig/weighted.ts';
 import { MAX_WEIGHT_STROKE_POINTS, type WeightBrush, type WeightVertex } from '../rig/weight-edit.ts';
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM } from '../project/types.ts';
+import { componentSvg } from '../export/bake.ts';
+import type { ComponentFrame } from '../runtime/components.ts';
 import type { PaintStyle, SceneLinearGradient, SceneNode, SvgScene } from '../scene/types.ts';
 
 export type EditorTool = 'select' | 'pan' | 'rotate' | 'scale' | 'points' | 'bone' | 'weights';
+export interface BoardPreview {
+  readonly id: string;
+  readonly name: string;
+  readonly scene: SvgScene;
+  /** Its SVG when other artboards are placed in it; the scene alone does not show those. */
+  readonly picture: string | null;
+}
 export interface PathEditing {
   /** The edited shape's outline in artboard coordinates. */
   readonly paths: readonly EditablePath[];
@@ -265,6 +274,9 @@ export class ArtworkStage {
   private readonly clipRect: SVGRectElement;
   private readonly clipDefinitions: SVGDefsElement;
   private readonly clipIdPrefix: string;
+  /** What fills each placed artboard, by node ID. */
+  private placed: ReadonlyMap<string, { readonly shown: ComponentFrame; readonly content: SVGGElement }> = new Map();
+  private placedCount = 0;
   private readonly outline: SVGRectElement;
   private readonly handles: SVGGElement;
   private readonly rotationStem: SVGLineElement;
@@ -281,7 +293,7 @@ export class ArtworkStage {
   private pointDrag: { readonly pointerId: number; readonly ref: PointRef; readonly origin: Point; readonly x: number; readonly y: number; moved: boolean } | null = null;
   private readonly boardsLayer: SVGGElement;
   private readonly boardHandles: SVGGElement;
-  private boards: readonly { readonly id: string; readonly name: string; readonly scene: SvgScene }[] = [];
+  private boards: readonly BoardPreview[] = [];
   private activeBoard: string | null = null;
   private boardResize: { pointerId: number; edge: 'right' | 'bottom' | 'corner'; width: number; height: number } | null = null;
   private weighted: WeightedBindings = EMPTY_WEIGHTED_BINDINGS;
@@ -626,6 +638,32 @@ export class ArtworkStage {
     if (this.scene) visit(this.scene.root);
   }
 
+  /** Fill placed artboards, after updateScene. Unchanged frames keep their elements. */
+  setComponents(frames: ReadonlyMap<string, ComponentFrame>): void {
+    this.assertAlive();
+    const placed = new Map<string, { readonly shown: ComponentFrame; readonly content: SVGGElement }>();
+    let changed = false;
+    for (const [id, shown] of frames) {
+      const element = this.nodes.get(id)?.element, last = this.placed.get(id);
+      if (!element) throw new Error(`Unknown placed artboard: ${id}`);
+      const entry = last?.shown === shown ? last : { shown, content: this.placedContent(shown) };
+      placed.set(id, entry);
+      if (entry.content.parentNode !== element) { element.replaceChildren(entry.content); changed = true; }
+    }
+    this.placed = placed;
+    if (changed) this.renderSelection();
+  }
+  private placedContent(shown: ComponentFrame): SVGGElement {
+    const document = this.svg.ownerDocument, content = svgElement(document, 'g'), area = svgElement(document, 'rect'), { width, height } = shown.board.scene;
+    // Empty parts of the artboard belong to the layer too: they select and drag it.
+    area.setAttribute('width', String(width)); area.setAttribute('height', String(height));
+    area.setAttribute('fill', 'none'); area.setAttribute('stroke', 'none'); area.setAttribute('class', 'placed-area');
+    // The baker writes this markup from validated geometry and paint, never from imported source.
+    const parsed = new DOMParser().parseFromString(componentSvg(shown, `${this.clipIdPrefix}placed-${this.placedCount++}`), 'image/svg+xml');
+    content.append(area, document.importNode(parsed.documentElement, true));
+    return content;
+  }
+
   /** Layers whose current pose deforms badly. Bind-time notes stay beside the binding controls. */
   get deformationWarnings(): readonly { readonly nodeId: string; readonly message: string }[] {
     return [...this.weightedFrames].flatMap(([nodeId, frame]) => {
@@ -642,7 +680,7 @@ export class ArtworkStage {
   }
 
   /** Inactive artboards render as clickable static previews in a row beside the active one. */
-  setBoardPreviews(boards: readonly { readonly id: string; readonly name: string; readonly scene: SvgScene }[], activeId: string | null): void {
+  setBoardPreviews(boards: readonly BoardPreview[], activeId: string | null): void {
     if (activeId !== this.activeBoard) this.clearLocateGhost();
     this.boards = boards;
     this.activeBoard = activeId;
@@ -689,19 +727,25 @@ export class ArtworkStage {
     }
   }
 
-  private boardPreview(board: { readonly id: string; readonly name: string; readonly scene: SvgScene }, x: number, background: string,
+  private boardPreview(board: BoardPreview, x: number, background: string,
     title: (x: number, text: string, active: boolean) => SVGTextElement): SVGGElement {
     const document = this.svg.ownerDocument;
     const group = svgElement(document, 'g');
     group.dataset.artboardPreview = board.id;
     const image = svgElement(document, 'image');
     image.setAttribute('x', String(x)); image.setAttribute('width', String(board.scene.width)); image.setAttribute('height', String(board.scene.height));
-    image.setAttribute('href', sceneImage(board.scene, background));
+    image.setAttribute('href', board.picture === null ? sceneImage(board.scene, background) : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(board.picture));
     image.setAttribute('preserveAspectRatio', 'none');
     const frame = svgElement(document, 'rect');
     frame.setAttribute('x', String(x)); frame.setAttribute('width', String(board.scene.width)); frame.setAttribute('height', String(board.scene.height));
     frame.setAttribute('class', 'artboard-preview-frame');
     const name = title(x, board.name, false);
+    if (board.picture !== null) {
+      const paper = svgElement(document, 'rect');
+      paper.setAttribute('x', String(x)); paper.setAttribute('width', String(board.scene.width)); paper.setAttribute('height', String(board.scene.height));
+      paper.setAttribute('fill', background);
+      group.append(paper);
+    }
     group.append(image, frame, name);
     return group;
   }
@@ -1496,7 +1540,8 @@ export class ArtworkStage {
       const nodeMatrix = node.element.getCTM();
       if (!nodeMatrix) throw new Error('Cannot measure selection outside a rendered SVG viewport');
       const relative = inverseCamera.multiply(nodeMatrix);
-      const box = node.element.getBBox();
+      const scene = this.placed.get(id)?.shown.board.scene;
+      const box = scene ? { x: 0, y: 0, width: scene.width, height: scene.height } : node.element.getBBox();
       const corners = [[box.x, box.y], [box.x + box.width, box.y],
         [box.x, box.y + box.height], [box.x + box.width, box.y + box.height]] as const;
       for (const [x, y] of corners) {

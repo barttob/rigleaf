@@ -2,7 +2,8 @@ import { blendClipValues, type AnimationClip, type BoneValues, type ClipValues }
 import { layerClip, layerPose, type LayerPose } from '../animation/layers.ts';
 import { StateMachineRun, type StateInput, type StateStep } from '../animation/state-machine.ts';
 import type { Affine } from '../math/affine.ts';
-import { decodeRuntimeAsset, evaluateRuntimeValues, sampleRuntimeClip, type RuntimeArtboard, type RuntimeAsset } from '../runtime/asset.ts';
+import { componentsMove } from '../runtime/components.ts';
+import { boardLibrary, decodeRuntimeAsset, evaluateRuntimeValues, sampleRuntimeClip, type RuntimeArtboard, type RuntimeAsset } from '../runtime/asset.ts';
 import { Playhead } from './playhead.ts';
 import { CanvasRenderer } from './render.ts';
 
@@ -124,6 +125,8 @@ export class AnimationPlayer {
   /** Layers of the running state machine by name, bottom to top. */
   private machineLayers: ReadonlyMap<string, Playhead<LayerPose>> = new Map();
   private pageLayers: readonly PageLayer[] = [];
+  /** Playing time so far. Placed artboards follow it, so they run on through clip changes and loops. */
+  private clock = 0;
   private rate: number;
   private fitMode: Fit;
   private wantPlay = false;
@@ -298,11 +301,13 @@ export class AnimationPlayer {
     this.schedule();
     this.emit('pause');
   }
-  /** Absolute clip seconds; play-once clamps to [0,duration], loops wrap to [0,duration). Cancels a crossfade. Layers keep their own time. */
+  /** Absolute clip seconds; play-once clamps to [0,duration], loops wrap to [0,duration). Cancels a crossfade. Layers keep
+   * their own time; placed artboards move along, also without a clip on this artboard. */
   seek(seconds: number): void {
     this.alive();
     if (!Number.isFinite(seconds)) throw new Error('Seek time must be finite');
     this.main.seek(seconds);
+    this.clock = this.main.clip ? this.main.seconds : Math.max(0, seconds);
     this.schedule();
     this.draw();
   }
@@ -421,7 +426,7 @@ export class AnimationPlayer {
     return true;
   }
   private get moving(): boolean {
-    return !this.main.resting || this.pageLayers.some(layer => !layer.head.resting) || [...this.machineLayers.values()].some(head => !head.resting);
+    return !this.main.resting || componentsMove(this.artboard.scene.root, boardLibrary(this.asset), this.clock) || this.pageLayers.some(layer => !layer.head.resting) || [...this.machineLayers.values()].some(head => !head.resting);
   }
   private start(): void {
     const was = this.wantPlay;
@@ -448,6 +453,7 @@ export class AnimationPlayer {
       for (const { time, name } of result.markers) events.push({ type: 'clipEvent', clip: clip!.id, time, name });
       return result;
     };
+    this.clock += step;
     const { fadeEnded, wrapped, finished, held } = advance(main);
     if (fadeEnded) note('crossFadeEnd');
     if (wrapped) note('loop');
@@ -460,7 +466,7 @@ export class AnimationPlayer {
     }
     for (const layer of this.pageLayers) if (advance(layer.head).finished) this.leaveLayer(layer, layer.fade);
     if (this.pageLayers.some(layer => layer.leaving && layer.head.resting)) this.pageLayers = this.pageLayers.filter(layer => !layer.leaving || !layer.head.resting);
-    // A clip played once stops the player, unless a layer still moves.
+    // A clip played once stops the player, unless a layer or a placed artboard still moves.
     if (!this.run && main.atEnd && !this.moving) this.wantPlay = false;
     if (!this.draw()) return;
     // Continue the same clock; schedule() would restart it with a zero step.
@@ -576,7 +582,7 @@ export class AnimationPlayer {
     if (this.destroyed) return false;
     if (!initial && !visibleSize) return true;
     try {
-      const frame = evaluateRuntimeValues(this.asset, this.artboard.id, this.values());
+      const frame = evaluateRuntimeValues(this.asset, this.artboard.id, this.values(), this.clock);
       if (visibleSize) this.renderer.render(this.artboard, frame, this.view(), this.background);
       return true;
     } catch (error) {

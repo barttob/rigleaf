@@ -72,6 +72,8 @@ player.stopLayer('Blink');
 - Layers stay when you change the main clip, and keep the player going after a main clip that plays once.
 - `clipEvent` markers of a layer are sent too, with the layer's clip ID. `loop`, `animationEnd` and `crossFadeEnd` are about the main clip only.
 
+**Placed artboards:** Version 3 artboards can show other artboards of the asset, each playing its own clip. They follow playing time instead of the main clip, so they run on through its loops, a clip change and the end of a clip that plays once. `seek` moves them along, `setSpeed` applies to them, and their `clipEvent` markers are not sent.
+
 **State machines:** Version 3 assets can include a state machine per artboard. It runs when `load` gets no `clip`, and the page only sends inputs:
 
 ```js

@@ -31,7 +31,7 @@ import { editablePaths, pathCommands } from '../geometry/path-edit.ts';
 import { MAX_SHAPE_KEYS, shapesMatch } from '../geometry/shape-keys.ts';
 import { pathData, type PathCommand } from '../import/path.ts';
 import { solidColor } from '../scene/color.ts';
-import type { GroupNode, PathNode, SceneNode, ShapeKey, SvgScene } from '../scene/types.ts';
+import type { ComponentInstance, GroupNode, PathNode, SceneNode, ShapeKey, SvgScene } from '../scene/types.ts';
 
 type Direction = 'forward' | 'backward' | 'front' | 'back';
 interface Snapshot {
@@ -446,8 +446,26 @@ export class ArtworkDocument {
     this.selectedBone = null;
     try { attach?.(nodeIds, gradientIds); }
     catch (error) { this.restore(before); throw error; }
-    this.record(unwrap ? 'Paste layers' : 'Place SVG', before);
+    this.record(unwrap ? 'Paste layers' : imported.root.component ? 'Place artboard' : 'Place SVG', before);
     return true;
+  }
+
+  /** Show another artboard of the project here. `transform` is in artboard coordinates. */
+  placeComponent(component: ComponentInstance, name: string, transform: Affine): boolean {
+    return this.placeScene({ ...this.scene, clipPaths: [], linearGradients: [], root: {
+      id: 'component', sourceId: null, name, kind: 'group', transform, opacity: 1, visible: true, locked: false,
+      paint: this.scene.root.paint, clipPath: null, children: [], component,
+    } }, name);
+  }
+
+  setComponent(id: string, component: ComponentInstance): boolean {
+    this.requireIdle();
+    this.requireSetup();
+    const node = this.groupNode(id);
+    if (!node.component) throw new Error(`“${node.name}” does not show another artboard`);
+    this.requireEditable([node], false);
+    if ((Object.keys(component) as (keyof ComponentInstance)[]).every(key => component[key] === node.component![key])) return false;
+    return this.replace('Edit component', new Map([[id, [{ ...node, component }]]]));
   }
 
   /** Resize the canvas extent only: root placement, artwork, samples and rig stay untouched. */
@@ -1561,6 +1579,7 @@ export class ArtworkDocument {
     }
     for (const node of roots) {
       if (node.kind !== 'group') throw new Error('Ungroup requires selected groups');
+      if (node.component) throw new Error(`“${node.name}” shows another artboard. Open that artboard to edit its layers.`);
       if (animated.has(node.id)) throw new Error(`Cannot ungroup “${node.name}” without losing its animation. Remove its keys first.`);
       if (node.opacity !== 1 || node.clipPath !== null) {
         throw new Error('Cannot ungroup artwork with group opacity or a clip without changing compositing');

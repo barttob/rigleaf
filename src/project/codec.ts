@@ -16,7 +16,8 @@ import type { RigidBinding } from '../rig/binding.ts';
 import { evaluateWeighted } from '../rig/weighted.ts';
 import type { WeightedBinding, WeightedPart } from '../rig/weighted.ts';
 import { COLOR_NAMES } from '../scene/color.ts';
-import type { GradientCoordinate, GroupNode, PaintStyle, SceneLinearGradient, SceneNode, ShapeKey, SvgScene } from '../scene/types.ts';
+import { COMPONENT_LIMITS, validateComponents } from '../scene/components.ts';
+import type { ComponentInstance, GradientCoordinate, GroupNode, PaintStyle, SceneLinearGradient, SceneNode, ShapeKey, SvgScene } from '../scene/types.ts';
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, PROJECT_FORMAT, PROJECT_VERSION } from './types.ts';
 import type { ProjectArtboard, ProjectEditor, ProjectFile } from './types.ts';
 
@@ -273,6 +274,13 @@ class Reader {
       return { type, x, y, x1, y1, x2: coordinate(obj.x2, `${at}.x2`), y2: coordinate(obj.y2, `${at}.y2`) };
     });
   }
+  /** Only its own shape; `validateComponents` checks references once all artboards are read. */
+  component(node: Record<string, unknown>, path: string): ComponentInstance {
+    if (Array.isArray(node.children) && node.children.length) fail(path, 'A layer that shows an artboard cannot have layers of its own');
+    const c = fields(node.component, path, ['artboardId','clip','loop','speed','start']);
+    return { artboardId: id(c.artboardId, `${path}.artboardId`), clip: nullableId(c.clip, `${path}.clip`), loop: bool(c.loop, `${path}.loop`),
+      speed: positive(c.speed, `${path}.speed`, COMPONENT_LIMITS.speed), start: num(c.start, `${path}.start`, 0, COMPONENT_LIMITS.start) };
+  }
   outlinesAt(obj: Record<string, unknown>, path: string): { commands: PathCommand[]; shapes?: ShapeKey[] } {
     const commands = this.commandsAt(obj.commands, `${path}.commands`);
     if (!Object.hasOwn(obj, 'shapes')) return { commands };
@@ -289,7 +297,7 @@ class Reader {
     this.budget.add('nodes', 1, path, 'scene node');
     const obj = record(value, path), kind = choice(obj.kind, `${path}.kind`, ['group','path']);
     fields(obj, path, ['id','sourceId','name','transform','opacity','visible','locked','paint','clipPath','kind', ...(kind === 'group' ? ['children'] : ['sourceKind','commands'])],
-      kind === 'path' ? this.legacy ? ['keepBoundsWhenHidden'] : ['keepBoundsWhenHidden', 'shapes'] : []);
+      kind === 'path' ? this.legacy ? ['keepBoundsWhenHidden'] : ['keepBoundsWhenHidden', 'shapes'] : this.legacy ? [] : ['component']);
     const nodeId = unique(id(obj.id, `${path}.id`), this.allNodeIds, `${path}.id`);
     const base = { id: nodeId, sourceId: obj.sourceId === null ? null : text(obj.sourceId, `${path}.sourceId`), name: text(obj.name, `${path}.name`), transform: matrix(obj.transform, `${path}.transform`), opacity: num(obj.opacity, `${path}.opacity`, 0, 1), visible: bool(obj.visible, `${path}.visible`), locked: bool(obj.locked, `${path}.locked`), paint: paint(obj.paint, `${path}.paint`, this.legacy ? undefined : this.gradients), clipPath: nullableId(obj.clipPath, `${path}.clipPath`) };
     if (base.clipPath !== null) reference(base.clipPath, this.clipPaths, `${path}.clipPath`);
@@ -298,7 +306,8 @@ class Reader {
     // Reserve before descending so the node count also bounds nested groups.
     const placeholder: GroupNode = { ...base, kind: 'group', children: [] };
     this.nodes.set(nodeId, placeholder);
-    const result: SceneNode = kind === 'group' ? { ...base, kind, children: array(obj.children, `${path}.children`, PROJECT_LIMITS.nodes).map((v, i) => this.node(v, `${path}.children[${i}]`, clipped)) }
+    const result: SceneNode = kind === 'group' ? { ...base, kind, children: array(obj.children, `${path}.children`, PROJECT_LIMITS.nodes).map((v, i) => this.node(v, `${path}.children[${i}]`, clipped)),
+        ...(Object.hasOwn(obj, 'component') ? { component: this.component(obj, `${path}.component`) } : {}) }
       : { ...base, kind, sourceKind: choice(obj.sourceKind, `${path}.sourceKind`, ['path','rect','circle','ellipse','line','polyline','polygon']), ...this.outlinesAt(obj, path),
         ...(Object.hasOwn(obj, 'keepBoundsWhenHidden') ? { keepBoundsWhenHidden: bool(obj.keepBoundsWhenHidden, `${path}.keepBoundsWhenHidden`) } : {}) };
     this.nodes.set(nodeId, result); return result;
@@ -343,6 +352,7 @@ class Reader {
     }
     const root = this.node(obj.root, `${path}.root`);
     if (root.kind !== 'group') fail(`${path}.root.kind`, 'Scene root must be a group');
+    if (root.component) fail(`${path}.root.component`, 'The scene root cannot show another artboard');
     const aspect = text(obj.preserveAspectRatio, `${path}.preserveAspectRatio`, 64);
     if (!/^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max) (?:meet|slice))$/.test(aspect)) fail(`${path}.preserveAspectRatio`, 'Expected normalized none or xMin/Mid/MaxYMin/Mid/Max meet/slice');
     return { width: positive(obj.width, `${path}.width`, PROJECT_LIMITS.coordinate), height: positive(obj.height, `${path}.height`, PROJECT_LIMITS.coordinate), viewBox: { minX: coordinate(view.minX, `${path}.viewBox.minX`), minY: coordinate(view.minY, `${path}.viewBox.minY`), width: positive(view.width, `${path}.viewBox.width`, PROJECT_LIMITS.coordinate), height: positive(view.height, `${path}.viewBox.height`, PROJECT_LIMITS.coordinate) }, preserveAspectRatio: aspect, root, title: text(obj.title, `${path}.title`), description: text(obj.description, `${path}.description`), clipPaths, ...(linearGradients === undefined ? {} : { linearGradients }) };
@@ -717,6 +727,7 @@ function reconstruct(value: unknown, allowLegacy = false): ProjectFile {
   });
   const activeArtboardId = reference(id(root.activeArtboardId, '$.activeArtboardId'), boardIds, '$.activeArtboardId'), nextArtboard = integer(root.nextArtboard, '$.nextArtboard', 1);
   counter(nextArtboard, boardIds, 'artboard-', '$.nextArtboard');
+  checked('$.artboards', () => validateComponents(artboards.map(board => ({ ...board.document, id: board.id, name: board.name }))));
   return freeze({ format: PROJECT_FORMAT, version: PROJECT_VERSION, name: nonempty(root.name, '$.name'), activeArtboardId, nextArtboard, artboards });
 }
 /** Parse bounded untrusted JSON. Original SVG and metadata remain opaque text, never DOM input. */

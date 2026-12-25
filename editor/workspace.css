@@ -149,6 +149,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .tree-disclosure { flex: none; width: var(--tree-disclosure-width); height: var(--tree-disclosure-width); min-height: 0; padding: 0; color: var(--color-subtle); font-size: var(--font-tiny); }
 .tree-spacer { width: var(--tree-disclosure-width); flex: none; }
 .tree-icon { flex: none; width: var(--tree-icon-width); height: var(--tree-icon-height); border: 1px solid var(--color-subtle); border-radius: var(--radius-xs); }
+.tree-icon.component { border-color: var(--color-accent); background: var(--color-accent-bg); }
 .tree-icon.path { border-radius: 50% 20% 50% 20%; width: var(--tree-path-icon-size); height: var(--tree-path-icon-size); transform: rotate(-15deg); }
 .tree-hidden, .tree-locked .tree-label { color: var(--color-subtle); }
 .hidden-tag { font-size: var(--font-tiny); color: var(--color-subtle); }
@@ -435,6 +436,8 @@ span.timeline-graph-key-0,span.timeline-graph-key-1,span.timeline-graph-key-2,sp
 #stage[data-tool="points"] #skeleton-overlay * { pointer-events: none; }
 .artboard-label { fill: var(--color-subtle); font-family: inherit; pointer-events: none; }
 .artboard-label.is-active { fill: var(--color-muted); }
+.placed-area { pointer-events: all; }
+[pointer-events="none"] .placed-area { pointer-events: none; }
 [data-artboard-preview] { cursor: pointer; }
 [data-artboard-preview] image { opacity: .85; }
 [data-artboard-preview]:hover image { opacity: 1; }

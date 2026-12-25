@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { armAssetJson, armProject } from '../scripts/arm-asset.ts';
+import { car } from './component-fixture.ts';
 import { decodeProject, encodeProject } from '../src/project/codec.ts';
 import { PROJECT_FORMAT, PROJECT_VERSION } from '../src/project/types.ts';
 import { createRigIk, setRigIk } from '../src/rig/authoring.ts';
@@ -159,6 +160,20 @@ test('shape keys validate alike in schemas and codecs', () => {
     assert.ok(validate(doc).length);
     assert.throws(() => decode(JSON.stringify(doc)), /Shape key must be within/);
     content.clips[0].tracks = [track];
+  }
+});
+
+test('placed artboards validate alike in schemas and codecs', () => {
+  const file = car(), project = JSON.parse(encodeProject(file)), runtime = JSON.parse(encodeRuntimeAsset(compileRuntimeAsset(file)));
+  for (const [doc, content, validate, decode] of [[project, project.artboards[1].document, validateProject, decodeProject], [runtime, runtime.artboards[1], validateRuntime, decodeRuntimeAsset]] as const) {
+    assert.deepEqual(validate(doc), []);
+    const node = content.scene.root.children[0], valid = node.component;
+    for (const patch of [{ speed: 0 }, { speed: 101 }, { start: -1 }, { loop: 1 }, { clip: 3 }, { extra: 1 }]) {
+      node.component = { ...valid, ...patch };
+      assert.ok(validate(doc).length, JSON.stringify(patch));
+      assert.throws(() => decode(JSON.stringify(doc)), /component/);
+    }
+    node.component = valid;
   }
 });
 

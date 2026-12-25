@@ -6,6 +6,7 @@ import { blendShapes } from '../geometry/shape-keys.ts';
 import type { PathCommand } from '../import/path.ts';
 import { shapeWeighted } from '../rig/weighted-shapes.ts';
 import { recolor, solidColor } from '../scene/color.ts';
+import type { ComponentFrame } from '../runtime/components.ts';
 import type { PathNode, SceneNode, SvgScene } from '../scene/types.ts';
 import { animationDefaults, decomposeTransform } from './authoring.ts';
 import { compileAnimation, type AnimationClip, type ClipEvaluator, type ClipValues } from './clips.ts';
@@ -39,6 +40,8 @@ export interface AnimationPreview {
   readonly weighted: ReadonlyMap<string, WeightedEvaluation>;
   /** Evaluated element-local contours; rendering needs no animation math. */
   readonly weightedLocal: ReadonlyMap<string, WeightedEvaluation>;
+  /** Placed artboards by node ID, when there are any. */
+  readonly components?: ReadonlyMap<string, ComponentFrame>;
 }
 interface Baseline {
   readonly matrix: Affine;

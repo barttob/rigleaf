@@ -30,9 +30,22 @@ interface NodeBase {
   /** Normalized local clip definition ID, never a source URL. Null means no local clip. */
   readonly clipPath: string | null;
 }
+/** Shows another artboard of the same project. Editing that artboard changes every copy. */
+export interface ComponentInstance {
+  readonly artboardId: string;
+  /** Clip of that artboard, or null for its rest pose. */
+  readonly clip: string | null;
+  readonly loop: boolean;
+  /** Seconds of its clip per second here; positive. */
+  readonly speed: number;
+  /** Clip seconds shown at time 0. */
+  readonly start: number;
+}
 export interface GroupNode extends NodeBase {
   readonly kind: 'group';
+  /** Empty when `component` fills the group instead. */
   readonly children: readonly SceneNode[];
+  readonly component?: ComponentInstance;
 }
 /** Another position for every point of a path, blended in by a 0–1 animation channel named after `id`. */
 export interface ShapeKey {

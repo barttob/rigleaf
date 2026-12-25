@@ -285,6 +285,19 @@ A shape key stores another position for every point of one shape, such as a clos
 
 `src/animation/state-machine.ts` holds the format, validation and `StateMachineRun` (state and inputs, without clocks or drawing); the player adds time (`src/player/playhead.ts`), crossfades and events. `src/animation/layers.ts` puts one clip's channels over other values; the timeline and SVG export show single clips without layers.
 
+### Components
+
+Place one artboard inside another to reuse it, for example a wheel or an eye. Editing the original artboard changes every copy.
+
+- In Setup, choose the artboard under **Place artboard…** in the Artboards panel, or right-click its preview and choose **Place in this artboard**. The copy lands in the middle of the view, scaled down if it is larger than the artboard. It is one layer: move, scale, fade, duplicate, reorder, key or rigidly bind it like a group.
+- The inspector's **Component** section picks the clip it plays (or its rest pose), **Speed**, **Start at** and **Loop**. **Edit original** opens the source artboard.
+- Its time runs on while the outer clip loops, so a one-second wheel keeps turning evenly inside a 2.5-second drive. While scrubbing it follows the playhead. The player continues it through clip changes and after a main clip that plays once; `seek` moves it too. An SVG export shows its position at each second of the exported range, so the export repeats without a jump only if the range fits the component's loops.
+- Content outside the source artboard's edges is cut off. Components can contain components, up to 8 levels deep and 1000 copies in total, but no artboard can end up inside itself.
+- An artboard or clip that is in use cannot be deleted. A component's state machine, clip events and bones are not available from outside, and a component cannot be weight-bound or ungrouped.
+- Files store a group without children and `component: {artboardId, clip, loop, speed, start}`. `src/scene/components.ts` holds the rules, `src/runtime/components.ts` the shared evaluation; the stage, player and SVG exporter draw the frames in `AnimationPreview.components`.
+
+Focused acceptance: `node --test tests/components.test.ts tests/components.browser.test.ts`.
+
 ### Color and draw-order channels
 
 Select a layer in Animate, choose **Fill color**, **Stroke color** or **Draw order** as the channel, set the value and use **Key channel**.
@@ -391,7 +404,7 @@ Focused acceptance: `node --test tests/autosave.test.ts tests/editor-autosave.br
 - `encodeRuntimeAsset(asset)` validates and serializes (exact numbers, including `-0`). `decodeRuntimeAsset(source)` parses untrusted JSON under the project character/byte/depth/value budgets and validates it.
 - `evaluateRuntimeClip(asset, artboardId, clipId | null, seconds, loop?)` (null = rest pose) returns the same `AnimationPreview` as the editor, through the shared `evaluateAnimationPreview`.
 
-Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, a state machine, color or draw-order tracks. All versions use the same scene and track fields.
+Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the lowest version that fits: 1 by default, 2 when clips have events, 3 with IK, shape keys, placed artboards, a state machine, color or draw-order tracks. All versions use the same scene and track fields.
 
 ```text
 { format, version, name, artboards: [ {
@@ -404,7 +417,7 @@ Schema (`format: "riglf-runtime"`, versions 1 to 3). The compiler writes the low
     weightedBindings: [{nodeId, boneIds, inverseBinds, parts:[{fill, opacity, layer?, gradient?, contours:[[{point{x,y}, influences:[{bone, weight}]}]]}]}],
     clips: [{id, name, duration, tracks:[{target: "bone"|"artwork", id, property, keys:[{time, value, easing?}]}], // also "ikMix" (0–1, bones with ik), "fill"/"stroke" (0xRRGGBB) and "order" (whole layers, stepped) on artwork
              events?: [{time, name}]}] } ] }
-Node = { id, name, kind: "group"|"path", transform, opacity, visible, paint, clipPath, children | commands }
+Node = { id, name, kind: "group"|"path", transform, opacity, visible, paint, clipPath, children | commands, component? }
 ```
 
 Coordinates, matrices, paints, path commands, easing and clip semantics are exactly those of the editable project (`[a,b,c,d,e,f]`, y-down, radians, absolute seconds, rest-default TRS with QR residuals). Bone poses come only from clips and artwork/bone defaults are the rest locals. Omitted: original SVG, filenames, `sourceId`/`sourceKind`, locks, scene title/description, transient pose, bone influence, automatic-weight settings, manual-correction keys, binding warnings/spacing, allocator IDs, and all editor context. Validation reuses the project codec's reference, hierarchy-cycle, binding, normalized-influence, topology and clip checks. Event times are sorted clip seconds within `[0,duration]` and names are nonempty text up to 160 characters. Equal times preserve authored order. The editable project and the runtime asset share a cumulative limit of 4,096 markers.
@@ -451,7 +464,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > blend > clip > rest, per bone property, applied before skinning.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
 - **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
-- The core bundle measures 132,467 bytes minified and 48,598 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
+- The core bundle measures 136,652 bytes minified and 50,144 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
 - **Example asset:** the arm asset now has two clips, **Bend** and **Raise**, and bones named `upper` and `forearm`.
 
 Focused acceptance: `node --test tests/clips.test.ts` covers blend endpoints, midpoint, unwrapped turns, clamping and mismatched targets. `node --test tests/player-integration.browser.test.ts` runs the plain HTML example built against `dist/`:
@@ -617,7 +630,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 132,467 | 48,598 | 72 KiB |
+| Player core (`dist/index.js` + shared chunk) | 136,652 | 50,144 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |
@@ -676,7 +689,8 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
 
 - **Import:** radial gradients, masks, filters, images, text, patterns, `<symbol>`, nested `<svg>`, combined or conditional stylesheet selectors, source animation and scripts are blocked, with reports.
 - **Weighted binding:** dashed or clipped art can't be weight-bound. Weighted deformation uses fixed contour samples. The inside of a bend closes to a sharp corner; a limb folded almost flat against itself can still leave a gap there, and the banner warns when it does.
-- **Rigging:** IK covers two-bone limbs only; no longer IK chains, other constraints, Bézier drawing tools, state machines, or animation of fill colours.
+- **Rigging:** IK covers two-bone limbs only; no longer IK chains, other constraints or tools for drawing new shapes.
+- **Components:** a placed artboard plays one clip or its rest pose, not its state machine, and its clip events are not sent.
 - **Baked SVG:** clip events are not represented, and two different exports inlined with the same `idPrefix` collide (step 20).
 - **Verification gaps:** physical phones, Safari itself and Firefox for Android are not verified. Performance is measured on one desktop.
 - **Player size:** about half of the player is Clipper.

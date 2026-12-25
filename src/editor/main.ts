@@ -5,6 +5,7 @@ import { ikLimbOf, similarityScale } from '../rig/authoring.ts';
 import type { RigMode, RigSelection } from '../rig/authoring.ts';
 import { PathControls } from './path-controls.ts';
 import { ShapeControls } from './shape-controls.ts';
+import { ComponentControls, placeable, placedFrames, placedPicture, usersOf } from './component-controls.ts';
 import { boneDeletionNote, RigControls } from './rig-controls.ts';
 import { BindingControls } from './binding-controls.ts';
 import { WeightControls } from './weight-controls.ts';
@@ -284,6 +285,11 @@ const timeline = new TimelineControls({
   onSelectTarget:target => { if (target.target === 'bone') selectBone({id:target.id,part:'bone'}); else selectNode(target.id); },
 });
 const shapeControls = new ShapeControls(() => model,timeline);
+const componentControls = new ComponentControls({
+  getWorkspace:() => workspace,
+  change:(id,component) => { if (!runCommand('Component updated.',doc => doc.setComponent(id,component))) renderInspector(); },
+  open:id => { void changeArtboards(() => workspace.switchTo(id)); },
+});
 function enterAnimate(doc: ArtworkDocument): void {
   doc.setAnimating(true);
   setTool('select');
@@ -418,6 +424,7 @@ function refreshScene(): void {
     stage.setRig(model.rig,model.rigSelection,weightControls.posedPreview ? 'pose' : model.mode,rigVisible,model.bindings,weightControls.candidateBindings() ?? shaped?.weightedBindings ?? model.weightedBindings);
     stage.setWeightEditing(activeTool === 'weights' || weightControls.candidateBindings() !== null ? weightControls.context() : null);
   }
+  stage.setComponents(placedFrames(workspace,model,clip && clip !== REST_CLIP ? timeline.clock : 0));
   stage.setPathEditing(activeTool === 'points' ? pathControls.context() : null);
   stage.setWeightEnvelopes(model.animating ? [] : weightControls.envelopes());
   shapeControls.sync();
@@ -477,7 +484,7 @@ function updateActions(): void {
   element<HTMLButtonElement>('group').disabled = !editable || !targets.length ||
     targets.some(node => model!.parentId(node.id) !== model!.parentId(targets[0]!.id));
   element<HTMLButtonElement>('ungroup').disabled = !editable || !targets.length ||
-    targets.some(node => node.kind !== 'group' || node.opacity !== 1 || node.clipPath !== null);
+    targets.some(node => node.kind !== 'group' || node.component || node.opacity !== 1 || node.clipPath !== null);
   const undo = element<HTMLButtonElement>('undo'),redo = element<HTMLButtonElement>('redo');
   undo.disabled = !workspace.canUndo; redo.disabled = !workspace.canRedo;
   undo.title = workspace.undoLabel ? 'Undo '+workspace.undoLabel : 'Nothing to undo';
@@ -586,7 +593,7 @@ function renderTree(): void {
       });
       row.append(disclosure);
     } else row.append(make('span','tree-spacer'));
-    const icon = make('span','tree-icon '+(node.kind === 'path' ? 'path' : 'group')); icon.setAttribute('aria-hidden','true');
+    const icon = make('span','tree-icon '+(node.kind === 'path' ? 'path' : node.component ? 'component' : 'group')); icon.setAttribute('aria-hidden','true');
     const label = make('span','tree-label',node.name); label.title = node.name; row.append(icon,label);
     if (model!.bindings.has(node.id)) {
       const badge = make('span','binding-tag','rigid'); badge.setAttribute('aria-hidden','true');
@@ -828,7 +835,7 @@ function renderInspector(): void {
   const artboard = single && node.id === model.scene.root.id,editable = model.canEditSelection();
   const identity = make('section','inspector-section'),heading = make('div','selection-heading');
   const name = make('h3','',single ? node.name : selected.length+' layers selected'); name.id = 'selection-name';
-  heading.append(name,make('span','node-kind',artboard ? 'Artboard' : single ? node.kind === 'group' ? 'Group' : node.sourceKind : 'Multiple'));
+  heading.append(name,make('span','node-kind',artboard ? 'Artboard' : single ? node.kind === 'group' ? node.component ? 'Component' : 'Group' : node.sourceKind : 'Multiple'));
   identity.append(heading);
   if (single) {
     const label = make('label','edit-field','Layer name'),rename = make('input'); rename.type = 'text'; rename.id = 'rename-node';
@@ -885,7 +892,7 @@ function renderInspector(): void {
     }
   }
   const binding = bindingControls.inspector();
-  const controls = [...(binding ? [binding] : []),...(correction && model.rig.bones.length ? [correction] : [])];
+  const controls = [...(single ? componentControls.inspector(node,editable) : []),...(binding ? [binding] : []),...(correction && model.rig.bones.length ? [correction] : [])];
   if (!single) { inspector.replaceChildren(identity,placement,...controls); return; }
   const matrix = section('Local matrix'),grid = make('div','matrix-grid');
   for (const [index,label] of ['a','b','c','d','x','y'].entries()) {
@@ -1197,6 +1204,13 @@ document.addEventListener('paste',event => {
   if (!clipboard || clipboard.token !== token) { status.textContent = 'That was copied in another Riglf window. Copy it in this window to paste it.'; return; }
   const {layers} = clipboard;
   if (!layers) { timeline.pasteKeys(); return; }
+  const placedInCopy = (node: SceneNode,copied: boolean): boolean => {
+    const inside = copied || layers.ids.includes(node.id);
+    return node.kind === 'group' && (node.component ? inside : node.children.some(child => placedInCopy(child,inside)));
+  };
+  if (!workspace.artboards.some(board => board.document === layers.document) && placedInCopy(layers.scene.root,false)) {
+    status.textContent = 'The copied layers show artboards of another project. Copy those artboards’ artwork instead.'; return;
+  }
   let result: ReturnType<ArtworkDocument['pasteLayers']> = 'linked';
   const bones = model?.rig.bones.length;
   const covered = layers.document === model && layers.ids.every(id => model!.nodes.has(id));
@@ -1294,6 +1308,18 @@ function activateArtboard(): void {
   for (const id of ['zoom-fit','zoom-in','zoom-out']) element<HTMLButtonElement>(id).disabled = false;
 }
 
+function canPlace(): boolean {
+  return !!workspace.active && !fileBusy && !weightControls.posedPreview && !model?.animating && model?.mode === 'setup';
+}
+function placeArtboard(id: string): void {
+  const source = workspace.artboards.find(board => board.id === id);
+  if (!source || !model) return;
+  const {width,height} = source.document.scene,{x,y} = stage.viewCenter;
+  const scale = Math.min(1,model.scene.width/width,model.scene.height/height);
+  if (runCommand('Placed '+source.name+'. Edit that artboard to change every copy.',doc => doc.placeComponent(
+    {artboardId:id,clip:source.document.clips[0]?.id ?? null,loop:true,speed:1,start:0},source.name,
+    [scale,0,0,scale,Math.round(x-width*scale/2),Math.round(y-height*scale/2)]))) setTool('select');
+}
 function renderArtboards(): void {
   const list = element<HTMLSelectElement>('artboard-list');
   const board = workspace.active;
@@ -1301,12 +1327,17 @@ function renderArtboards(): void {
     const option = make('option','',board.name); option.value = board.id; return option;
   }));
   list.value = board?.id ?? ''; list.disabled = !board || fileBusy;
-  stage.setBoardPreviews(workspace.artboards.map(entry => ({id:entry.id,name:entry.name,scene:entry.document.scene})),board?.id ?? null);
+  stage.setBoardPreviews(workspace.artboards.map(entry => ({id:entry.id,name:entry.name,scene:entry.document.scene,
+    picture:entry === board ? null : placedPicture(workspace,entry)})),board?.id ?? null);
+  const place = element<HTMLSelectElement>('place-artboard'),choices = board ? placeable(workspace,board) : [];
+  place.replaceChildren(new Option('Place artboard…',''),...choices.map(({id,name}) => new Option(name,id)));
+  place.closest('label')!.hidden = !choices.length;
+  place.disabled = !canPlace();
   const name = element<HTMLInputElement>('artboard-name');
   if (document.activeElement !== name) name.value = board?.name ?? '';
   name.disabled = !board || fileBusy;
   element<HTMLButtonElement>('add-artboard').disabled = fileBusy;
-  element<HTMLButtonElement>('place-svg').disabled = !board || fileBusy || weightControls.posedPreview || !!model?.animating || model?.mode !== 'setup';
+  element<HTMLButtonElement>('place-svg').disabled = !canPlace();
   element<HTMLButtonElement>('duplicate-artboard').disabled = !board || fileBusy;
   element<HTMLButtonElement>('delete-artboard').disabled = workspace.artboards.length < 2 || fileBusy;
   for (const dimension of ['width','height'] as const) {
@@ -1384,10 +1415,17 @@ element('add-artboard').addEventListener('click',() => addArtboard('Added',() =>
 element('duplicate-artboard').addEventListener('click',() => addArtboard('Duplicated as',() => {
   if (workspace.active) workspace.duplicate(workspace.active.id);
 }),{signal});
+element<HTMLSelectElement>('place-artboard').addEventListener('change',event => {
+  const select = event.target as HTMLSelectElement,id = select.value;
+  select.value = '';
+  placeArtboard(id);
+},{signal});
 // Deleting a board is one workspace history entry, so the confirmation points at Undo instead of claiming permanence.
 element('delete-artboard').addEventListener('click',async () => {
   const board = workspace.active;
   if (!board || workspace.artboards.length < 2) return;
+  const users = usersOf(workspace,board.id);
+  if (users.length) { status.textContent = `“${board.name}” is placed in ${users.map(name => `“${name}”`).join(', ')}. Delete those copies first.`; return; }
   const undoKey = APPLE ? '⌘Z' : 'Ctrl+Z';
   if (!await confirmAction(`Delete artboard “${board.name}”?`,
     `Its artwork, skeleton, bindings, weights and clips are removed from this project. Undo (${undoKey}) restores it.`,'Delete artboard')) return;
@@ -1943,6 +1981,7 @@ function artboardEntries(id: string): MenuEntry[] {
   const switchTo = (then?: () => void) => async () => { if (await changeArtboards(() => workspace.switchTo(id))) then?.(); };
   return [
     {label:'Open artboard',disabled:!exists,run:switchTo()},
+    {label:'Place in this artboard',disabled:!workspace.active || !canPlace() || !placeable(workspace,workspace.active).some(board => board.id === id),run:() => placeArtboard(id)},
     {label:'Rename artboard',disabled:!exists,run:switchTo(() => focusField('artboard-name'))},
     {label:'Duplicate artboard',disabled:!exists,run:switchTo(() => control('duplicate-artboard')?.click())},
     {label:'Delete artboard',danger:true,disabled:!exists || workspace.artboards.length < 2,run:switchTo(() => control('delete-artboard')?.click())},

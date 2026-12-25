@@ -1107,6 +1107,9 @@
         "kind": {
           "const": "group"
         },
+        "component": {
+          "$ref": "#/$defs/component"
+        },
         "children": {
           "type": "array",
           "items": {
@@ -1127,6 +1130,39 @@
         "clipPath",
         "kind",
         "children"
+      ],
+      "additionalProperties": false
+    },
+    "component": {
+      "description": "Shows another artboard of the same project; its group has no children. The codec checks that the artboard and clip exist and that no artboard ends up inside itself. Not in version 1.",
+      "type": "object",
+      "properties": {
+        "artboardId": {
+          "$ref": "#/$defs/id"
+        },
+        "clip": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "speed": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "artboardId",
+        "clip",
+        "loop",
+        "speed",
+        "start"
       ],
       "additionalProperties": false
     },

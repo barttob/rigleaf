@@ -137,7 +137,8 @@ export class CanvasRenderer {
     }
     const target = isolated ? this.layer(depth) : ctx;
     const inner = isolated ? 1 : alpha * opacity;
-    if (node.kind === 'group') for (const child of drawOrder(node.children, this.frame!.artwork)) this.node(target, child, world, inner, depth + 1);
+    if (node.kind === 'group' && node.component) this.component(target, node, world, inner, depth);
+    else if (node.kind === 'group') for (const child of drawOrder(node.children, this.frame!.artwork)) this.node(target, child, world, inner, depth + 1);
     else if (weighted) this.weighted(target, node, world, inner, weighted.parts);
     else this.path(target, node, world, inner);
     if (isolated) {
@@ -149,7 +150,25 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  /** A placed artboard, cut off at its edges like the artboard itself. */
+  private component(ctx: Context, node: RuntimeNode, world: Affine, alpha: number, depth: number): void {
+    const { board, frame } = this, placed = frame!.components!.get(node.id)!;
+    ctx.save();
+    setTransform(ctx, world);
+    ctx.beginPath();
+    ctx.rect(0, 0, placed.board.scene.width, placed.board.scene.height);
+    ctx.clip();
+    this.board = placed.board; this.frame = placed.frame;
+    this.node(ctx, placed.board.scene.root, world, alpha, depth + 1);
+    this.board = board; this.frame = frame;
+    ctx.restore();
+  }
+
   private bounds(node: RuntimeNode): Bounds | null {
+    if (node.kind === 'group' && node.component) {
+      const { width, height } = this.frame!.components!.get(node.id)!.board.scene;
+      return { x: 0, y: 0, width, height };
+    }
     if (node.kind === 'path') {
       const weighted = this.frame!.weightedLocal.get(node.id);
       if (!weighted) {

@@ -9,14 +9,20 @@ import type { BoneIk } from '../rig/authoring.ts';
 import type { RigidBinding, RigidBindings } from '../rig/binding.ts';
 import { automaticWeightSettings } from '../rig/weighted.ts';
 import type { AutomaticWeightSettings, WeightedBindings, WeightedPart } from '../rig/weighted.ts';
-import type { GradientCoordinate, PaintStyle, SceneNode, ShapeKey } from '../scene/types.ts';
+import { validateComponents } from '../scene/components.ts';
+import type { ComponentInstance, GradientCoordinate, PaintStyle, SceneNode, ShapeKey } from '../scene/types.ts';
+import { withComponents, type BoardLibrary, type EvaluateBoard } from './components.ts';
 
 export const RUNTIME_FORMAT = 'riglf-runtime';
 export const RUNTIME_VERSION = 3;
 const needsVersion3 = (property: unknown): boolean => typeof property === 'string'
   && (['ikMix', 'fill', 'stroke', 'order'].includes(property) || isShapeProperty(property));
-function hasShapes(node: SceneNode): boolean {
-  return node.kind === 'group' ? node.children.some(hasShapes) : !!node.shapes;
+/** What in the artwork needs version 3, or null. */
+function newArtwork(node: SceneNode): string | null {
+  if (node.kind === 'path') return node.shapes ? 'Shape keys require' : null;
+  if (node.component) return 'Placed artboards require';
+  for (const child of node.children) { const found = newArtwork(child); if (found) return found; }
+  return null;
 }
 
 interface RuntimeNodeBase {
@@ -28,7 +34,7 @@ interface RuntimeNodeBase {
   readonly paint: PaintStyle;
   readonly clipPath: string | null;
 }
-export interface RuntimeGroup extends RuntimeNodeBase { readonly kind: 'group'; readonly children: readonly RuntimeNode[] }
+export interface RuntimeGroup extends RuntimeNodeBase { readonly kind: 'group'; readonly children: readonly RuntimeNode[]; readonly component?: ComponentInstance }
 export interface RuntimePath extends RuntimeNodeBase {
   readonly kind: 'path';
   readonly keepBoundsWhenHidden?: boolean;
@@ -93,7 +99,7 @@ export interface RuntimeArtboard {
 /** Playback-only asset: no editor state, history, authoring metadata or original SVG source. */
 export interface RuntimeAsset {
   readonly format: typeof RUNTIME_FORMAT;
-  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK, shape keys, state machines, color and draw-order tracks. */
+  /** The lowest version that can carry the content: 2 adds clip events, 3 adds IK, shape keys, placed artboards, state machines, color and draw-order tracks. */
   readonly version: 1 | 2 | typeof RUNTIME_VERSION;
   readonly name: string;
   readonly artboards: readonly RuntimeArtboard[];
@@ -162,7 +168,7 @@ function hydrate(board: Record<string, unknown>, path: string): unknown {
 function runtimeNode(node: SceneNode): RuntimeNode {
   const base = { id: node.id, name: node.name, transform: node.transform, opacity: node.opacity,
     visible: node.visible, paint: node.paint, clipPath: node.clipPath };
-  return node.kind === 'group' ? { ...base, kind: 'group', children: node.children.map(runtimeNode) }
+  return node.kind === 'group' ? { ...base, kind: 'group', children: node.children.map(runtimeNode), ...(node.component ? { component: node.component } : {}) }
     : { ...base, kind: 'path', commands: node.commands, ...(node.shapes ? { shapes: node.shapes } : {}),
       ...(node.keepBoundsWhenHidden === undefined ? {} : { keepBoundsWhenHidden: node.keepBoundsWhenHidden }) };
 }
@@ -221,11 +227,14 @@ function validate(value: unknown): RuntimeAsset {
     }
     if (typeof board.name !== 'string' || !board.name.trim() || board.name.length > 65_536) fail(`${path}.name`, 'Expected a nonempty name');
     const doc = check(hydrate(board, path), path);
-    if (version < RUNTIME_VERSION && hasShapes(doc.scene.root)) fail(`${path}.scene`, `Shape keys require runtime version ${RUNTIME_VERSION}`);
+    const needs = version < RUNTIME_VERSION && newArtwork(doc.scene.root);
+    if (needs) fail(`${path}.scene`, `${needs} runtime version ${RUNTIME_VERSION}`);
     const result = runtimeArtboard(board.id, board.name, doc);
     boards.set(result, doc);
     return result;
   });
+  try { validateComponents(artboards); }
+  catch (error) { fail('$.artboards', error instanceof Error ? error.message : String(error)); }
   const asset = freeze({ format: RUNTIME_FORMAT, version, name: root.name, artboards } as RuntimeAsset);
   for (const [board, doc] of boards) remember(board, doc);
   return asset;
@@ -234,7 +243,7 @@ function validate(value: unknown): RuntimeAsset {
 /** Compile a validated project into a playback asset. The project is read, never mutated;
  * the result shares no mutable structure with it. */
 export function compileRuntimeAsset(project: ProjectFile): RuntimeAsset {
-  const version = project.artboards.some(({ document }) => document.rig.bones.some(bone => bone.ik) || hasShapes(document.scene.root) || document.stateMachine
+  const version = project.artboards.some(({ document }) => document.rig.bones.some(bone => bone.ik) || newArtwork(document.scene.root) || document.stateMachine
     || document.clips.some(clip => clip.tracks.some(track => needsVersion3(track.property)))) ? RUNTIME_VERSION
     : project.artboards.some(board => board.document.clips.some(clip => clip.events !== undefined)) ? 2 : 1;
   return validate(JSON.parse(stringifyBounded({ format: RUNTIME_FORMAT, version, name: project.name,
@@ -263,12 +272,29 @@ export function sampleRuntimeClip(asset: RuntimeAsset, artboardId: string, clipI
   if (!clip) throw new Error(`Unknown clip ${clipId} on artboard ${artboardId}`);
   return sampleAnimation(doc.scene, doc.rig, clip, seconds, loop, beforeKey);
 }
-/** Shared deformation/artwork frame from sampled, blended or overridden values. */
-export function evaluateRuntimeValues(asset: RuntimeAsset, artboardId: string, values: ClipValues): AnimationPreview {
+const libraries = new WeakMap<RuntimeAsset, BoardLibrary>();
+export function boardLibrary(asset: RuntimeAsset): BoardLibrary {
+  let library = libraries.get(asset);
+  if (!library) libraries.set(asset, library = new Map(asset.artboards.map(board => [board.id, board])));
+  return library;
+}
+/** For artboards from `boardLibrary` or `liveArtboard`. */
+export const evaluateBoard: EvaluateBoard = (board, clip, seconds, beforeKey) => {
+  const doc = prepared.get(board)!;
+  return evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, sampleAnimation(doc.scene, doc.rig, clip ?? REST_CLIP, seconds, false, beforeKey));
+};
+/** An editor document as the player would see it, for showing it inside another artboard. Not validated or copied. */
+export function liveArtboard(id: string, name: string, doc: PlaybackDocument): RuntimeArtboard {
+  const board = runtimeArtboard(id, name, doc);
+  remember(board, doc);
+  return board;
+}
+/** Shared deformation/artwork frame from sampled, blended or overridden values. Placed artboards run on `clock`. */
+export function evaluateRuntimeValues(asset: RuntimeAsset, artboardId: string, values: ClipValues, clock = values.time, beforeKey = false): AnimationPreview {
   const doc = preparedBoard(asset, artboardId);
-  return evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, values);
+  return withComponents(doc.scene.root, evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, values), boardLibrary(asset), clock, evaluateBoard, beforeKey);
 }
 /** Evaluate a clip (or the rest pose for `null`) with the same shared evaluator the editor previews use. */
 export function evaluateRuntimeClip(asset: RuntimeAsset, artboardId: string, clipId: string | null, seconds: number, loop = false, beforeKey = false): AnimationPreview {
-  return evaluateRuntimeValues(asset, artboardId, sampleRuntimeClip(asset, artboardId, clipId, seconds, loop, beforeKey));
+  return evaluateRuntimeValues(asset, artboardId, sampleRuntimeClip(asset, artboardId, clipId, seconds, loop, beforeKey), seconds, beforeKey);
 }

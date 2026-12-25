@@ -114,6 +114,8 @@ export class TimelineControls {
   private document: ArtworkDocument | null = null;
   private clipId: string | null = null;
   private playhead = 0;
+  /** Playing time since playback started, which runs on when the clip loops. */
+  private elapsed = 0;
   private fps = 24;
   private speed = 1;
   private selected = new Set<string>();
@@ -490,6 +492,9 @@ export class TimelineControls {
     window.addEventListener('blur', () => { this.finishKeyDrag(true); this.finishCurve(true); this.finishGraph(true); this.finishMarquee(true); }, { signal });
     this.render();
   }
+
+  /** Seconds for artboards placed in this one. They keep their own loops while this clip repeats. */
+  get clock(): number { return this.running ? this.elapsed : this.playhead; }
 
   get preview(): { clipId: string; seconds: number; loop: boolean } | null {
     const doc = this.options.getDocument();
@@ -1818,7 +1823,7 @@ export class TimelineControls {
     if (this.selected.size) { this.selected.clear(); this.render(); }
     if (!this.pending) this.displayChannel();
     this.originTime = performance.now();
-    this.originSeconds = this.playhead;
+    this.originSeconds = this.elapsed = this.playhead;
     this.running = true;
     this.play.textContent = 'Pause';
     this.play.setAttribute('aria-pressed', 'true');
@@ -1826,6 +1831,7 @@ export class TimelineControls {
       if (!this.running) return;
       if (this.options.getDocument() !== doc || !doc.animating || this.clip() !== clip || document.hidden) { this.pause(); return; }
       const absolute = this.originSeconds + (now - this.originTime) / 1000 * this.speed;
+      this.elapsed = absolute;
       this.playhead = this.loop.checked ? absolute % clip.duration : Math.min(clip.duration, absolute);
       if (!this.pending && this.channels.some(channel => channel.track)) this.displayChannel();
       this.renderTransport();

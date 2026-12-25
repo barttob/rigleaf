@@ -6,7 +6,8 @@ import { smoothPath } from '../geometry/svg.ts';
 import { pathData, type PathCommand } from '../import/path.ts';
 import { IDENTITY, multiply, transform, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import type { EvaluatedWeightedPart } from '../rig/weighted.ts';
-import { evaluateRuntimeClip, type RuntimeArtboard, type RuntimeAsset, type RuntimeNode, type RuntimeWeightedBinding } from '../runtime/asset.ts';
+import { boardLibrary, evaluateRuntimeClip, type RuntimeArtboard, type RuntimeAsset, type RuntimeGroup, type RuntimeNode, type RuntimeWeightedBinding } from '../runtime/asset.ts';
+import { componentsMove, componentTimes, type ComponentFrame } from '../runtime/components.ts';
 import { hexColor, solidColor } from '../scene/color.ts';
 import type { PaintStyle } from '../scene/types.ts';
 
@@ -112,8 +113,12 @@ function composeRigid(p: RigidParts, pivot?: Point): Affine {
   return pivot ? multiply(matrix,transform(-pivot.x,-pivot.y)) : matrix;
 }
 
-function rotationPivots(board: RuntimeArtboard, clip: AnimationClip): Map<string,Point> {
+const pivotCache = new WeakMap<AnimationClip, Map<string,Point>>();
+function rotationPivots(board: RuntimeArtboard, clip: AnimationClip): ReadonlyMap<string,Point> {
+  const cached = pivotCache.get(clip);
+  if (cached) return cached;
   const pivots = new Map<string,Point>();
+  pivotCache.set(clip, pivots);
   // One anchor per node keeps the SVG stack short; the orbiting rotation center matters most.
   for (const track of clip.tracks) {
     if (track.target === 'artwork' && track.pivot && (track.property === 'rotation' || !pivots.has(track.id))) pivots.set(track.id,track.pivot);
@@ -130,6 +135,10 @@ function rotationPivots(board: RuntimeArtboard, clip: AnimationClip): Map<string
   };
   if (pivots.size) visit(board.scene.root);
   return pivots;
+}
+function componentPivots(board: RuntimeArtboard, node: RuntimeGroup): ReadonlyMap<string,Point> {
+  const clip = board.clips.find(candidate => candidate.id === node.component!.clip);
+  return clip ? rotationPivots(board, clip) : new Map();
 }
 function frameHeader(board: RuntimeArtboard, options: FrameOptions): Required<FrameOptions> {
   const width = options.width ?? board.scene.width, height = options.height ?? board.scene.height;
@@ -183,6 +192,8 @@ interface PaintSamples {
 class Baker {
   private readonly defs: string[] = [];
   private readonly ids = new Map<string, string>();
+  /** Clip IDs already defined for placed artboards of one size. */
+  private readonly edges = new Set<string>();
   private counter = 0;
   private readonly weighted: ReadonlyMap<string, RuntimeWeightedBinding>;
 
@@ -203,6 +214,12 @@ class Baker {
   }
 
   document(): string {
+    const content = this.content();
+    const { width, height, viewBox: v, shrinkToFit } = this.framing;
+    const style = shrinkToFit ? ` style="max-width:100%;height:auto;aspect-ratio:${width}/${height}"` : '';
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${v.x} ${v.y} ${v.width} ${v.height}"${style}>${content}</svg>`;
+  }
+  private content(): string {
     const scene = this.board.scene;
     for (const clip of scene.clipPaths) {
       const shapes = clip.shapes.map(shape => `<path${this.matrixAttr('transform', shape.transform)} d="${xml(this.path(shape.commands))}" clip-rule="${shape.clipRule}"${shape.visible ? '' : ' display="none"'}/>`).join('');
@@ -214,10 +231,7 @@ class Baker {
         + ` x1="${coordinate(gradient.x1)}" y1="${coordinate(gradient.y1)}" x2="${coordinate(gradient.x2)}" y2="${coordinate(gradient.y2)}">${this.stops(gradient.stops)}</linearGradient>`);
     }
     const body = this.node(scene.root);
-    const { width, height, viewBox: v, shrinkToFit } = this.framing;
-    const style = shrinkToFit ? ` style="max-width:100%;height:auto;aspect-ratio:${width}/${height}"` : '';
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${v.x} ${v.y} ${v.width} ${v.height}"${style}>`
-      + (this.defs.length ? `<defs>${this.defs.join('')}</defs>` : '') + body + '</svg>';
+    return (this.defs.length ? `<defs>${this.defs.join('')}</defs>` : '') + body;
   }
 
   private id(key: string): string {
@@ -334,7 +348,7 @@ class Baker {
     if (node.clipPath !== null) attributes += ` clip-path="url(#${this.id(`clip:${node.clipPath}`)})"`;
     let children = this.animateMatrix('transform', samples.map(s => s.transform),this.pivots?.get(node.id))
       + this.animate('opacity', samples.map(s => scalar(s.opacity)));
-    if (node.kind === 'group') children += this.children(node.children);
+    if (node.kind === 'group') children += node.component ? this.component(node) : this.children(node.children);
     else {
       const fill = this.colors(node, 'fill'), stroke = this.colors(node, 'stroke');
       if (weighted) children += this.weightedParts(node.id, { fill, stroke });
@@ -348,6 +362,16 @@ class Baker {
       }
     }
     return children ? `<${tag}${attributes}>${children}</${tag}>` : `<${tag}${attributes}/>`;
+  }
+
+  /** A placed artboard, cut off at its edges, with its own ID space. Not a nested SVG: Chromium runs those on a
+   * separate clock, which pausing or seeking the outer one leaves behind. */
+  private component(node: RuntimeGroup): string {
+    const frames = this.frames.map(frame => frame.components!.get(node.id)!), { board } = frames[0]!, { width, height } = board.scene;
+    const edge = this.id(`edge:${width}x${height}`);
+    if (!this.edges.has(edge)) { this.edges.add(edge); this.defs.push(`<clipPath id="${edge}"><rect width="${this.num(width)}" height="${this.num(height)}"/></clipPath>`); }
+    return `<g clip-path="url(#${edge})">${new Baker(board, frames.map(({ frame }) => frame), this.keyTimes, this.timing, this.digits,
+      `${this.prefix}-${this.counter++}`, this.framing, componentPivots(board, node)).content()}</g>`;
   }
 
   /** Deforming outlines: fixed M/C…/Z topology per part across every sample, so values interpolate. */
@@ -401,6 +425,16 @@ function timeline(asset: RuntimeAsset, options: BakeOptions): BakeTimeline {
     const previous = track.keys[index - 1];
     if (previous?.easing === 'stepped' && previous.value !== key.value) jumps.add(key.time);
   }
+  const placed = componentTimes(board.scene.root, boardLibrary(asset), start, end, MAX_PLANNED_SAMPLES);
+  // A placed artboard's moments are derived by division; one that only misses a known moment by rounding is that moment.
+  const near = new Map([...keys].map(time => [Math.round(time * 1e9), time]));
+  const settle = (time: number): number => {
+    const slot = Math.round(time * 1e9), known = near.get(slot) ?? near.get(slot - 1) ?? near.get(slot + 1);
+    if (known === undefined) near.set(slot, time);
+    return known ?? time;
+  };
+  for (const time of placed.times) keys.add(settle(time));
+  for (const time of placed.jumps) jumps.add(settle(time));
   const fixed = bakeSampleTimes(end - start, options.fps ?? 30);
   const fixedTimes = new Set(keys);
   for (let i = 1; i < fixed.length - 1; i++) fixedTimes.add(start + fixed[i]!);
@@ -413,11 +447,19 @@ function controlPoints(commands: readonly PathCommand[]): Point[] {
     ? [{ x: command.x1, y: command.y1 }, { x: command.x2, y: command.y2 }, { x: command.x, y: command.y }] : [{ x: command.x, y: command.y }]);
 }
 interface Deviation { readonly geometry: number; readonly opacity: number; readonly color: number }
+/** Frames of one artboard to compare. `base` is where it is shown exactly, which its own frames do not know. */
+interface Span {
+  readonly pivots: ReadonlyMap<string,Point>;
+  readonly a: AnimationPreview;
+  readonly b: AnimationPreview;
+  readonly exact: AnimationPreview;
+  readonly base: Affine;
+}
 /** What SVG interpolation shows at weight `w` between frames `a` and `b`, versus the exact frame: rigid nodes
  * interpolate their decomposed components (composed through interpolated parents), weighted outlines their
  * points; geometry is the largest artboard-unit distance (rigid-path bbox corners, every outline sample),
  * opacity the largest local opacity difference, color the largest channel difference (0–255). */
-function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots: ReadonlyMap<string,Point>, a: AnimationPreview, b: AnimationPreview, w: number, exact: AnimationPreview): Deviation {
+function deviation(board: RuntimeArtboard, pivots: ReadonlyMap<string,Point>, a: AnimationPreview, b: AnimationPreview, w: number, exact: AnimationPreview): Deviation {
   let geometry = 0, opacity = 0, color = 0;
   const lerp = (p: number, q: number) => p + (q - p) * w;
   const measure = (points: readonly Point[], interpolated: Affine, reference: Affine, exactPoints: readonly Point[] = points) => {
@@ -426,8 +468,9 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
       geometry = Math.max(geometry, Math.hypot(p.x - q.x, p.y - q.y));
     }
   };
-  const visit = (node: RuntimeNode, parent: Affine): void => {
+  const visit = (node: RuntimeNode, parent: Affine, span: Span): void => {
     if (!node.visible) return;
+    const { pivots, a, b, exact, base } = span;
     const va = a.artwork.get(node.id)!, vb = b.artwork.get(node.id)!, ve = exact.artwork.get(node.id)!;
     opacity = Math.max(opacity, Math.abs(lerp(va.opacity, vb.opacity) - ve.opacity));
     for (const property of ['fill', 'stroke'] as const) if (va[property] !== undefined || vb[property] !== undefined || ve[property] !== undefined) {
@@ -438,10 +481,16 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
     const [p, q] = rigidParts([va.transform, vb.transform],pivot) as [RigidParts, RigidParts];
     const local = composeRigid({ x: lerp(p.x, q.x), y: lerp(p.y, q.y), rotation: lerp(p.rotation, q.rotation),
       scaleX: lerp(p.scaleX, q.scaleX), scaleY: lerp(p.scaleY, q.scaleY), skew: lerp(p.skew, q.skew) },pivot);
-    const world = multiply(parent, local), reference = ve.world;
-    if (node.kind === 'group') { for (const child of node.children) visit(child, world); return; }
-    if (weighted.has(node.id)) {
-      const pa = a.weightedLocal.get(node.id)!.parts, pb = b.weightedLocal.get(node.id)!.parts, pe = exact.weightedLocal.get(node.id)!.parts;
+    const world = multiply(parent, local), reference = base === IDENTITY ? ve.world : multiply(base, ve.world);
+    if (node.kind === 'group' && node.component) {
+      const [pa, pb, pe] = [a, b, exact].map(frame => frame.components!.get(node.id)!) as [ComponentFrame, ComponentFrame, ComponentFrame];
+      visit(pe.board.scene.root, world, { pivots: componentPivots(pe.board, node), a: pa.frame, b: pb.frame, exact: pe.frame, base: reference });
+      return;
+    }
+    if (node.kind === 'group') { for (const child of node.children) visit(child, world, span); return; }
+    const deformed = exact.weightedLocal.get(node.id);
+    if (deformed) {
+      const pa = a.weightedLocal.get(node.id)!.parts, pb = b.weightedLocal.get(node.id)!.parts, pe = deformed.parts;
       for (let j = 0; j < pe.length; j++) {
         const qb = pb[j]!.contours.flat();
         measure(pa[j]!.contours.flat().map((s, k) => ({ x: lerp(s.x, qb[k]!.x), y: lerp(s.y, qb[k]!.y) })), world, reference, pe[j]!.contours.flat());
@@ -456,7 +505,7 @@ function deviation(board: RuntimeArtboard, weighted: ReadonlySet<string>, pivots
     const box = pathGeometryBounds(node.commands);
     measure([{ x: box.x, y: box.y }, { x: box.x + box.width, y: box.y }, { x: box.x, y: box.y + box.height }, { x: box.x + box.width, y: box.y + box.height }], world, reference);
   };
-  visit(board.scene.root, IDENTITY);
+  visit(board.scene.root, IDENTITY, { pivots, a, b, exact, base: IDENTITY });
   return { geometry, opacity, color };
 }
 
@@ -474,8 +523,7 @@ interface BakeSample {
 }
 function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, inspect?: (frame: AnimationPreview) => void) {
   const base = timeline(asset, options), { board, clip, start, end, jumps, fixedTimes } = base;
-  const weighted = new Set(board.weightedBindings.map(b => b.nodeId));
-  const pivots = rotationPivots(board,clip);
+  const pivots = rotationPivots(board,clip), placedMotion = componentsMove(board.scene.root, boardLibrary(asset), start);
   const at = (time: number, before = false): BakeSample => {
     const frame = evaluateRuntimeClip(asset, board.id, clip.id, time, false, before);
     if (!before) inspect?.(frame);
@@ -489,7 +537,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
   }
   const samples = [at(start)];
   const rotations = clip.tracks.filter(track => track.property === 'rotation');
-  const maxSubdivision = board.rig.bones.some(bone => bone.ik) ? MAX_IK_SUBDIVISION : MAX_SUBDIVISION;
+  const maxSubdivision = (placedMotion ? asset.artboards : [board]).some(({ rig }) => rig.bones.some(bone => bone.ik)) ? MAX_IK_SUBDIVISION : MAX_SUBDIVISION;
   const test = (a: BakeSample, b: BakeSample, intervals: number) => {
     let geometry = 0, opacity = 0, time = a.time;
     const count = intervals * CHECKS_PER_INTERVAL;
@@ -498,7 +546,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
       const t = a.time + (b.time - a.time) * fraction;
       if (t <= a.time || t >= b.time) continue;
       if (++probes > MAX_PROBES) throw new Error('Too many fidelity checks; shorten the range or lower the sample rate');
-      const d = deviation(board, weighted, pivots, a.frame, b.frame, fraction, at(t).frame);
+      const d = deviation(board, pivots, a.frame, b.frame, fraction, at(t).frame);
       if (!Number.isFinite(d.geometry) || !Number.isFinite(d.opacity)) throw new Error('Could not measure SVG fidelity for this clip');
       if (d.geometry > geometry) { geometry = d.geometry; time = t; }
       opacity = Math.max(opacity, d.opacity);
@@ -541,7 +589,7 @@ function plan(asset: RuntimeAsset, options: BakeOptions, measureFixed: boolean, 
       retain(b);
     } else {
       // No track crosses a key inside this span. Equal endpoints then prove a held pose.
-      const held = clip.tracks.every(track => sampleTrack(track.keys, a.time, false, track.property) === sampleTrack(track.keys, time, jump, track.property));
+      const held = !placedMotion && clip.tracks.every(track => sampleTrack(track.keys, a.time, false, track.property) === sampleTrack(track.keys, time, jump, track.property));
       if (held) retain({ time, frame: a.frame });
       else split(a, at(time, jump), Math.max(1, Math.ceil((time - a.time) * (options.fps ?? 30))));
     }
@@ -583,6 +631,11 @@ export function bakePosterSvg(asset: RuntimeAsset, options: PosterOptions = {}):
   if (!Number.isFinite(time)) throw new Error('Poster time must be finite');
   return new Baker(board, [evaluateRuntimeClip(asset, board.id, clipId, time, false)], '', '', digits, prefix,
     frameHeader(board, options)).document();
+}
+
+/** Markup of a placed artboard at one moment, for showing it on the editor's stage. */
+export function componentSvg({ board, frame }: ComponentFrame, idPrefix: string): string {
+  return new Baker(board, [frame], '', '', 6, idPrefix, frameHeader(board, {})).document();
 }
 
 /** Measured interpolation error for the output's sample set, excluding coordinate rounding. */

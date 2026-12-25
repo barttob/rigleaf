@@ -53,6 +53,7 @@
           <label class="edit-field">W<input id="artboard-width" aria-label="Artboard width" type="number" min="0.001" step="1" disabled title="Canvas extent only. Drag up/down or type a value."></label>
           <label class="edit-field">H<input id="artboard-height" aria-label="Artboard height" type="number" min="0.001" step="1" disabled title="Canvas extent only. Drag up/down or type a value."></label>
         </div>
+        <label class="edit-field" hidden><select id="place-artboard" aria-label="Place artboard" title="Show another artboard inside this one. Editing it changes every copy."></select></label>
         <div class="artboard-actions"><button id="place-svg" class="quiet-button" type="button" disabled title="Add another SVG into this artboard as a new group">Place SVG</button><button id="duplicate-artboard" class="quiet-button" type="button" disabled>Duplicate</button><button id="delete-artboard" class="quiet-button danger-button" type="button" disabled>Delete</button></div>
       </section>
       <section class="hierarchy-section panel-section" aria-labelledby="hierarchy-title"><div class="section-heading"><h2 id="hierarchy-title" class="section-label">Layers</h2><span id="layer-count" class="count">0</span></div>
