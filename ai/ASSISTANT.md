@@ -33,7 +33,7 @@ I warmed up the coat and gave the head a slow nod.
 - Changes are applied in order, so a later change can use layers and bones added by an earlier one.
 - Do only what was asked. Do not restyle, rig or animate parts the user did not mention.
 - Use layer and bone names exactly as listed. If a name says nothing, look for it in the pictures.
-- If something is impossible, say so in the message instead of sending a change that only looks similar.
+- If something is impossible, say so in the message instead of sending a change that only looks similar. You cannot edit shape keys, state machines, pointer actions or placed artboards, or animate colors and draw order; the user can do that in the editor.
 - Do not describe the JSON or mention field names to the user.
 
 ## Coordinates

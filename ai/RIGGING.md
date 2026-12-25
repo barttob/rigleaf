@@ -112,7 +112,7 @@ Each `ik` entry adds one new target bone at the limb's tip:
 | --- | --- |
 | `bone` | The **lower** bone of the limb: shin or forearm. Its parent is the other bone that moves. Not the foot or hand. |
 | `target` | Name for the new target bone. Default `"<bone> target"`. Do not list it under `bones`. |
-| `bend` | `"clockwise"` or `"counterclockwise"`: which way the lower bone turns from the upper one, on screen. Default: the way the limb is drawn. |
+| `bend` | `"clockwise"` or `"counterclockwise"`: which way the lower bone turns from the upper one, on screen. Default: the way the limb is drawn, or clockwise if it is drawn straight. |
 | `parent` | Bone the target follows. Default none, so it stays put when the body moves. It cannot be one of the limb's own bones or anything attached below them. |
 | `blend` | 0 to 1. 1 (default) is full IK, 0 uses the bones' own rotation. |
 

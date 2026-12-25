@@ -16,7 +16,9 @@ Run everything from the Riglf repository folder.
    npm run ai -- inspect art.riglf.json
    ```
 
-   This prints the layers, bones and existing clips, and writes `art.inspect.png` with the skeleton over a coordinate grid. Look at it to see which way each bone points. Bones marked `IK` and `IK target` are animated differently; see [IK limbs](#ik-limbs).
+   This prints the layers, bones and existing clips, and writes `art.inspect.png` with the skeleton over a coordinate grid. Look at it to see which way each bone points. Bones marked `IK` and `IK target` are animated differently; see [IK limbs](#ik-limbs). It also writes `art.layers-1.png` (and `-2`, …), with one picture per shape and its name.
+
+   If the project has several artboards, `inspect` shows the active one: the one that was open when the project was saved.
 
 2. **Write the recipe**, for example `art.animation.json`. The format is below.
 
@@ -32,7 +34,7 @@ Run everything from the Riglf repository folder.
 
 5. **Tell the user** to open `art-animated.riglf.json` in the editor with **Open**, where they can play and edit every key.
 
-A clip with the same name is **replaced**. All other clips, the rig and the artwork are kept. If the user has edited a clip in the editor, do not reuse its name unless they ask you to replace it.
+A clip with the same name on that artboard is **replaced** completely, including keys that a recipe cannot describe, such as colors. All other clips, the rig, the artwork and the state machine are kept. If the user has edited a clip in the editor, do not reuse its name unless they ask you to replace it.
 
 If you cannot run commands, ask the user to run step 1 and give you its text and picture. Then write the recipe and ask them to run step 3.
 
@@ -62,7 +64,7 @@ A complete working example is [examples/ada.animation.json](examples/ada.animati
 
 | Clip field | Meaning |
 | --- | --- |
-| `name` | Clip name. Unique within the project. |
+| `name` | Clip name. Unique on its artboard. |
 | `duration` | Length in seconds. |
 | `loop` | `true` (default) if it repeats, `false` if it plays once. Used for loop warnings, and the first clip's value sets the editor's loop button. |
 | `bones` | Bone name → motions. |
@@ -92,6 +94,8 @@ A layer rotates and scales around its centre. Set `"pivot": [x, y]` in the layer
 ```json
 "mouth": { "pivot": [240, 170], "scale": [[0, 1], [0.2, [1, 0.4]], [0.4, 1]] }
 ```
+
+A recipe cannot animate colors, draw order or shape keys, and cannot create state machines. The user can add those in the editor.
 
 ### Easing
 
