@@ -168,7 +168,7 @@ test('placed artboards validate alike in schemas and codecs', () => {
   for (const [doc, content, validate, decode] of [[project, project.artboards[1].document, validateProject, decodeProject], [runtime, runtime.artboards[1], validateRuntime, decodeRuntimeAsset]] as const) {
     assert.deepEqual(validate(doc), []);
     const node = content.scene.root.children[0], valid = node.component;
-    for (const patch of [{ speed: 0 }, { speed: 101 }, { start: -1 }, { loop: 1 }, { clip: 3 }, { extra: 1 }]) {
+    for (const patch of [{ speed: 0 }, { speed: 101 }, { start: -1 }, { loop: 1 }, { clip: 3 }, { extra: 1 }, { states: {} }, { states: { links: [{ from: 'a' }] } }]) {
       node.component = { ...valid, ...patch };
       assert.ok(validate(doc).length, JSON.stringify(patch));
       assert.throws(() => decode(JSON.stringify(doc)), /component/);

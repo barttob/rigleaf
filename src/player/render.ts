@@ -6,6 +6,7 @@ import { IDENTITY, inverse, multiply, transformPoint, type Affine, type Point } 
 import type { EvaluatedWeightedPart } from '../rig/weighted.ts';
 import type { RuntimeArtboard, RuntimeClipPath, RuntimeLinearGradient, RuntimeNode, RuntimePath, RuntimeWeightedBinding } from '../runtime/asset.ts';
 import type { PaintStyle } from '../scene/types.ts';
+import { pointerTarget } from './pointer.ts';
 
 type Context = CanvasRenderingContext2D;
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -92,7 +93,8 @@ export class CanvasRenderer {
     }
   }
 
-  /** The topmost artwork of a frame at a device pixel, as layer IDs from the root down to it.
+  /** The topmost artwork of a frame at a device pixel, as `pointerTarget` keys of its layers from the root down to it.
+   * Inside a placed artboard they are followed by the layers found there and that artboard itself.
    * Like in SVG, an unfilled inside does not count and a fill of opacity 0 does; hidden and fully faded layers do not. */
   hit(board: RuntimeArtboard, frame: AnimationPreview, view: Affine, point: Point): readonly string[] {
     this.board = board; this.frame = frame;
@@ -121,7 +123,8 @@ export class CanvasRenderer {
       this.board = placed.board; this.frame = placed.frame;
       const found = this.find(placed.board.scene.root, world, point);
       this.board = board; this.frame = frame;
-      return found && [node.id];
+      const within = `${node.id}/`;
+      return found && [node.id, ...found.map(key => within + key), pointerTarget(within, null)];
     }
     if (node.kind === 'group') {
       for (const child of [...drawOrder(node.children, this.frame!.artwork)].reverse()) {

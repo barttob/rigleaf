@@ -5,7 +5,7 @@ import { ikLimbOf, similarityScale } from '../rig/authoring.ts';
 import type { RigMode, RigSelection } from '../rig/authoring.ts';
 import { PathControls } from './path-controls.ts';
 import { ShapeControls } from './shape-controls.ts';
-import { ComponentControls, placeable, placedFrames, placedPicture, usersOf } from './component-controls.ts';
+import { ComponentControls, defaultComponent, placeable, placedFrames, placedPicture, usersOf } from './component-controls.ts';
 import { boneDeletionNote, RigControls } from './rig-controls.ts';
 import { BindingControls } from './binding-controls.ts';
 import { WeightControls } from './weight-controls.ts';
@@ -287,6 +287,7 @@ const timeline = new TimelineControls({
 const shapeControls = new ShapeControls(() => model,timeline);
 const componentControls = new ComponentControls({
   getWorkspace:() => workspace,
+  getDocument:() => model,
   change:(id,component) => { if (!runCommand('Component updated.',doc => doc.setComponent(id,component))) renderInspector(); },
   open:id => { void changeArtboards(() => workspace.switchTo(id)); },
 });
@@ -1317,7 +1318,7 @@ function placeArtboard(id: string): void {
   const {width,height} = source.document.scene,{x,y} = stage.viewCenter;
   const scale = Math.min(1,model.scene.width/width,model.scene.height/height);
   if (runCommand('Placed '+source.name+'. Edit that artboard to change every copy.',doc => doc.placeComponent(
-    {artboardId:id,clip:source.document.clips[0]?.id ?? null,loop:true,speed:1,start:0},source.name,
+    defaultComponent(source),source.name,
     [scale,0,0,scale,Math.round(x-width*scale/2),Math.round(y-height*scale/2)]))) setTool('select');
 }
 function renderArtboards(): void {

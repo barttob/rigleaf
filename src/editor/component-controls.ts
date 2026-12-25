@@ -9,9 +9,10 @@ import type { ArtworkWorkspace, WorkspaceArtboard } from './workspace.ts';
 
 const live = new WeakMap<ArtworkDocument, { readonly state: readonly unknown[]; readonly board: RuntimeArtboard }>();
 function runtimeBoard({ id, name, document: doc }: WorkspaceArtboard): RuntimeArtboard {
-  const state = [id, name, doc.scene, doc.rig, doc.bindings, doc.weightedBindings, doc.clips], last = live.get(doc);
+  const state = [id, name, doc.scene, doc.rig, doc.bindings, doc.weightedBindings, doc.clips, doc.stateMachine], last = live.get(doc);
   if (last && state.every((value, index) => value === last.state[index])) return last.board;
-  const board = liveArtboard(id, name, { scene: doc.scene, rig: doc.rig, bindings: [...doc.bindings.values()], weightedBindings: [...doc.weightedBindings.values()], clips: doc.clips });
+  const board = liveArtboard(id, name, { scene: doc.scene, rig: doc.rig, bindings: [...doc.bindings.values()], weightedBindings: [...doc.weightedBindings.values()], clips: doc.clips,
+    ...(doc.stateMachine ? { stateMachine: doc.stateMachine } : {}) });
   live.set(doc, { state, board });
   return board;
 }
@@ -51,8 +52,16 @@ export function usersOf(workspace: ArtworkWorkspace, id: string): readonly strin
   return workspace.artboards.filter(board => componentsIn(board.document.scene.root).some(({ component }) => component.artboardId === id)).map(board => board.name);
 }
 
+/** How a newly placed artboard plays: by its state machine if it has one, else its first clip. */
+export function defaultComponent({ id, document: doc }: WorkspaceArtboard): ComponentInstance {
+  const component = { artboardId: id, loop: true, speed: 1, start: 0 };
+  return doc.stateMachine ? { ...component, clip: null, states: { links: [] } } : { ...component, clip: doc.clips[0]?.id ?? null };
+}
+
 interface Options {
   readonly getWorkspace: () => ArtworkWorkspace;
+  /** The artboard that holds the selected component. */
+  readonly getDocument: () => ArtworkDocument | null;
   readonly change: (nodeId: string, component: ComponentInstance) => void;
   readonly open: (artboardId: string) => void;
 }
@@ -77,11 +86,14 @@ export class ComponentControls {
     };
     const change = (patch: Partial<ComponentInstance>): void => this.options.change(node.id, { ...component, ...patch });
     section.append(heading, note, open);
-    const clip = field('Clip', 'component-clip', document.createElement('select'));
-    clip.append(new Option('Rest pose', ''), ...board.document.clips.map(({ id, name }) => new Option(name, id)));
-    clip.value = component.clip ?? ''; clip.disabled = !editable;
-    clip.addEventListener('change', () => change({ clip: clip.value || null }));
-    if (component.clip === null) return [section];
+    const machine = board.document.stateMachine, { states, ...plain } = component;
+    const choices: (readonly [string, ComponentInstance])[] = [...(machine ? [['State machine', { ...plain, clip: null, start: 0, states: states ?? { links: [] } }] as const] : []),
+      ['Rest pose', { ...plain, clip: null }], ...board.document.clips.map(({ id, name }) => [name, { ...plain, clip: id }] as const)];
+    const clip = field('Plays', 'component-clip', document.createElement('select'));
+    clip.append(...choices.map(([text, choice], i) => { const shown = choice.clip === component.clip && !choice.states === !states; return new Option(text, String(i), shown, shown); }));
+    clip.disabled = !editable;
+    clip.addEventListener('change', () => this.options.change(node.id, choices[Number(clip.value)]![1]));
+    if (component.clip === null && !states) return [section];
     const number = (label: string, id: string, value: number, min: number, max: number, apply: (value: number) => void): void => {
       const input = field(label, id, document.createElement('input'));
       input.type = 'number'; input.step = '0.1'; input.min = String(min); input.max = String(max); input.value = String(value); input.disabled = !editable;
@@ -91,6 +103,21 @@ export class ComponentControls {
       });
     };
     number('Speed', 'component-speed', component.speed, 0.01, COMPONENT_LIMITS.speed, speed => change({ speed }));
+    if (states && machine) {
+      const outer = this.options.getDocument()?.stateMachine?.inputs ?? [];
+      for (const [i, { name, kind }] of machine.inputs.entries()) {
+        const input = field(`Input “${name}”`, `component-input-${i}`, document.createElement('select')), from = states.links.find(link => link.to === name)?.from;
+        input.append(new Option('Not connected', '', from === undefined, from === undefined), ...outer.filter(item => item.kind === kind).map(item => new Option(`Follows ${item.name}`, item.name, item.name === from, item.name === from)));
+        input.disabled = !editable;
+        input.addEventListener('change', () => change({ states: { links: [...states.links.filter(link => link.to !== name), ...(input.selectedIndex ? [{ from: input.value, to: name }] : [])] } }));
+      }
+      const help = document.createElement('p');
+      help.className = 'selection-note';
+      help.textContent = 'Its state machine and pointer actions run in the player and in the State machine preview. Here and in SVG exports it shows its first state.'
+        + (machine.inputs.length ? ' Connect an input to one of this artboard’s state machine to control it from there or from your page.' : '');
+      section.append(help);
+      return [section];
+    }
     number('Start at (seconds)', 'component-start', component.start, 0, COMPONENT_LIMITS.start, start => change({ start }));
     const row = document.createElement('label'), loop = document.createElement('input');
     row.className = 'selection-note'; loop.type = 'checkbox'; loop.id = 'component-loop'; loop.checked = component.loop; loop.disabled = !editable;

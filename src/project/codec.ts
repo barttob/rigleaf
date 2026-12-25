@@ -277,9 +277,14 @@ class Reader {
   /** Only its own shape; `validateComponents` checks references once all artboards are read. */
   component(node: Record<string, unknown>, path: string): ComponentInstance {
     if (Array.isArray(node.children) && node.children.length) fail(path, 'A layer that shows an artboard cannot have layers of its own');
-    const c = fields(node.component, path, ['artboardId','clip','loop','speed','start']);
+    const c = fields(node.component, path, ['artboardId','clip','loop','speed','start'], ['states']), name = STATE_MACHINE_LIMITS.name;
+    const states = Object.hasOwn(c, 'states') ? { links: array(fields(c.states, `${path}.states`, ['links']).links, `${path}.states.links`, STATE_MACHINE_LIMITS.inputs).map((value, i) => {
+      const at = `${path}.states.links[${i}]`, link = fields(value, at, ['from','to']);
+      return { from: text(link.from, `${at}.from`, name), to: text(link.to, `${at}.to`, name) };
+    }) } : null;
+    if (states && (c.clip !== null || c.start !== 0)) fail(path, 'A component that runs a state machine has no clip or start time of its own');
     return { artboardId: id(c.artboardId, `${path}.artboardId`), clip: nullableId(c.clip, `${path}.clip`), loop: bool(c.loop, `${path}.loop`),
-      speed: positive(c.speed, `${path}.speed`, COMPONENT_LIMITS.speed), start: num(c.start, `${path}.start`, 0, COMPONENT_LIMITS.start) };
+      speed: positive(c.speed, `${path}.speed`, COMPONENT_LIMITS.speed), start: num(c.start, `${path}.start`, 0, COMPONENT_LIMITS.start), ...(states ? { states } : {}) };
   }
   outlinesAt(obj: Record<string, unknown>, path: string): { commands: PathCommand[]; shapes?: ShapeKey[] } {
     const commands = this.commandsAt(obj.commands, `${path}.commands`);

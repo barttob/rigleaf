@@ -30,16 +30,20 @@ interface NodeBase {
   /** Normalized local clip definition ID, never a source URL. Null means no local clip. */
   readonly clipPath: string | null;
 }
+/** An input of the surrounding artboard that drives one of a placed artboard. */
+export interface InputLink { readonly from: string; readonly to: string }
 /** Shows another artboard of the same project. Editing that artboard changes every copy. */
 export interface ComponentInstance {
   readonly artboardId: string;
-  /** Clip of that artboard, or null for its rest pose. */
+  /** Clip of that artboard, or null for its rest pose or state machine. */
   readonly clip: string | null;
   readonly loop: boolean;
   /** Seconds of its clip per second here; positive. */
   readonly speed: number;
   /** Clip seconds shown at time 0. */
   readonly start: number;
+  /** Runs that artboard's state machine in the player instead of a clip. Stills and SVG exports show its first state. */
+  readonly states?: { readonly links: readonly InputLink[] };
 }
 export interface GroupNode extends NodeBase {
   readonly kind: 'group';

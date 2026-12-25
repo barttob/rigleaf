@@ -1155,6 +1155,38 @@
           "type": "number",
           "minimum": 0,
           "maximum": 86400
+        },
+        "states": {
+          "description": "Runs that artboard's state machine in the player; clip is then null and start 0. The codec checks that connected inputs exist on both sides with the same kind.",
+          "type": "object",
+          "properties": {
+            "links": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "to": {
+                    "type": "string",
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "links"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

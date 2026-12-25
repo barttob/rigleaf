@@ -1,42 +1,44 @@
 import type { PointerAction } from '../animation/state-machine.ts';
 
-/** Layer IDs, and null for the artboard itself. */
-export type PointerTargets = ReadonlySet<string | null>;
+/** What lies under the pointer, as `pointerTarget` keys. */
+export type PointerTargets = ReadonlySet<string>;
+/** Key of a layer, or with null of the artboard itself. `inside` holds the key prefix of a placed artboard, such as
+ * `button/`; layer IDs never contain slashes. */
+export function pointerTarget(inside: string, node: string | null): string { return inside + (node ?? ''); }
+export interface PointerRule { readonly target: string; readonly on: PointerAction['on']; readonly run: () => void }
 const NOWHERE: PointerTargets = new Set();
 
-/** Turns pointer events on the canvas into a state machine's pointer actions. What lies under the pointer is looked up
- * when it moves, presses or releases, not when artwork moves below it: a button that shrinks away from the pointer
- * would otherwise flicker. */
+/** Turns pointer events on the canvas into pointer actions. What lies under the pointer is looked up when it moves,
+ * presses or releases, not when artwork moves below it: a button that shrinks away from the pointer would otherwise
+ * flicker. */
 export class PointerActions {
   private readonly canvas: HTMLCanvasElement;
-  private readonly actions: readonly PointerAction[];
-  private readonly targetsAt: (event: PointerEvent) => PointerTargets;
-  private readonly send: (action: PointerAction) => void;
+  private readonly rules: readonly PointerRule[];
   private readonly cursor: string;
   private readonly clickable: PointerTargets;
   private readonly listening = new AbortController();
   private over = NOWHERE;
   private pressed: PointerTargets | null = null;
 
-  constructor(canvas: HTMLCanvasElement, actions: readonly PointerAction[], targetsAt: (event: PointerEvent) => PointerTargets, send: (action: PointerAction) => void) {
-    this.canvas = canvas; this.actions = actions; this.targetsAt = targetsAt; this.send = send;
+  constructor(canvas: HTMLCanvasElement, rules: readonly PointerRule[], targetsAt: (event: PointerEvent) => PointerTargets) {
+    this.canvas = canvas; this.rules = rules;
     this.cursor = canvas.style.cursor;
-    this.clickable = new Set(actions.filter(({ on }) => on === 'press' || on === 'click').map(({ node }) => node));
-    const holds = actions.some(({ on }) => on === 'release' || on === 'click');
+    this.clickable = new Set(rules.filter(({ on }) => on === 'press' || on === 'click').map(({ target }) => target));
+    const holds = rules.some(({ on }) => on === 'release' || on === 'click');
     const listen = (type: 'pointermove' | 'pointerdown' | 'pointerup' | 'pointercancel' | 'pointerleave', run: (event: PointerEvent) => void): void => {
       canvas.addEventListener(type, event => { if (event.isPrimary) run(event); }, { signal: this.listening.signal });
     };
-    listen('pointermove', event => this.hover(this.targetsAt(event)));
+    listen('pointermove', event => this.hover(targetsAt(event)));
     listen('pointerdown', event => {
       if (event.button !== 0) return;
       // Still hear the release when it happens outside the canvas.
       if (holds) canvas.setPointerCapture(event.pointerId);
-      this.hover(this.targetsAt(event));
+      this.hover(targetsAt(event));
       this.pressed = this.over;
       this.run('press', this.pressed);
     });
     listen('pointerup', event => {
-      this.hover(this.targetsAt(event));
+      this.hover(targetsAt(event));
       const pressed = this.release();
       this.run('click', new Set([...pressed].filter(target => this.over.has(target))));
     });
@@ -45,7 +47,7 @@ export class PointerActions {
     listen('pointerleave', () => this.hover(NOWHERE));
   }
 
-  /** Forget the pointer, as when the state machine starts over; its next movement counts as entering. */
+  /** Forget the pointer, as when the state machines start over; its next movement counts as entering. */
   reset(): void { this.over = NOWHERE; this.pressed = null; this.canvas.style.cursor = this.cursor; }
   destroy(): void { this.listening.abort(); this.reset(); }
 
@@ -62,7 +64,7 @@ export class PointerActions {
     this.run('leave', new Set([...before].filter(target => !targets.has(target))));
     this.run('enter', new Set([...targets].filter(target => !before.has(target))));
   }
-  private run(on: PointerAction['on'], targets: PointerTargets): void {
-    for (const action of this.actions) if (action.on === on && targets.has(action.node)) this.send(action);
+  private run(on: PointerRule['on'], targets: PointerTargets): void {
+    for (const rule of this.rules) if (rule.on === on && targets.has(rule.target)) rule.run();
   }
 }

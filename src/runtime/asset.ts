@@ -11,7 +11,7 @@ import { automaticWeightSettings } from '../rig/weighted.ts';
 import type { AutomaticWeightSettings, WeightedBindings, WeightedPart } from '../rig/weighted.ts';
 import { validateComponents } from '../scene/components.ts';
 import type { ComponentInstance, GradientCoordinate, PaintStyle, SceneNode, ShapeKey } from '../scene/types.ts';
-import { withComponents, type BoardLibrary, type EvaluateBoard } from './components.ts';
+import { withComponents, type BoardLibrary, type EvaluateBoard, type PlacedRuns } from './components.ts';
 
 export const RUNTIME_FORMAT = 'riglf-runtime';
 export const RUNTIME_VERSION = 3;
@@ -278,10 +278,14 @@ export function boardLibrary(asset: RuntimeAsset): BoardLibrary {
   if (!library) libraries.set(asset, library = new Map(asset.artboards.map(board => [board.id, board])));
   return library;
 }
-/** For artboards from `boardLibrary` or `liveArtboard`. */
-export const evaluateBoard: EvaluateBoard = (board, clip, seconds, beforeKey) => {
+/** Without the artboards placed in it. For artboards from `boardLibrary` or `liveArtboard`. */
+export function evaluateBoardValues(board: RuntimeArtboard, values: ClipValues): AnimationPreview {
   const doc = prepared.get(board)!;
-  return evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, sampleAnimation(doc.scene, doc.rig, clip ?? REST_CLIP, seconds, false, beforeKey));
+  return evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, values);
+}
+export const evaluateBoard: EvaluateBoard = (board, clip, seconds, beforeKey) => {
+  const { scene, rig } = prepared.get(board)!;
+  return evaluateBoardValues(board, sampleAnimation(scene, rig, clip ?? REST_CLIP, seconds, false, beforeKey));
 };
 /** An editor document as the player would see it, for showing it inside another artboard. Not validated or copied. */
 export function liveArtboard(id: string, name: string, doc: PlaybackDocument): RuntimeArtboard {
@@ -289,10 +293,10 @@ export function liveArtboard(id: string, name: string, doc: PlaybackDocument): R
   remember(board, doc);
   return board;
 }
-/** Shared deformation/artwork frame from sampled, blended or overridden values. Placed artboards run on `clock`. */
-export function evaluateRuntimeValues(asset: RuntimeAsset, artboardId: string, values: ClipValues, clock = values.time, beforeKey = false): AnimationPreview {
+/** Shared deformation/artwork frame from sampled, blended or overridden values. Placed artboards run on `clock`, or as `runs` say. */
+export function evaluateRuntimeValues(asset: RuntimeAsset, artboardId: string, values: ClipValues, clock = values.time, beforeKey = false, runs?: PlacedRuns): AnimationPreview {
   const doc = preparedBoard(asset, artboardId);
-  return withComponents(doc.scene.root, evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, values), boardLibrary(asset), clock, evaluateBoard, beforeKey);
+  return withComponents(doc.scene.root, evaluateAnimationValues(doc.scene, doc.rig, doc.rigidMap, doc.weightedMap, values), boardLibrary(asset), clock, evaluateBoard, beforeKey, runs);
 }
 /** Evaluate a clip (or the rest pose for `null`) with the same shared evaluator the editor previews use. */
 export function evaluateRuntimeClip(asset: RuntimeAsset, artboardId: string, clipId: string | null, seconds: number, loop = false, beforeKey = false): AnimationPreview {

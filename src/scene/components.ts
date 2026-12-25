@@ -1,5 +1,6 @@
 import type { AnimationClip } from '../animation/clips.ts';
-import type { ComponentInstance } from './types.ts';
+import type { StateMachine } from '../animation/state-machine.ts';
+import type { ComponentInstance, InputLink } from './types.ts';
 
 /** What the rules below need of an editable or runtime scene node. */
 export interface ComponentTree {
@@ -9,7 +10,7 @@ export interface ComponentTree {
   readonly children?: readonly ComponentTree[];
 }
 export interface ComponentUse { readonly node: ComponentTree; readonly component: ComponentInstance }
-export interface ComponentBoard { readonly id: string; readonly name: string; readonly scene: { readonly root: ComponentTree }; readonly clips: readonly AnimationClip[] }
+export interface ComponentBoard { readonly id: string; readonly name: string; readonly scene: { readonly root: ComponentTree }; readonly clips: readonly AnimationClip[]; readonly stateMachine?: StateMachine }
 
 export const COMPONENT_LIMITS = Object.freeze({ depth: 8, expanded: 1000, speed: 100, start: 86_400 });
 
@@ -22,6 +23,19 @@ export function componentsIn(root: ComponentTree): readonly ComponentUse[] {
     uses.set(root, found = visit(root));
   }
   return found;
+}
+
+function validateLinks(node: ComponentTree, links: readonly InputLink[], board: ComponentBoard, target: ComponentBoard): void {
+  const what = `“${node.name}” in “${board.name}”`, used = new Set<string>();
+  if (!target.stateMachine) throw new Error(`${what} runs the state machine of “${target.name}”, which has none. Choose a clip for it first`);
+  const kind = (machine: StateMachine | undefined, name: string) => machine?.inputs.find(input => input.name === name)?.kind;
+  for (const { from, to } of links) {
+    const inner = kind(target.stateMachine, to);
+    if (!inner) throw new Error(`${what} is connected to the input “${to}”, which “${target.name}” does not have. Disconnect it first`);
+    if (kind(board.stateMachine, from) !== inner) throw new Error(`${what} is connected to the input “${from}”, which “${board.name}” does not have as the same kind as “${to}”`);
+    if (used.has(to)) throw new Error(`${what} connects the input “${to}” twice`);
+    used.add(to);
+  }
 }
 
 /** Every reference must exist and no artboard may end up inside itself. Throws in words for the person editing. */
@@ -39,6 +53,7 @@ export function validateComponents(boards: readonly ComponentBoard[]): void {
       if (component.clip !== null && !target.clips.some(clip => clip.id === component.clip)) {
         throw new Error(`“${node.name}” in “${board.name}” plays a clip that “${target.name}” does not have. Choose another clip for it first`);
       }
+      if (component.states) validateLinks(node, component.states.links, board, target);
       size += 1 + nested.size;
       depth = Math.max(depth, 1 + nested.depth);
     }

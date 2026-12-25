@@ -74,6 +74,8 @@ player.stopLayer('Blink');
 
 **Placed artboards:** Version 3 artboards can show other artboards of the asset, each playing its own clip. They follow playing time instead of the main clip, so they run on through its loops, a clip change and the end of a clip that plays once. `seek` moves them along, `setSpeed` applies to them, and their `clipEvent` markers are not sent.
 
+A placed artboard can also run its own state machine, with its own pointer actions, whatever this artboard plays. It is controlled through inputs of this artboard connected to it in the editor, so `fire` and `setInput` reach it too. Its `input` and `stateChange` events are not sent, `seek` does not move it, and `resetStateMachine()` restarts it. While one is waiting for inputs, `playing` stays true after a clip that plays once.
+
 **State machines:** Version 3 assets can include a state machine per artboard. It runs when `load` gets no `clip`, and the page only sends inputs:
 
 ```js

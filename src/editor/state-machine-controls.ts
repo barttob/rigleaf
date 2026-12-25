@@ -84,13 +84,13 @@ export class StateMachineControls {
 
   private report(problem: string | null): void { this.error.textContent = problem; this.error.hidden = !problem; }
 
-  private apply(message: string, machine: StateMachine | null): boolean {
+  private apply(message: string, machine: StateMachine | null, renamed?: { readonly from: string; readonly to: string }): boolean {
     const doc = this.options.getDocument();
     if (!doc) return false;
     let problem: string | null = null;
     try {
       if (machine) validateStateMachine(machine, new Set(doc.clips.map(clip => clip.id)), doc.nodes);
-      problem = this.options.command(message, current => current.setStateMachine(message.replace(/\.$/, ''), machine));
+      problem = this.options.command(message, current => current.setStateMachine(message.replace(/\.$/, ''), machine, renamed));
     } catch (error) { problem = error instanceof Error ? error.message : String(error); }
     this.report(problem);
     // A refused value must not look accepted.
@@ -205,7 +205,7 @@ export class StateMachineControls {
       const old = inputs[index]!;
       this.apply('Input changed.', { ...mapGraphs(machine, item => ({ ...item, transitions: item.transitions.map(transition => usesInput(transition.when, old.name)
         ? { ...transition, when: { ...transition.when, input: next.name } as TransitionCondition } : transition) })), inputs: replaced(inputs, index, next),
-      ...(machine.pointers ? { pointers: machine.pointers.map(action => action.send.input === old.name ? { ...action, send: { ...action.send, input: next.name } } : action) } : {}) });
+      ...(machine.pointers ? { pointers: machine.pointers.map(action => action.send.input === old.name ? { ...action, send: { ...action.send, input: next.name } } : action) } : {}) }, { from: old.name, to: next.name });
     };
     const inputRows = inputs.map((input, index) => {
       const at = `input-${index}`;

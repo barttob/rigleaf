@@ -421,7 +421,7 @@ export class ArtworkDocument {
       const id = this.freshId(), clipPath = node.clipPath === null ? null : clipIds.get(node.clipPath)!;
       nodeIds.set(node.id, id);
       const paint = { ...node.paint, fill: paintReference(node.paint.fill), stroke: paintReference(node.paint.stroke) };
-      return node.kind === 'group' ? { ...node, id, paint, clipPath, children: node.children.map(clone) } : { ...node, id, paint, clipPath };
+      return node.kind === 'group' ? this.linked({ ...node, id, paint, clipPath, children: node.children.map(clone) }) : { ...node, id, paint, clipPath };
     };
     // Pasted layers join the artboard directly; a placed file keeps one group around its content.
     const placed = unwrap ? imported.root.children.map(child => ({ ...clone(child), transform: multiply(transform, child.transform) }))
@@ -464,7 +464,7 @@ export class ArtworkDocument {
     const node = this.groupNode(id);
     if (!node.component) throw new Error(`“${node.name}” does not show another artboard`);
     this.requireEditable([node], false);
-    if ((Object.keys(component) as (keyof ComponentInstance)[]).every(key => component[key] === node.component![key])) return false;
+    if ((['artboardId', 'clip', 'loop', 'speed', 'start', 'states'] as const).every(key => component[key] === node.component![key])) return false;
     return this.replace('Edit component', new Map([[id, [{ ...node, component }]]]));
   }
 
@@ -527,15 +527,29 @@ export class ArtworkDocument {
       { ...graph, states: graph.states.map(state => state.clip === id ? { ...state, clip: null } : state) })));
   }
 
-  /** Replace or, with null, remove the artboard's state machine. The caller passes a new object; it is not copied. */
-  setStateMachine(label: string, machine: StateMachine | null): boolean {
+  /** Replace or, with null, remove the artboard's state machine. The caller passes a new object; it is not copied.
+   * Placed artboards connected to an input follow its new name, and let go of one that is gone. */
+  setStateMachine(label: string, machine: StateMachine | null, renamed?: { readonly from: string; readonly to: string }): boolean {
     this.requireIdle();
     if (machine === this.stateMachine) return false;
     if (machine) validateStateMachine(machine, new Set(this.clips.map(clip => clip.id)), this.nodeIndex);
-    const before = this.snapshot();
+    const before = this.snapshot(), linked = new Map<string, readonly SceneNode[]>();
     this.currentMachine = machine;
+    for (const node of this.nodeIndex.values()) {
+      const next = this.linked(node, name => name === renamed?.from ? renamed.to : name);
+      if (next !== node) linked.set(node.id, [next]);
+    }
+    if (linked.size) this.install(this.rewrite(this.scene, linked, this.ancestorsOf([...linked.keys()])));
     this.record(label, before);
     return true;
+  }
+
+  /** A placed artboard connected only to inputs that this artboard has. */
+  private linked(node: SceneNode, rename = (name: string): string => name): SceneNode {
+    if (node.kind !== 'group' || !node.component?.states) return node;
+    const { links } = node.component.states, inputs = new Set(this.stateMachine?.inputs.map(input => input.name));
+    const kept = links.map(link => { const from = rename(link.from); return from === link.from ? link : { ...link, from }; }).filter(({ from }) => inputs.has(from));
+    return kept.length === links.length && kept.every((link, i) => link === links[i]) ? node : { ...node, component: { ...node.component, states: { links: kept } } };
   }
 
   setClipDuration(id: string, duration: number): boolean {
@@ -1418,7 +1432,7 @@ export class ArtworkDocument {
       if (binding) bindings.set(id, Object.freeze({ ...binding, nodeId: id }));
       const weightedBinding = copiedWeights.get(node.id);
       if (weightedBinding) weighted.set(id, Object.freeze({ ...weightedBinding, nodeId: id }));
-      return node.kind === 'group' ? { ...node, id, children: node.children.map(clone) } : { ...node, id };
+      return node.kind === 'group' ? this.linked({ ...node, id, children: node.children.map(clone) }) : { ...node, id };
     };
     const names = new Set([...this.nodes.values()].map(node => node.name));
     const groups = new Map<string, SceneNode[]>(), selection = new Map<string, string>();

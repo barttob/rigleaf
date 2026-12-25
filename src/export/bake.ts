@@ -7,7 +7,7 @@ import { pathData, type PathCommand } from '../import/path.ts';
 import { IDENTITY, multiply, transform, transformPoint, type Affine, type Point } from '../math/affine.ts';
 import type { EvaluatedWeightedPart } from '../rig/weighted.ts';
 import { boardLibrary, evaluateRuntimeClip, type RuntimeArtboard, type RuntimeAsset, type RuntimeGroup, type RuntimeNode, type RuntimeWeightedBinding } from '../runtime/asset.ts';
-import { componentsMove, componentTimes, type ComponentFrame } from '../runtime/components.ts';
+import { componentsMove, componentTimes, placedClip, type ComponentFrame } from '../runtime/components.ts';
 import { hexColor, solidColor } from '../scene/color.ts';
 import type { PaintStyle } from '../scene/types.ts';
 
@@ -137,7 +137,7 @@ function rotationPivots(board: RuntimeArtboard, clip: AnimationClip): ReadonlyMa
   return pivots;
 }
 function componentPivots(board: RuntimeArtboard, node: RuntimeGroup): ReadonlyMap<string,Point> {
-  const clip = board.clips.find(candidate => candidate.id === node.component!.clip);
+  const { clip } = placedClip(board, node.component!);
   return clip ? rotationPivots(board, clip) : new Map();
 }
 function frameHeader(board: RuntimeArtboard, options: FrameOptions): Required<FrameOptions> {

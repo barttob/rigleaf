@@ -283,7 +283,7 @@ A shape key stores another position for every point of one shape, such as a clos
   - A group stands for everything in it, and “the artboard” for its whole area. As in a browser, only the topmost layer under the pointer reacts, together with the groups around it, so a label over a button belongs in the button's group. Clicking the unfilled inside of an outline does nothing; a fill with opacity 0 makes an invisible target, but a layer faded out completely does not react.
   - “Lets go of” follows every press on the layer, wherever it ends; “clicks” needs both on the layer. A finger moves onto a layer when it touches it and off when it lifts.
   - Hovering is checked when the pointer moves, presses or lets go, not when artwork moves under it.
-  - Deleting a layer or an input deletes its pointer actions. Copies of a layer do not get them, and a placed artboard reacts as one layer. Up to 128 per artboard. Not in animated SVG.
+  - Deleting a layer or an input deletes its pointer actions. Copies of a layer do not get them, and for actions of this artboard a placed one is a single layer. Up to 128 per artboard. Not in animated SVG.
 - The window's preview is the real player running the compiled project. Every edit is one undo step (Ctrl/Cmd+Z works in the window).
 - Renaming a state or input keeps its transitions; deleting one deletes them. Deleting a clip leaves its states in the rest pose.
 - Limits: one machine per artboard, 64 states, 64 inputs, 256 transitions. Animated SVG exports a single clip, without the state machine.
@@ -297,11 +297,16 @@ Place one artboard inside another to reuse it, for example a wheel or an eye. Ed
 - In Setup, choose the artboard under **Place artboard…** in the Artboards panel, or right-click its preview and choose **Place in this artboard**. The copy lands in the middle of the view, scaled down if it is larger than the artboard. It is one layer: move, scale, fade, duplicate, reorder, key or rigidly bind it like a group.
 - The inspector's **Component** section picks the clip it plays (or its rest pose), **Speed**, **Start at** and **Loop**. **Edit original** opens the source artboard.
 - Its time runs on while the outer clip loops, so a one-second wheel keeps turning evenly inside a 2.5-second drive. While scrubbing it follows the playhead. The player continues it through clip changes and after a main clip that plays once; `seek` moves it too. An SVG export shows its position at each second of the exported range, so the export repeats without a jump only if the range fits the component's loops.
+- If the source artboard has a state machine, the copy can play **State machine** instead of a clip, and does so when newly placed. Each copy then runs on its own, with its own pointer actions, so a button reacts by itself wherever it is placed.
+  - The inspector lists the source's inputs. **Follows …** connects one to an input of the same kind on this artboard: a trigger fires along, and an on/off input takes over the value at the start and at every change. This artboard's inputs come from your page, its own pointer actions or a further artboard around it. To react here to a click on the copy, add a pointer action for its layer.
+  - It runs in the player and in the State machine window's preview. The stage and SVG exports show the clip of its first state, without layers. `seek` does not move it; starting the state machine over restarts it too.
+  - Renaming or deleting an input of this artboard keeps its connections valid. The source's state machine and connected inputs cannot be deleted or renamed while a copy uses them; the message names the copy.
+  - “The artboard” in the source's pointer actions means its painted parts here, so its empty parts do not block what is behind them.
 - Content outside the source artboard's edges is cut off. Components can contain components, up to 8 levels deep and 1000 copies in total, but no artboard can end up inside itself.
-- An artboard or clip that is in use cannot be deleted. A component's state machine, clip events and bones are not available from outside, and a component cannot be weight-bound or ungrouped.
-- Files store a group without children and `component: {artboardId, clip, loop, speed, start}`. `src/scene/components.ts` holds the rules, `src/runtime/components.ts` the shared evaluation; the stage, player and SVG exporter draw the frames in `AnimationPreview.components`.
+- An artboard or clip that is in use cannot be deleted. A component's current state, clip events and bones are not available from outside, and a component cannot be weight-bound or ungrouped.
+- Files store a group without children and `component: {artboardId, clip, loop, speed, start, states?: {links: [{from, to}]}}`. `src/scene/components.ts` holds the rules, `src/runtime/components.ts` the shared evaluation, `src/player/playback.ts` the running state machines; the stage, player and SVG exporter draw the frames in `AnimationPreview.components`.
 
-Focused acceptance: `node --test tests/components.test.ts tests/components.browser.test.ts`.
+Focused acceptance: `node --test tests/components.test.ts tests/component-states.test.ts tests/components.browser.test.ts tests/component-states.browser.test.ts`.
 
 ### Color and draw-order channels
 
@@ -469,7 +474,7 @@ The full integration guide and API table are in `packages/player/README.md`. It 
 - **Overrides:** precedence is override > blend > clip > rest, per bone property, applied before skinning.
 - **Events:** `play`, `pause`, `loop`, `animationEnd`, `crossFadeEnd`, `clipEvent`, `error`. Use `clipEvent` for named markers authored in a clip. It carries the clip ID, marker name, and authored seconds. See the [player API](packages/player/README.md) for seek, loop, and crossfade semantics.
 - **Package:** `@riglf/player` (`packages/player`, linked into `node_modules` as a `file:` dev dependency for the examples) exports `.` and `./react`, with React as an optional peer. Declarations are emitted by `tsconfig.player.json`.
-- The core bundle measures 141,349 bytes minified and 51,730 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
+- The core bundle measures 144,951 bytes minified and 52,778 bytes gzip using `npm run package:player`. That includes the shared runtime validator and deformation geometry. Load time and frame cost still need measurement on target devices.
 - **Example asset:** the arm asset now has two clips, **Bend** and **Raise**, and bones named `upper` and `forearm`.
 
 Focused acceptance: `node --test tests/clips.test.ts` covers blend endpoints, midpoint, unwrapped turns, clamping and mismatched targets. `node --test tests/player-integration.browser.test.ts` runs the plain HTML example built against `dist/`:
@@ -635,7 +640,7 @@ Every baked ID carries `BakeOptions.idPrefix` (default `riglf`). Inlining two ex
 
 | Artifact | Bytes | gzip | Budget (gzip) |
 | --- | --- | --- | --- |
-| Player core (`dist/index.js` + shared chunk) | 141,349 | 51,730 | 72 KiB |
+| Player core (`dist/index.js` + shared chunk) | 144,951 | 52,778 | 72 KiB |
 | Arm runtime JSON | 6,808 | 1,291 | 4 KiB |
 | Arm baked SVG, 30/s, 61 samples | 124,007 | 30,556 | 48 KiB |
 | Arm baked SVG, adaptive 60/s, tolerance 0.1 | 128,063 | 35,401 | — |
@@ -695,7 +700,7 @@ Firefox and WebKit round timers to 1 ms, so their p95 values are coarse. Budgets
 - **Import:** radial gradients, masks, filters, images, text, patterns, `<symbol>`, nested `<svg>`, combined or conditional stylesheet selectors, source animation and scripts are blocked, with reports.
 - **Weighted binding:** dashed or clipped art can't be weight-bound. Weighted deformation uses fixed contour samples. The inside of a bend closes to a sharp corner; a limb folded almost flat against itself can still leave a gap there, and the banner warns when it does.
 - **Rigging:** IK covers two-bone limbs only; no longer IK chains, other constraints or tools for drawing new shapes.
-- **Components:** a placed artboard plays one clip or its rest pose, not its state machine, and its clip events are not sent.
+- **Components:** a placed artboard's clip events and state changes are not sent to the page, and its state machine does not run on the stage or in SVG exports.
 - **Baked SVG:** clip events are not represented, and two different exports inlined with the same `idPrefix` collide (step 20).
 - **Verification gaps:** physical phones, Safari itself and Firefox for Android are not verified. Performance is measured on one desktop.
 - **Player size:** about half of the player is Clipper.

@@ -1,12 +1,13 @@
-import { blendClipValues, type AnimationClip, type BoneValues, type ClipValues } from '../animation/clips.ts';
-import { layerClip, layerPose, type LayerPose } from '../animation/layers.ts';
+import type { AnimationClip, BoneValues, ClipValues } from '../animation/clips.ts';
+import type { LayerPose } from '../animation/layers.ts';
 import type { AnimationPreview } from '../animation/preview.ts';
-import { StateMachineRun, type StateInput, type StateStep } from '../animation/state-machine.ts';
+import type { StateInput } from '../animation/state-machine.ts';
 import type { Affine } from '../math/affine.ts';
 import { componentsMove } from '../runtime/components.ts';
-import { boardLibrary, decodeRuntimeAsset, evaluateRuntimeValues, sampleRuntimeClip, type RuntimeArtboard, type RuntimeAsset } from '../runtime/asset.ts';
+import { boardLibrary, decodeRuntimeAsset, evaluateRuntimeValues, type RuntimeArtboard, type RuntimeAsset } from '../runtime/asset.ts';
+import { BoardPlayback, type PlaybackEvent } from './playback.ts';
 import { Playhead } from './playhead.ts';
-import { PointerActions, type PointerTargets } from './pointer.ts';
+import { PointerActions, pointerTarget, type PointerRule, type PointerTargets } from './pointer.ts';
 import { CanvasRenderer } from './render.ts';
 
 export type Fit = 'contain' | 'cover' | 'fill' | 'none';
@@ -125,13 +126,12 @@ export class AnimationPlayer {
   private readonly onRatio = (): void => { this.watchRatio(); this.layout(); };
   private readonly onMotion = (): void => { if (this.motionQuery?.matches && this.wantPlay) this.pause(); };
   private readonly onVisibility = (): void => { this.pageVisible = document.visibilityState !== 'hidden'; this.schedule(); };
-  private readonly main = new Playhead<ClipValues>();
-  private run: StateMachineRun | null = null;
+  /** The artboard's clip and state machine, and those of artboards placed in it. */
+  private readonly playback: BoardPlayback;
+  private readonly main: Playhead<ClipValues>;
   private readonly pointer: PointerActions | null;
   /** What the canvas shows, for finding the layer under the pointer. */
   private shown: AnimationPreview | null = null;
-  /** Layers of the running state machine by name, bottom to top. */
-  private machineLayers: ReadonlyMap<string, Playhead<LayerPose>> = new Map();
   private pageLayers: readonly PageLayer[] = [];
   /** Playing time so far. Placed artboards follow it, so they run on through clip changes and loops. */
   private clock = 0;
@@ -164,19 +164,18 @@ export class AnimationPlayer {
     if (!artboard) throw new Error(`Unknown artboard ${options.artboard}`);
     this.asset = asset;
     this.artboard = artboard;
+    this.playback = new BoardPlayback(asset, artboard);
+    this.main = this.playback.main;
     this.main.start(options.clip === undefined ? artboard.clips[0] ?? null : this.findClip(options.clip), options.loop ?? true);
-    if (options.clip === undefined && artboard.stateMachine) this.beginMachine();
+    if (options.clip === undefined) this.playback.begin(); else this.playback.beginPlaced();
     this.rate = positive(options.speed ?? 1, 'Speed');
     this.fitMode = this.checkFit(options.fit ?? 'contain');
     this.fixedRatio = options.pixelRatio === undefined ? undefined : positive(options.pixelRatio, 'Pixel ratio');
     this.background = options.background ?? null;
     this.canvas = options.canvas;
     this.renderer = new CanvasRenderer(this.canvas);
-    const pointers = artboard.stateMachine?.pointers;
-    this.pointer = pointers?.length ? new PointerActions(this.canvas, pointers, event => this.targetsAt(event), ({ send }) => {
-      // A handler of an earlier action may have left the state machine.
-      if (this.run) this.send(send.input, send.kind === 'trigger' ? null : send.value === 'flip' ? !this.run.value(send.input) : send.value);
-    }) : null;
+    const rules = this.pointerRules(this.playback, '');
+    this.pointer = rules.length ? new PointerActions(this.canvas, rules, event => this.targetsAt(event)) : null;
     this.observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.layout());
     this.observer?.observe(this.canvas);
     // Offscreen canvases and hidden pages suspend the clock; `playing` stays true.
@@ -216,29 +215,33 @@ export class AnimationPlayer {
   /** IDs of clips started with `playLayer`, bottom to top, until they have faded out. */
   get layers(): readonly string[] { return this.pageLayers.map(layer => layer.clipId); }
   /** Current state name, or null when no state machine is running. */
-  get state(): string | null { return this.run?.state().name ?? null; }
+  get state(): string | null { return this.playback.run?.state().name ?? null; }
   /** Current state of a state machine layer, or null when no state machine is running. */
-  stateOf(layer: string): string | null { return this.run?.state(layer).name ?? null; }
+  stateOf(layer: string): string | null { return this.playback.run?.state(layer).name ?? null; }
   /** Inputs of the artboard's state machine with their current values. Triggers have none. */
   get inputs(): readonly StateInput[] {
-    return (this.artboard.stateMachine?.inputs ?? []).map(input => input.kind === 'toggle' && this.run ? { ...input, value: this.run.value(input.name) } : input);
+    const { run } = this.playback;
+    return (this.artboard.stateMachine?.inputs ?? []).map(input => input.kind === 'toggle' && run ? { ...input, value: run.value(input.name) } : input);
   }
 
-  /** Fire a trigger. False when no current state has a transition waiting for it. While paused, inputs skip the
-   * motion and show where it would come to rest. */
+  /** Fire a trigger. False when no current state has a transition waiting for it, here or in a placed artboard
+   * connected to it. While paused, inputs skip the motion and show where it would come to rest. */
   fire(trigger: string): boolean {
-    return this.send(trigger, null);
+    this.checkMachine();
+    return this.send(this.playback, trigger, null);
   }
   /** Turn an on/off input on or off. */
   setInput(input: string, value: boolean): void {
     if (typeof value !== 'boolean') throw new Error(`Input ${input} must be true or false`);
-    this.send(input, value);
+    this.checkMachine();
+    this.send(this.playback, input, value);
   }
-  /** Start the artboard's state machine over, also after a clip was chosen by hand. Keeps the play/pause state. */
+  /** Start the artboard's state machine over, also after a clip was chosen by hand, and those of placed artboards.
+   * Keeps the play/pause state. */
   resetStateMachine(): void {
     this.alive();
     if (!this.artboard.stateMachine) throw new Error('This artboard has no state machine');
-    this.beginMachine();
+    this.playback.begin();
     this.pointer?.reset();
     this.schedule();
     this.draw();
@@ -257,8 +260,8 @@ export class AnimationPlayer {
   /** Select a clip by ID or name, keeping the current play/pause state. Leaves the state machine. */
   setClip(clip: string): void {
     this.alive();
-    const target = this.findClip(clip), ran = this.run !== null;
-    this.leaveMachine();
+    const target = this.findClip(clip), ran = this.playback.run !== null;
+    this.playback.leave();
     if (target === this.main.clip && !ran) return;
     this.main.start(target, this.main.loop);
     this.schedule();
@@ -269,10 +272,10 @@ export class AnimationPlayer {
     this.alive();
     if (clip !== undefined) {
       const target = this.findClip(clip);
-      this.leaveMachine();
+      this.playback.leave();
       this.main.start(target, options.loop ?? this.main.loop);
     } else if (options.loop !== undefined) this.main.setLoop(options.loop);
-    if (!this.run && this.main.atEnd && !this.main.fade) this.main.start(this.main.clip, this.main.loop);
+    if (!this.playback.run && this.main.atEnd && !this.main.fade) this.main.start(this.main.clip, this.main.loop);
     this.start();
     this.draw();
   }
@@ -280,8 +283,8 @@ export class AnimationPlayer {
   crossFade(clip: string, options: { readonly duration?: number; readonly loop?: boolean } = {}): void {
     this.alive();
     const target = this.findClip(clip), duration = positive(options.duration ?? DEFAULT_CROSSFADE_SECONDS, 'Crossfade duration');
-    this.leaveMachine();
-    this.main.crossFade(target, options.loop ?? this.main.loop, duration, () => this.mainValues());
+    this.playback.leave();
+    this.main.crossFade(target, options.loop ?? this.main.loop, duration, () => this.playback.mainValues());
     this.start();
     this.draw();
   }
@@ -392,71 +395,57 @@ export class AnimationPlayer {
     this.destroyed = true;
   }
 
-  private machine(): StateMachineRun {
+  private checkMachine(): void {
     this.alive();
-    if (!this.run) throw new Error(this.artboard.stateMachine ? 'The state machine is not running; call resetStateMachine()' : 'This artboard has no state machine');
-    return this.run;
+    if (!this.playback.run) throw new Error(this.artboard.stateMachine ? 'The state machine is not running; call resetStateMachine()' : 'This artboard has no state machine');
   }
-  private beginMachine(): void {
-    const machine = this.artboard.stateMachine!, run = this.run = new StateMachineRun(machine);
-    const begin = <T extends Playhead<ClipValues> | Playhead<LayerPose>>(head: T, layer: string | null): T => {
-      const { clip, loop } = run.state(layer);
-      head.start(this.clipOf(clip), loop);
-      return head;
-    };
-    begin(this.main, null);
-    this.machineLayers = new Map((machine.layers ?? []).map(({ name }) => [name, begin(new Playhead<LayerPose>(), name)]));
+  /** Placed artboards come first: like in a page, the innermost reacts before what surrounds it. */
+  private pointerRules(playback: BoardPlayback, inside: string): readonly PointerRule[] {
+    const own = inside === '' || playback.run ? playback.board.stateMachine?.pointers ?? [] : [];
+    return [...[...playback.placed].flatMap(([id, inner]) => this.pointerRules(inner, `${inside}${id}/`)), ...own.map(({ node, on, send }): PointerRule => ({ target: pointerTarget(inside, node), on, run: () => {
+      // The page, or a handler of an earlier action, may have left the state machine.
+      if (playback.run) this.send(playback, send.input, send.kind === 'trigger' ? null : send.value === 'flip' ? !playback.run.value(send.input) : send.value);
+    } }))];
   }
-  private leaveMachine(): void { this.run = null; this.machineLayers = new Map(); this.pointer?.reset(); }
   private targetsAt(event: PointerEvent): PointerTargets {
     const rect = this.canvas.getBoundingClientRect(), { width, height } = this.artboard.scene;
-    if (!this.run || !this.shown || !rect.width || !rect.height) return new Set();
+    if (!this.shown || !rect.width || !rect.height) return new Set();
     const point = { x: (event.clientX - rect.left) / rect.width * this.canvas.width, y: (event.clientY - rect.top) / rect.height * this.canvas.height };
     const view = this.view(), x = (point.x - view[4]) / view[0], y = (point.y - view[5]) / view[3];
     const onCanvas = point.x >= 0 && point.y >= 0 && point.x < this.canvas.width && point.y < this.canvas.height;
     if (!onCanvas || x < 0 || y < 0 || x > width || y > height) return new Set();
-    return new Set([null, ...this.renderer.hit(this.artboard, this.shown, view, point)]);
+    const targets = [pointerTarget('', null), ...this.renderer.hit(this.artboard, this.shown, view, point)];
+    // Without its state machine this artboard's own layers do nothing; placed artboards still react.
+    return new Set(this.playback.run ? targets : targets.filter(target => target.includes('/')));
   }
-  private clipOf(id: string | null): AnimationClip | null { return this.artboard.clips.find(clip => clip.id === id) ?? null; }
   private layerFade(fade: number | undefined): number {
     if (fade === undefined) return DEFAULT_CROSSFADE_SECONDS;
     if (!Number.isFinite(fade) || fade < 0) throw new Error('Layer fade must be a finite number of seconds, 0 or more');
     return fade;
   }
   private fadeLayer(head: Playhead<LayerPose>, clip: AnimationClip | null, loop: boolean, duration: number): void {
-    head.crossFade(clip, loop, duration, () => {
-      const from = head.fade!.from, before = 'pose' in from ? from.pose.clips : from.clip ? [from.clip] : [];
-      return { values: this.layered(this.valuesBelow(head), head), clips: head.clip ? [...before, head.clip] : before };
-    });
+    this.playback.fadeLayer(head, clip, loop, duration, () => this.valuesBelow(head));
   }
   private leaveLayer(layer: PageLayer, fade: number): void {
     layer.leaving = true;
     this.fadeLayer(layer.head, null, true, fade);
   }
-  /** Shows the state `step` led to. Returns its event for the caller to send once the frame is drawn. */
-  private change(step: StateStep): PlayerEventMap['stateChange'] {
-    const { layer } = step, state = this.run!.state(layer), clip = this.clipOf(state.clip);
-    const head = layer === null ? this.main : this.machineLayers.get(layer)!;
-    if (!this.wantPlay) { head.start(clip, state.loop); head.settle(); }
-    else if (layer === null) this.main.crossFade(clip, state.loop, step.duration, () => this.mainValues());
-    else this.fadeLayer(this.machineLayers.get(layer)!, clip, state.loop, step.duration);
-    return { type: 'stateChange', state: step.to, from: step.from, layer, clip: state.clip, time: head.seconds };
-  }
-  /** Fires a trigger (`value` null) or sets an on/off input. True when it changed a state. */
-  private send(input: string, value: boolean | null): boolean {
-    const run = this.machine(), before = run.value(input);
-    const steps = value === null ? run.fire(input, !this.wantPlay) : run.set(input, value, !this.wantPlay);
-    if (value === before) return false;
-    const event = { type: 'input', input, value, clip: this.clip, time: this.time } as const, changes = steps.map(step => this.change(step));
-    if (changes.length) {
+  /** Fires a trigger (`value` null) or sets an on/off input. True when it changed a state. The page only hears about
+   * its own artboard. */
+  private send(target: BoardPlayback, input: string, value: boolean | null): boolean {
+    const event = { type: 'input', input, value, clip: this.clip, time: this.time } as const;
+    const { changed, changes, moved } = target.send(input, value, this.wantPlay);
+    if (!changed) return false;
+    if (moved) {
       this.schedule();
       if (!this.draw()) return true;
     }
-    for (const item of [event, ...changes]) this.dispatch(item);
-    return changes.length > 0;
+    if (target === this.playback) for (const item of [event, ...changes]) this.dispatch(item);
+    return moved;
   }
   private get moving(): boolean {
-    return !this.main.resting || componentsMove(this.artboard.scene.root, boardLibrary(this.asset), this.clock) || this.pageLayers.some(layer => !layer.head.resting) || [...this.machineLayers.values()].some(head => !head.resting);
+    return this.playback.moving || this.pageLayers.some(layer => !layer.head.resting)
+      || componentsMove(this.artboard.scene.root, boardLibrary(this.asset), this.clock, this.playback.placed);
   }
   private start(): void {
     const was = this.wantPlay;
@@ -474,30 +463,13 @@ export class AnimationPlayer {
     if (this.destroyed || !this.wantPlay) return;
     const step = this.last === null ? 0 : Math.min(MAX_STEP_SECONDS, (now - this.last) / 1000) * this.rate;
     this.last = now;
-    const events: PlayerEventMap[keyof PlayerEventMap][] = [];
-    const { main } = this;
-    const note = (type: 'crossFadeEnd' | 'loop' | 'animationEnd'): void => { events.push({ type, clip: this.clip, time: main.seconds }); };
-    /** Markers are noted before a state change replaces the clip they belong to. */
-    const advance = (head: Playhead<ClipValues> | Playhead<LayerPose>) => {
-      const { clip } = head, result = head.advance(step);
-      for (const { time, name } of result.markers) events.push({ type: 'clipEvent', clip: clip!.id, time, name });
-      return result;
-    };
+    const events: PlaybackEvent[] = [];
     this.clock += step;
-    const { fadeEnded, wrapped, finished, held } = advance(main);
-    if (fadeEnded) note('crossFadeEnd');
-    if (wrapped) note('loop');
-    const next = wrapped || finished ? this.run?.end() : null;
-    if (next) events.push(this.change(next));
-    else if (held) note('animationEnd');
-    for (const [name, head] of this.machineLayers) {
-      const result = advance(head), step = result.wrapped || result.finished ? this.run!.end(name) : null;
-      if (step) events.push(this.change(step));
-    }
-    for (const layer of this.pageLayers) if (advance(layer.head).finished) this.leaveLayer(layer, layer.fade);
+    this.playback.advance(step, true, events);
+    for (const layer of this.pageLayers) if (this.playback.advanceHead(layer.head, step, events).finished) this.leaveLayer(layer, layer.fade);
     if (this.pageLayers.some(layer => layer.leaving && layer.head.resting)) this.pageLayers = this.pageLayers.filter(layer => !layer.leaving || !layer.head.resting);
-    // A clip played once stops the player, unless a layer or a placed artboard still moves.
-    if (!this.run && main.atEnd && !this.moving) this.wantPlay = false;
+    // A clip played once stops the player, unless something else still moves or a state machine waits for inputs.
+    if (!this.playback.listening && this.main.atEnd && !this.moving) this.wantPlay = false;
     if (!this.draw()) return;
     // Continue the same clock; schedule() would restart it with a zero step.
     if (this.wantPlay && !this.suspended && !this.destroyed && this.moving && this.frame === 0) this.frame = requestAnimationFrame(this.tick);
@@ -576,26 +548,12 @@ export class AnimationPlayer {
     }
     return [sx, 0, 0, sy, (w - width * sx) / 2, (h - height * sy) / 2];
   }
-  private mainValues(): ClipValues {
-    const sample = (clip: AnimationClip | null, seconds: number, loop: boolean): ClipValues => sampleRuntimeClip(this.asset, this.artboard.id, clip?.id ?? null, seconds, loop);
-    const { clip, seconds, loop, fade } = this.main, values = sample(clip, seconds, loop);
-    if (!fade) return values;
-    const { from, elapsed, duration } = fade;
-    return blendClipValues('pose' in from ? from.pose : sample(from.clip, from.seconds, from.loop), values, elapsed / duration);
-  }
-  private layered(below: ClipValues, { clip, seconds, fade }: Playhead<LayerPose>): ClipValues {
-    const values = clip ? layerClip(below, clip, seconds) : below;
-    if (!fade) return values;
-    const { from, elapsed, duration } = fade;
-    const outgoing = 'pose' in from ? layerPose(below, from.pose) : from.clip ? layerClip(below, from.clip, from.seconds) : below;
-    return blendClipValues(outgoing, values, elapsed / duration);
-  }
-  /** Main clip and the layers under `top`, or all of them. */
+  /** The artboard's own clips and the page's layers under `top`, or all of them. */
   private valuesBelow(top?: Playhead<LayerPose>): ClipValues {
-    let values = this.mainValues();
-    for (const head of [...this.machineLayers.values(), ...this.pageLayers.map(layer => layer.head)]) {
+    let values = this.playback.values();
+    for (const { head } of this.pageLayers) {
       if (head === top) break;
-      values = this.layered(values, head);
+      values = this.playback.layered(values, head);
     }
     return values;
   }
@@ -612,7 +570,7 @@ export class AnimationPlayer {
     if (this.destroyed) return false;
     if (!initial && !visibleSize) return true;
     try {
-      const frame = evaluateRuntimeValues(this.asset, this.artboard.id, this.values(), this.clock);
+      const frame = evaluateRuntimeValues(this.asset, this.artboard.id, this.values(), this.clock, false, this.playback.placed);
       if (visibleSize) this.renderer.render(this.artboard, frame, this.view(), this.background);
       this.shown = frame;
       return true;
