@@ -274,7 +274,7 @@
     </div>
   </dialog>
   <dialog id="assistant-dialog" class="assistant-dialog" aria-labelledby="assistant-title">
-    <div class="report-heading"><h2 id="assistant-title">Ask AI</h2><div class="assistant-heading-actions"><button id="assistant-import" class="quiet-button" type="button">Upload SVG</button><button id="assistant-new" class="quiet-button" type="button" title="Forget this conversation and its pending changes">New chat</button><button id="assistant-close" class="icon-button" type="button" aria-label="Close AI assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
+    <div class="assistant-heading"><h2 id="assistant-title">Ask AI</h2><div class="assistant-heading-actions"><button id="assistant-import" class="quiet-button" type="button">Import SVG</button><button id="assistant-new" class="quiet-button" type="button" title="Forget this conversation and its pending changes">New chat</button><button id="assistant-close" class="icon-button" type="button" aria-label="Close AI assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
     <input id="assistant-file" type="file" accept=".svg,image/svg+xml" aria-label="Choose an SVG file for the assistant" hidden>
     <div class="assistant-layout">
       <section class="assistant-chat" aria-label="Conversation">
@@ -298,24 +298,23 @@
           <textarea id="assistant-prompt" rows="3" aria-label="What should change?" placeholder="Describe what should change or move…" aria-describedby="assistant-privacy"></textarea>
           <button id="assistant-send" class="primary-button" type="button" disabled>Send</button>
         </div>
-        <p id="assistant-privacy" class="assistant-privacy">Sends this artboard’s SVG, pictures of it and your messages to the selected service, using your own account.</p>
+        <p id="assistant-privacy" class="selection-note">Sends this artboard’s SVG, pictures of it and your messages to the selected service, using your own account.</p>
       </section>
       <section class="assistant-preview" aria-label="Preview">
-        <div class="assistant-canvas-frame"><canvas id="assistant-canvas" role="img" aria-label="Preview with the proposed changes"></canvas><p id="assistant-empty">Upload an SVG to start.</p></div>
+        <div class="stage-bar assistant-stage-bar"><h3 class="section-label">Preview</h3><label class="states-check"><input id="assistant-original" type="checkbox"> Show original</label></div>
+        <div class="stage-host assistant-canvas-frame"><canvas id="assistant-canvas" role="img" aria-label="Preview with the proposed changes"></canvas><div id="assistant-empty" class="empty-stage"><div class="empty-artboard" aria-hidden="true"><img src="../logo.svg" alt="" width="40" height="40"></div><p>Import an SVG to start.</p></div></div>
         <p id="assistant-error" class="export-error" role="alert" hidden></p>
         <div class="assistant-transport">
-          <button id="assistant-play" class="quiet-button" type="button">Play</button>
-          <input id="assistant-seek" type="range" min="0" max="1" step="any" value="0" aria-label="Preview time">
+          <button id="assistant-play" class="timeline-play" type="button" aria-pressed="false">Play</button>
           <output id="assistant-time">0.00 s</output>
-        </div>
-        <div class="assistant-transport">
+          <label class="states-check"><input id="assistant-loop" type="checkbox" checked> Loop</label>
+          <span class="action-divider" aria-hidden="true"></span>
           <select id="assistant-clip" aria-label="Clip to preview"></select>
           <select id="assistant-speed" aria-label="Preview speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-          <label class="states-check"><input id="assistant-loop" type="checkbox" checked> Loop</label>
-          <label class="states-check"><input id="assistant-original" type="checkbox"> Show original</label>
+          <input id="assistant-seek" type="range" min="0" max="1" step="any" value="0" aria-label="Preview time">
         </div>
         <div id="assistant-changes" class="assistant-changes" hidden>
-          <h3>Proposed changes</h3>
+          <h3 class="section-label">Proposed changes</h3>
           <ul id="assistant-change-list"></ul>
           <div class="export-actions"><button id="assistant-discard" class="quiet-button" type="button">Discard</button><button id="assistant-apply" class="primary-button" type="button">Apply to artboard</button></div>
         </div>

@@ -139,8 +139,8 @@
   --states-preview-width: 300px;
   --states-field-min-width: 90px;
   --assistant-dialog-max-width: 1240px;
-  --assistant-chat-width: 400px;
-  --assistant-changes-max-height: 220px;
+  --assistant-chat-width: 360px;
+  --assistant-changes-max-height: min(220px,24vh);
   --assistant-preview-min-height: 160px;
   --context-menu-min-width: 200px;
   --shortcuts-dialog-max-width: 860px;

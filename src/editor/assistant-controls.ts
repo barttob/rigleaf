@@ -353,8 +353,9 @@ export class AssistantControls {
     if (generation === this.generation) this.renderTransport();
   }
   private renderTransport(): void {
-    const moving = !!this.player?.clip;
-    element<HTMLButtonElement>('assistant-play').textContent = moving && this.player!.playing ? 'Pause' : 'Play';
+    const moving = !!this.player?.clip, playing = moving && this.player!.playing, play = element<HTMLButtonElement>('assistant-play');
+    play.textContent = playing ? 'Pause' : 'Play';
+    play.setAttribute('aria-pressed', String(playing));
     for (const id of ['assistant-play', 'assistant-seek', 'assistant-loop', 'assistant-speed']) element<HTMLButtonElement>(id).disabled = !moving;
     this.clipList.disabled = this.clipList.options.length < 2;
     this.scrub.max = String(this.player?.duration || 1);
